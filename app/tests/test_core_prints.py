@@ -750,3 +750,11 @@ def test_orbital_foundry_counts_as_a_factory():
     assert lo.is_factory(foundry) and bt._is_factory(foundry) and not lo.is_factory(vessel)
     rows = wc.printers({"devices": [vessel, foundry], "replicants": {}})
     assert rows[0]["code"] == "1D629D58" and rows[0]["autofactory"]
+
+
+def test_print_waits_for_reads_one_level_resources():
+    from rsweb import printqueue
+    assert printqueue.waits_for({"waiting_for": {"volatiles": {"have": 39, "need": 100}}}) == [
+        {"kind": "resources", "type": "volatiles", "have": 39, "need": 100}]
+    assert printqueue.waits_for({"waiting_for": {"components": {"ftl_relay": {"have": 0, "need": 1}}}}) == [
+        {"kind": "components", "type": "ftl_relay", "have": 0, "need": 1}]

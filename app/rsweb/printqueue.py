@@ -77,10 +77,14 @@ def _ts(v: Any) -> datetime | None:
 
 def waits_for(dev: dict) -> list[dict]:
     """What a waiting factory's first print still lacks, from the game's `waiting_for` ({kind: {type: {have, need}}},
-    live 2026-11-03: {"components": {"ftl_relay": {"have": 0, "need": 1}}}): [{kind, type, have, need}]."""
+    live 2026-11-03: {"components": {"ftl_relay": {"have": 0, "need": 1}}}, or for resources {type: {have, need}}): [{kind, type, have, need}]."""
     out = []
     for kind, per in sorted(((dev or {}).get("waiting_for") or {}).items()):
         if not isinstance(per, dict):
+            continue
+        if set(per) <= {"have", "need"} and isinstance(per.get("need"), (int, float)):
+            # one level only, {type: {have, need}} (resources, 2026-11-28: "volatiles": {"have": 39, "need": 100})
+            out.append({"kind": "resources", "type": kind, "have": per.get("have"), "need": per["need"]})
             continue
         for t, x in sorted(per.items()):
             if isinstance(x, dict):
