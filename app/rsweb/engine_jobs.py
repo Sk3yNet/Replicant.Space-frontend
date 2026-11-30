@@ -462,6 +462,8 @@ class JobsMixin:
                 await self.learn_no_attach(str((st.get("body") or {}).get("device") or ""))
             if not ok and (st.get("body") or {}).get("command") == "activate" and REFUSED_WARD in (err or "").lower():
                 await self.learn_ward_refused(str(st.get("path") or "").rsplit("/", 1)[-1])
+            if not ok and "device not found" in (err or "").lower():
+                await self._drop_lost(str(st.get("path") or ""))
             if not ok:
                 hint = next((h for k, h in (st.get("hint") or {}).items() if k in (err or "").lower()), None)
                 st["error"] = err = f"{err} — {hint}" if hint else err
@@ -604,6 +606,25 @@ class JobsMixin:
                 if t and t > _now() - timedelta(seconds=TRIP_GRACE_S):   # due, or only just overdue
                     etas.append(t)
         return max(etas) if etas else None
+
+    async def _drop_lost(self, path: str) -> None:
+        """Joe 2026-11-30: Chaser_4's freighters, gone from the game's list at XANDUNYR-OBJ-18, stayed on the fleet card
+        as "in transit" for the 12 h unlisted devices are kept. A command to a device kept that way that the game answers
+        "Device not found" settles it: the device leaves the cached list at once."""
+        m = re.match(r"/devices/([0-9A-Fa-f]{6,})(?:/|$)", path)
+        if not m:
+            return
+        code = m.group(1)
+        lock = getattr(self.worker, "devices_lock", None) if self.worker else None
+        async def drop() -> None:
+            devs = await self.db.kv_get("devices", []) or []
+            if any(d.get("device_code") == code and d.get("unlisted") for d in devs):
+                await self.db.kv_set("devices", [d for d in devs if d.get("device_code") != code])
+        if lock:
+            async with lock:
+                await drop()
+        else:
+            await drop()
 
     async def _still_moving(self, st: dict) -> bool:
         """A refused step whose device (or the carrier it rides in) is still on a long trip: keep retrying past the usual

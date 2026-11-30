@@ -169,6 +169,13 @@ def _uploaded_look(d: dict, datacenter: str) -> bool:
             and not d.get("stowed_in_device_code") and not d.get("attached_to_device_code"))
 
 
+PROBE_MAX = 5   # devices asked about per sync
+
+
+def _moving(d: dict) -> bool:
+    return str(d.get("status") or "").lower().startswith(("travel", "cruis", "surg", "moving"))
+
+
 def merge_device_snapshot(prev: list[dict], new: list[dict], partial: bool = False, gone: set[str] | None = None,
                           now: str | None = None, accept_short: bool = False) -> list[dict] | None:
     """Guard the device list against snapshots that leave devices out. None = ignore this snapshot entirely.
@@ -943,6 +950,24 @@ class Worker:
         await self.prune_timers()
         self.hub.publish("state", "account")
 
+    async def _probe_missing(self, codes: list[str]) -> set[str]:
+        """Ask the game about devices that left its list while standing still, each once per server run (at most
+        PROBE_MAX per sync): the ones it answers 404 for are gone."""
+        probed: set[str] = getattr(self, "_probed_missing", set())
+        self._probed_missing = probed
+        out: set[str] = set()
+        for c in [c for c in codes if c and c not in probed][:PROBE_MAX]:
+            try:
+                await self.api.get(f"/devices/{c}", background=True)
+                probed.add(c)
+            except ApiError as e:
+                if e.status == 404:
+                    out.add(c)
+                    probed.add(c)
+            except Exception:   # noqa: BLE001  (network trouble: ask again next sync)
+                pass
+        return out
+
     async def sync_devices(self) -> None:
         # page by hand: while the replicant travels the game returns an EMPTY first page that still has a
         # next_cursor — a partial snapshot, so anything missing from it is kept from the last good one
@@ -985,9 +1010,14 @@ class Worker:
                 await self.db.kv_set("sim:uploaded", {**done, **{c: {"type": by_prev[c].get("device_type"), "at": now_iso()}
                                                               for c in uploaded - set(done)}})
             gone |= uploaded
+            # Joe 2026-11-30: Chaser_4's freighters left the list idle at XANDUNYR-OBJ-18 and stayed on the fleet card 12 h
+            # as "in transit". A device that left the list standing still is asked about once; "Device not found" ends it.
+            notfound = await self._probe_missing([c for c in missing if c not in gone and not _moving(by_prev.get(c) or {})])
+            gone |= notfound
             if gone:   # explained: on the Lost devices page with the reason, not silently dropped
                 from . import lost as lost_mod
-                why = {**await lost_mod.reasons(self.db, sorted(gone)), **{c: "uploaded at the data interface" for c in uploaded}}
+                why = {**await lost_mod.reasons(self.db, sorted(gone)), **{c: "uploaded at the data interface" for c in uploaded},
+                       **{c: "the game answers \"Device not found\"" for c in notfound}}
                 ls = lost_mod.normalize(await self.db.kv_get(lost_mod.KV, {}))
                 lost_mod.record_gone(ls, [{"code": c, "type": (by_prev.get(c) or {}).get("device_type"),
                                            "last_location": (by_prev.get(c) or {}).get("location"),

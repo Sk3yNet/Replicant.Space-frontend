@@ -1333,3 +1333,31 @@ def test_a_survey_controller_in_another_system_is_fetched_not_stalled_on(client)
     m["fetch_ctrl"] = {"0": 2}
     steps, problems = client.portal.call(e.fleet_phase_steps, f, m, "work", devs)
     assert not steps and m.get("stall") and "is in SOL, not in LERNA" in problems[0]
+
+
+def test_device_not_found_drops_a_kept_unlisted_device(client):  # noqa: F811
+    """Joe 2026-11-30: Chaser_4's lost freighters stayed on the fleet card for 12 h after leaving the game's list."""
+    from rsweb import automations as au
+    db, e = client.app.state.db, eng(client)
+    client.portal.call(db.kv_set, "devices", [
+        {"device_code": "DEADBEEF", "device_type": "cargo_freighter", "status": "idle", "location": "SOL-OBJ-1",
+         "unlisted": True, "unlisted_since": au._now().isoformat(), "location_stale": True},
+        {"device_code": "FEEDBEEF", "device_type": "cargo_freighter", "status": "idle", "location": "SOL-3-L4"}])
+    steps = [au.step("DEADBEEF → SOL-3-L4", "/devices/DEADBEEF", {"command": "travel", "destination": "SOL-3-L4"})]
+    job = client.portal.call(e.create_job, "rock_chaser", "move", "DEADBEEF", steps, {}, True)
+    client.portal.call(e._advance, job["id"])
+    codes = [d["device_code"] for d in client.portal.call(db.kv_get, "devices", [])]
+    assert codes == ["FEEDBEEF"], codes
+
+
+def test_sync_drops_a_still_device_the_game_no_longer_knows(client):  # noqa: F811
+    """Joe 2026-11-30: a device that leaves the list standing still is asked about once; a surging one is kept."""
+    db, w = client.app.state.db, client.app.state.worker
+    client.portal.call(w.sync_devices)
+    devs = client.portal.call(db.kv_get, "devices", [])
+    client.portal.call(db.kv_set, "devices", devs + [
+        {"device_code": "DEADBEEF", "device_type": "cargo_freighter", "status": "idle", "location": "SOL-OBJ-1"},
+        {"device_code": "5E5E5E5E", "device_type": "cargo_freighter", "status": "surging", "location": None}])
+    client.portal.call(w.sync_devices)
+    by = {d["device_code"]: d for d in client.portal.call(db.kv_get, "devices", [])}
+    assert "DEADBEEF" not in by and by["5E5E5E5E"].get("unlisted")

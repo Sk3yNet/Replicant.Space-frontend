@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.573.2"
+VERSION = "1.573.3"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.573.3", "2026-11-30", "Lost devices leave the fleet card (Joe: Chaser_4's 5 freighters, gone at XANDUNYR-OBJ-18, still showed as \"in transit\"). A device that drops out of the game's list while standing still is asked about once; when the game answers \"Device not found\" it leaves the device list at once and shows on the Lost devices page, instead of lingering 12 hours. A command answered \"Device not found\" does the same. Until then the fleet card marks such a device with a red ? (missing) instead of ⇢ (in transit), which stays for devices on their way."),
     ("1.573.2", "2026-11-30", "A rock chaser no longer orders members the game has lost (Joe: Chaser_4's 5 cargo freighters vanished at XANDUNYR-OBJ-18 and got a new \"off XANDUNYR-OBJ-18\" job each every few minutes, all failing with \"Device not found\"). A fleet member the game's device list leaves out, and that isn't travelling, gets no chaser orders, so the warnings stop and the fleet counts those freighters as missing."),
     ("1.573.1", "2026-11-28", "A print waiting for resources reads \"needs volatiles 39 of 100\" (Joe): the game names a missing resource one level deep, which the queue showed as \"needs have (volatiles) 39, need (volatiles) 100\"."),
     ("1.573.0", "2026-11-28", "The stay-within radius is around the fleet's station, with no star to type (Joe): the station is the home you last set by hand, and auto relocate never changes it. The fleet card reads \"staying within N ly of its station NIO\". Miner_9 and Miner_10 are set once to station NIO, 30 ly, so they head back toward the Gamma hub."),
