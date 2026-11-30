@@ -1069,7 +1069,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
             left_dry = await self.db.kv_get(pa.DRY_KV, {}) or {}
             left_dry = {k: v for k, v in left_dry.items() if _ts(v) and (now - _ts(v)).total_seconds() < pa.LEFT_DRY_HOURS * 3600}
-            star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, await self.commandable(devices),
+            star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, await self.commandable(devices, steady=True),
                                    far=far_from(starts), dry_now=set(left_dry) | set(nothing), near=near)
             if star:
                 left_dry[home] = now_iso()   # no fleet picks it again for a while (Miner_3 went back and forth)
@@ -1463,7 +1463,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         which neither, and all 30 devices aboard 15DFB014 went out_of_range before they could be unloaded."""
         from . import fleets as fl
         star = star_of(star)
-        if not star or star in await self.commandable(devices):
+        if not star or star in await self.commandable(devices, steady=True):
             return None
         if fl.fleet_replicant(f, devices, await self.db.kv_get("replicants", {}) or {}):
             return None
@@ -1778,6 +1778,13 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         for f in free:
             weak = self.scout_unhealthy(f, devices, self.SCOUT_START_CAPACITY)
             if weak:
+                # repairs come home: a worn fleet left elsewhere goes home first (fleet check 2026-11-30: Surveyor 9 sat
+                # 5 days at LAOWAOI, 14 ly from its NIO home, "waiting for repairs" that only come to the home)
+                moved = await self.gather_home(f, devices)
+                if moved:
+                    out.append(f"{f['name']}: {moved} (for repairs)")
+                    changed = True
+                    continue
                 tried = set(f.get("repair_deploys") or [])
                 sent = await self.deploy_for_repairs(f, [c for c in weak if c not in tried], devices)
                 if sent:   # once per worn member: the device list may lag the deploy

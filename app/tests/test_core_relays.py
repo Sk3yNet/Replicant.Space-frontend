@@ -668,6 +668,35 @@ def test_pathing_pass_prospects_then_relocates(client):
     assert not any("moving home: HOMEA → AHEADB" in n["title"] for n in notes)   # announced ahead only (1.381.0)
 
 
+def test_pathing_skips_a_system_only_a_roaming_replicant_covers(client):
+    """1.573.6 (fleet check 2026-11-30): Delta Miner 2 picked ORPHERION on 11-25 while Delta Surveyor's vessel was there;
+    its controllers landed out_of_range once the surveyor left. A new home needs coverage without roaming replicants."""
+    from rsweb import prospects
+    eng, db = client.app.state.worker.automations, client.app.state.db
+    seen = []
+
+    async def commandable(devices, stars=None, without=None, steady=False, **kw):
+        seen.append(steady)
+        return {"HOMEA", "NETB"} | (set() if steady else {"SURVC"})
+    eng.commandable = commandable
+    stars = {"HOMEA": (0, 0, 0), "NETB": (10, 0, 0), "SURVC": (5, 0, 0)}
+    client.portal.call(db.kv_set, "stars", {"stars": [{"designation": k, "position": dict(zip("xyz", v))} for k, v in stars.items()]})
+    rich = {"asteroid_belt": {"belts": [{"designation": "X", "density": "dense", "resources": {"structural": "rich", "rares": "high"}}]}}
+    poor = {"asteroid_belt": {"belts": [{"designation": "X", "density": "sparse", "resources": {"structural": "low"}}]}}
+    for s, b in (("NETB", poor), ("SURVC", rich)):
+        client.portal.call(db.execute, "INSERT OR REPLACE INTO systems(star, data, updated_at) VALUES(?,?,?)",
+                           (s, json.dumps(b), "2026-10-08T00:00:00+00:00"))
+    client.portal.call(db.kv_set, "devices", [])
+    client.portal.call(db.kv_set, "station_nio_fix", "done")
+    client.portal.call(db.kv_set, "salvage_state", {"nothing": {"HOMEA": datetime.now(timezone.utc).isoformat()}})
+    client.portal.call(eng.save_fleets, [{"id": "m1", "name": "Miner 1", "role": "mining", "home": "HOMEA", "station": True,
+                                          "auto_relocate": True, "depleted_since": "2026-10-01T00:00:00+00:00", "wants": {}}])
+    prospects.forget_inputs()
+    out = client.portal.call(eng.pathing_pass, True)
+    assert out == ["Miner 1: next home NETB"], out
+    assert True in seen
+
+
 def test_pathing_home_beyond_stay_radius_moves_back_at_once(client):
     """1.571.0 (Joe 2026-11-28): a fleet set to stay within 30 ly of GAMMA, its home 40 ly out (and not dry), picks a
     home inside the radius on the next pass, though a farther system scores higher."""

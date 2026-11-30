@@ -1544,6 +1544,27 @@ def test_idle_fleet_away_from_home_gathers_and_goes_home_together(client):
     assert client.portal.call(eng.gather_home, g, devices, True) is None        # at home already
 
 
+def test_worn_auto_scout_fleet_away_from_home_goes_home_for_repairs(client):
+    """Fleet check 2026-11-30: Surveyor 9 sat 5 days at LAOWAOI "waiting for repairs", which only come to its home."""
+    eng, db = client.app.state.worker.automations, client.app.state.db
+    rider = lambda c, cap: {"device_code": c, "device_type": "survey_drone", "location": None, "status": "stowed",  # noqa: E731
+                            "stowed_in_device_code": "V", "tags": ["fleet:s"], "features": ["cruise", "stow"],
+                            "operational_capacity": cap}
+    ves = {"device_code": "V", "device_type": "heaven_vessel", "location": "AAA-8-L4", "status": "idle", "tags": ["fleet:s"],
+           "features": ["surge", "cruise"], "stow_capacity": 4, "operational_capacity": 100}
+    client.portal.call(db.kv_set, "devices", [ves, rider("D1", 60), rider("D2", 100)])
+
+    async def commandable(devices, stars=None, without=None, **kw):
+        return {"AAA", "BBB"}
+    eng.commandable = commandable
+    client.portal.call(eng.save_fleets, [{"id": "s", "name": "S", "role": "explore", "home": "BBB", "station": True,
+                                          "auto_scout": True, "wants": {}, "mission": {"status": "done", "log": []}}])
+    out = client.portal.call(eng.auto_scout_pass)
+    assert out == ["S: gathering in AAA, then home to BBB (for repairs)"], out
+    f = next(x for x in client.portal.call(eng.fleets) if x["id"] == "s")
+    assert f["mission"]["status"] == "running" and f["mission"]["targets"] == ["BBB"]
+
+
 def test_template_save_takes_a_large_grid(client):
     """Six templates × ~85 device types × 2 boxes passed Starlette's 1,000-field default: every save got a 400."""
     client.post("/loadouts/phases", data={"new_phase": "Big"}, headers=HX)
