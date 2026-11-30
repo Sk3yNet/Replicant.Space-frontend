@@ -79,7 +79,9 @@ def test_due_reads_and_target_steps():
     t = {"dest": "SOL-3", "activate": True}
     assert ib.target_step(None, t) == "gone"
     d = {"location": "SOL-3", "tags": ["at:sol-3"], "available_commands": ["deploy"]}
-    assert ib.target_step(d, t) == "wait"   # logistics still has it
+    assert ib.target_step({**d, "tags": ["at:sol-4"]}, t) == "wait"   # logistics still has it
+    assert ib.target_step({**d, "tags": ["at:sol-3", "to:sol"]}, t) == "wait"
+    assert ib.target_step(d, t) == "deploy"   # already on its pin: nothing will clear the tag (LOG 09, 2026-11-30)
     d["tags"] = []
     assert ib.target_step(d, t) == "deploy"
     d["available_commands"] = ["activate"]

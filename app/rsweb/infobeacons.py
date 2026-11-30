@@ -219,8 +219,11 @@ def at_dest(d: dict, dest: str) -> bool:
     dest = (dest or "").upper()
     if not loc or d.get("stowed_in_device_code") or d.get("attached_to_device_code"):
         return False
-    if any(str(t).startswith(("to:", "at:")) or t == "lift" for t in d.get("tags") or []):
-        return False   # logistics still has it to move (the tags go on arrival)
+    # logistics still has it to move (the tags go on arrival); an at: pin it already stands on counts as arrived, since
+    # no carrier ever moves it and so nobody clears the tag (live 2026-11-30: LOG 09 at DELTA-OBJ-2 waited for days)
+    if any(str(t).startswith("to:") or t == "lift" or (str(t).startswith("at:") and str(t)[3:].upper() != loc)
+           for t in d.get("tags") or []):
+        return False
     return loc == dest if "-" in dest else loc.split("-")[0] == dest
 
 
