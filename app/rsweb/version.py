@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.573.4"
+VERSION = "1.573.5"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.573.5", "2026-11-30", "An information beacon the game calls \"already deployed\" gets its text and is switched on (Joe: the LOG 09 beacon at DELTA-OBJ-2). The game still offered deploy on it and refused each deploy, so the Info beacons pass gave up after three tries. Beacons stuck that way are tried once more."),
     ("1.573.4", "2026-11-30", "An information beacon that is already standing on its deploy spot gets deployed, written and switched on (Joe: the LOG 09 beacon at DELTA-OBJ-2 sat idle for days). No carrier ever moved it, so its at: tag was never cleared and the Info beacons pass kept waiting for logistics."),
     ("1.573.3", "2026-11-30", "Lost devices leave the fleet card (Joe: Chaser_4's 5 freighters, gone at XANDUNYR-OBJ-18, still showed as \"in transit\"). A device that drops out of the game's list while standing still is asked about once; when the game answers \"Device not found\" it leaves the device list at once and shows on the Lost devices page, instead of lingering 12 hours. A command answered \"Device not found\" does the same. Until then the fleet card marks such a device with a red ? (missing) instead of ⇢ (in transit), which stays for devices on their way."),
     ("1.573.2", "2026-11-30", "A rock chaser no longer orders members the game has lost (Joe: Chaser_4's 5 cargo freighters vanished at XANDUNYR-OBJ-18 and got a new \"off XANDUNYR-OBJ-18\" job each every few minutes, all failing with \"Device not found\"). A fleet member the game's device list leaves out, and that isn't travelling, gets no chaser orders, so the warnings stop and the fleet counts those freighters as missing."),

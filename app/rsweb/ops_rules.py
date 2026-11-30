@@ -1279,7 +1279,13 @@ class OpsRules:
         now = _now()
         for code, t in list(targets.items()):
             if t.get("stuck"):
-                continue
+                if not (str(t["stuck"]).startswith("deploy ") and not t.get("retried_deploy")):
+                    continue
+                # stuck on deploy before 1.573.5 knew the "already deployed" answer: once more, to learn it
+                t.pop("stuck")
+                (t.get("tries") or {}).pop("deploy", None)
+                (t.get("sent") or {}).pop("deploy", None)
+                t["retried_deploy"] = changed = True
             step = ib.target_step(by.get(code), t)
             if step in ("gone", "done"):
                 targets.pop(code)
@@ -1312,6 +1318,12 @@ class OpsRules:
             t.setdefault("sent", {})[step] = now_iso()
             t.setdefault("tries", {})[step] = tries + 1
             changed = True
+            if step == "deploy" and not ok and ib.ALREADY_DEPLOYED in str(err or "").lower():
+                t["deployed"] = True   # the text and the broadcast come next
+                text = f"information beacon {code} at {t.get('dest')} is already deployed"
+                await self.log("info_beacons", text)
+                out.append(text)
+                continue
             text = f"information beacon {code}: {step} at {t.get('dest')}" + ("" if ok else f" refused: {err}")
             await self.log("info_beacons", text, "info" if ok else "warning")
             out.append(text)

@@ -187,6 +187,7 @@ REREAD_HOURS = 24      # a beacon read this long ago is read again by the next s
 TARGETS_KV = "info_beacon_targets"   # {code: {dest, activate, set_at, sent: {step: iso}, tries: {step: n}, stuck}}
 RESEND_MIN = 10        # a step sent this long ago without the device list showing it done is sent again
 MAX_TRIES = 3
+ALREADY_DEPLOYED = "already deployed"   # the game's refusal while it still lists deploy (8E8C91AF, 2026-11-30)
 
 
 def _age_h(iso: str | None, now: datetime | None = None) -> float | None:
@@ -234,7 +235,7 @@ def target_step(d: dict | None, t: dict) -> str:
     if not at_dest(d, t.get("dest") or ""):
         return "wait"
     cmds = d.get("available_commands") or []
-    if "deploy" in cmds:
+    if "deploy" in cmds and not t.get("deployed"):   # the game may still offer deploy on a deployed beacon (live 2026-11-30)
         return "deploy"
     if t.get("text") and not t.get("described") and description(d) != t["text"]:
         return "describe"   # the bulk import's text goes on before the broadcast starts

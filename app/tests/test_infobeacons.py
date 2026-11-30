@@ -82,6 +82,7 @@ def test_due_reads_and_target_steps():
     assert ib.target_step({**d, "tags": ["at:sol-4"]}, t) == "wait"   # logistics still has it
     assert ib.target_step({**d, "tags": ["at:sol-3", "to:sol"]}, t) == "wait"
     assert ib.target_step(d, t) == "deploy"   # already on its pin: nothing will clear the tag (LOG 09, 2026-11-30)
+    assert ib.target_step(d, {**t, "deployed": True}) == "activate"   # the game said "already deployed"
     d["tags"] = []
     assert ib.target_step(d, t) == "deploy"
     d["available_commands"] = ["activate"]
@@ -240,3 +241,29 @@ def test_an_idle_beacon_offering_deactivate_is_still_free():
          "available_commands": ["change_owner", "deactivate", "decommission", "deploy", "stow"]}
     assert ib.free_beacon(d, {}, {})
     assert not ib.free_beacon({**d, "status": "broadcasting"}, {}, {})
+
+
+def test_already_deployed_answer_moves_on_to_the_text(client):
+    from tests.test_ops import eng
+    a = _beacon(client, code="IB0000D1", loc="SOL-3", available_commands=["deploy", "deactivate", "stow"])
+    client.portal.call(client.app.state.worker.sync_devices)
+    db = client.app.state.db
+    client.portal.call(db.kv_set, ib.TARGETS_KV, {"IB0000D1": {"dest": "SOL-3", "activate": True, "text": "LOG 09",
+                                                              "stuck": "deploy sent 3 times without effect",
+                                                              "tries": {"deploy": 3}}})
+    e = eng(client)
+    sent = []
+
+    async def send(method, path, body, label, **kw):
+        sent.append(body)
+        if body.get("command") == "deploy":
+            return False, None, '{"error": "Device is already deployed"}'
+        return True, {}, None
+    e.send = send
+    out = client.portal.call(e.info_beacon_pass)
+    assert "already deployed" in out[0], out
+    t = client.portal.call(db.kv_get, ib.TARGETS_KV, {})["IB0000D1"]
+    assert t["deployed"] and not t.get("stuck")
+    out = client.portal.call(e.info_beacon_pass)
+    assert "describe at SOL-3" in out[0], out
+    assert sent[-1] == ib.settings_body("LOG 09")
