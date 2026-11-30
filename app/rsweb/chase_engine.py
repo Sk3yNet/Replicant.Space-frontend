@@ -23,6 +23,12 @@ def _now() -> float:
     return datetime.now(timezone.utc).timestamp()
 
 
+def _gone(d: dict) -> bool:
+    """Left out of the game's device list and not travelling: the game no longer knows it (lost or destroyed)."""
+    st = str(d.get("status") or "").lower()
+    return bool(d.get("unlisted")) and not st.startswith(("travel", "cruis", "surg", "moving"))
+
+
 class ChaseMixin:
     async def rock_chase_pass(self) -> list[str]:
         """Every rock chaser fleet: choose / follow its target, mine it, ship the pile, leave in time, search the Kuiper belt
@@ -92,7 +98,9 @@ class ChaseMixin:
         from . import rockchase as rc
         from . import rockmining as rm
         devices, objs = ctx["devices"], ctx["objs"]
-        ms = fl.members(f, devices)
+        # live 2026-11-30: Chaser_4's 5 freighters left the game's list at XANDUNYR-OBJ-18 ("Device not found") and got a
+        # new move job each every 2-5 min; a member the game no longer lists, and that isn't on its way, gets no orders
+        ms = [d for d in fl.members(f, devices) if not _gone(d)]
         k = rc.kinds(ms)
         out: list[str] = []
         need = self._chase_need(f, run, ctx, k)

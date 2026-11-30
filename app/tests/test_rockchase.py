@@ -529,6 +529,19 @@ def test_idle_member_leaves_a_rock_the_fleet_is_not_working(client):  # noqa: F8
     assert "Chaser: FR1 leaves SOL-OBJ-1 for SOL-3-L4: nothing waits at a rock" in out
 
 
+
+def test_member_the_game_no_longer_lists_gets_no_move_off_a_rock(client):  # noqa: F811
+    """Live 2026-11-30: Chaser_4's freighters left the game's list at XANDUNYR-OBJ-18 and got a failing job every few min."""
+    fr = {"device_code": "FR1", "device_type": "cargo_freighter", "location": "SOL-OBJ-1", "status": "idle",
+          "tags": ["fleet:rc"], "features": ["transport", "cruise"], "cargo_capacity": 500,
+          "available_commands": ["travel"], "unlisted": True, "unlisted_since": iso(0), "location_stale": True}
+    db, e = _setup(client, [rig("RIG1", "SOL-3-L4"), fr], {"SOL-OBJ-1": rock(pct={"rares": 0})})
+    f = client.portal.call(e.fleets)
+    f[0]["chase_run"] = {"phase": "idle", "drops": {"SOL-OBJ-1": "SOL-3-L4"}, "searched": {"SOL": iso(0)}}
+    client.portal.call(e.save_fleets, f)
+    out = client.portal.call(e.rock_chase_pass)
+    assert not any("FR1" in line for line in out), out
+
 def test_rock_leaver_loads_the_pile_and_the_card_shows_each_step(client):  # noqa: F811
     from test_ops import H
     fr = {"device_code": "FR1", "device_type": "cargo_freighter", "location": "SOL-OBJ-1", "status": "idle",
