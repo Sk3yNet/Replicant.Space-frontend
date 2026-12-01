@@ -429,6 +429,33 @@ def _bridges(net: dict, pos: dict[str, Any], max_new: int, long: bool = False) -
 
 
 MAX_CHAIN = 25   # new relays a target's chain may need at most (a relay target, Map › Relays)
+MAX_CHAIN_OVERRIDE = 150   # the most a target's own limit (Allow up to, owner 2026-12-01) may raise it to
+
+
+def target_cap(t: dict | None) -> int:
+    """The most new relays a relay target's chain may need: its own limit (`max`, set on Map › Relays) or MAX_CHAIN."""
+    try:
+        n = int((t or {}).get("max") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return max(1, min(n, MAX_CHAIN_OVERRIDE)) if n > 0 else MAX_CHAIN
+
+
+def nearest_hub_node(net: dict, pos: dict[str, Any], target: str) -> tuple[str, float] | None:
+    """(system, ly) of the nearest system in a relay network with a hub, straight-line from `target`: why a target
+    has no route (a chain needs about ly / 7.5 relays). None when there's no such network or no position."""
+    hubs = hub_nets(net)
+    xyz_all, _ = star_grid(pos)
+    x = xyz_all.get(target.upper())
+    if x is None or not hubs:
+        return None
+    best = None
+    for s, n in net["nodes"].items():
+        if net["of"].get(s) in hubs and n.get("xyz") is not None:
+            d = math.dist(x, n["xyz"])
+            if best is None or d < best[1]:
+                best = (s, round(d, 1))
+    return best
 
 
 def hub_nets(net: dict) -> set[int]:

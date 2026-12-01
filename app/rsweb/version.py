@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.575.0"
+VERSION = "1.576.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.576.0", "2026-12-01", "Map › Relays: relay targets can use longer chains (Joe: MAZARAR and TRYNLLYR had no route). The app limits a target's chain to 25 new relays; a target past that now says which hub network system is nearest and about how many relays it would take, and Allow up to raises the limit for that target (up to 150), ordering every relay on the chain."),
     ("1.575.0", "2026-12-01", "Chatter: Own voice only (Joe: Ordwin should sound like Ordwin in every message). NPCs named in the new Chatter setting say only the messages written for them: they never speak a line or an answer meant for any NPC, so Ordwin, who is sure the galaxy is a game, never says somebody else's ordinary line."),
     ("1.574.1", "2026-12-01", "A star without a Kuiper belt sends its pinned devices to the Oort cloud (Joe: the XANRANIS story beacon's trip failed with \"No kuiper belt at this location\"). When the game refuses a trip that way, devices pinned to that Kuiper spot are pinned to the star's Oort cloud, and an information beacon's deploy location follows, its log saying Oort cloud where it said Kuiper belt."),
     ("1.574.0", "2026-11-30", "Fleet check fixes. A mining fleet picking its next home no longer counts a system covered only by a passing survey or logistics vessel (Delta Miner 2 chose ORPHERION on 11-25 while Delta Surveyor was there; its three controllers landed out of range there once the surveyor left). A worn auto-scout fleet left away from home now goes home for repairs instead of waiting where it is (Surveyor 9 sat five days at LAOWAOI)."),

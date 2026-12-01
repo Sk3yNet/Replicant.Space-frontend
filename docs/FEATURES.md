@@ -226,6 +226,9 @@ color and note; either kind shows at any distance and wins the hover.
   stations* ticked, a deep space relay station where it saves five relays or more (never a hub).
   - Their prints rank just ahead of the rollout's (*relay target* in print queues). A system both want gets one
     order; a rollout order a chain uses moves up to the target's priority.
+  - A chain may need 25 new relays at most. A target past that shows *no route* with the nearest system in a hub
+    network and about how many relays it would take; *Allow up to* raises that target's limit (up to 150, 0 for the
+    default), and every relay on the longer chain is ordered.
 - **Relay rollout**: a relay in every system within a radius of seed systems you name, nearest first.
   - Each seed has its own radius (a box per seed, or `STAR:ly` in the seeds list); unset ones use the default.
   - As many orders open as your logistics vessels with a replicant aboard have free hold slots (each as *add* on the

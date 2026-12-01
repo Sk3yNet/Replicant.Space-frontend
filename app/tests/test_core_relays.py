@@ -2080,3 +2080,37 @@ def test_no_lagrange_recheck_survives_a_game_error(client):
     assert set(client.portal.call(db.kv_get, "no_lagrange_tried", {})) == {"ALG", "BEX"}
     assert client.portal.call(db.fetchone, "SELECT 1 FROM systems WHERE star='BEX'") is not None
     assert client.portal.call(db.fetchone, "SELECT 1 FROM systems WHERE star='ALG'") is None
+
+
+def test_relay_target_allow_longer_chain(client):
+    """Owner 2026-12-01: MAZARAR and TRYNLLYR had no route (over 25 relays from a hub network); Allow up to raises the
+    limit for one target, and a no route row says how far the nearest hub network system is."""
+    from rsweb import relayroll as rr
+    from rsweb import ward_orders as wo
+    db = client.app.state.db
+    eng = client.app.state.worker.automations
+    stars = [{"designation": f"S{i}", "position": {"x": 7 * i, "y": 0, "z": 0}} for i in range(31)]
+    client.portal.call(db.kv_set, "stars", {"stars": stars})
+    devs = [{"device_code": "HUB", "device_type": "system_hub", "location": "S0-4-L4", "status": "active"}]
+    calls = []
+
+    async def devices():
+        return devs
+
+    async def order(kind, star, user="", rollout=False, target=False):
+        calls.append(star)
+        orders = await db.kv_get(wo.kv_key(kind), {}) or {}
+        orders[star] = {"at": "2026-12-01T00:00:00+00:00", "how": "print"}
+        await db.kv_set(wo.kv_key(kind), orders)
+        return "ok"
+    eng.devices, eng.order_outpost = devices, order
+    client.post("/map/relays/target", headers=HX, data={"action": "add", "star": "S30"})
+    t = client.portal.call(db.kv_get, rr.TARGETS_KV, {})["S30"]
+    assert t["status"] == "no_route" and calls == [] and t["near"] == ["S0", 210.0] and "about 28 relays" in t["why"]
+    page = client.get("/map/relays", headers=H).text
+    assert "Allow up to" in page and "about 28 relays" in page
+    client.post("/map/relays/target", headers=HX, data={"action": "allow", "star": "S30", "max": "40"})
+    t = client.portal.call(db.kv_get, rr.TARGETS_KV, {})["S30"]
+    assert t["max"] == 40 and t["status"] == "building" and len(t["chain"]) == 29 and len(calls) == 29
+    client.post("/map/relays/target", headers=HX, data={"action": "allow", "star": "S30", "max": "0"})
+    assert "max" not in client.portal.call(db.kv_get, rr.TARGETS_KV, {})["S30"]

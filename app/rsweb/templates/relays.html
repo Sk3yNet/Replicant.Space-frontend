@@ -55,12 +55,19 @@
     {% for s, t in targets | dictsort %}<tr><td><a href="/systems/{{ s }}">{{ s }}</a></td>
       <td>{% if t.status == 'linked' %}<span class="lv-done" title="in a hub's relay network">linked</span>
         {% elif t.status == 'building' %}<span class="st-move">building</span>{% if t.hub %} <span class="muted">to {{ t.hub }}</span>{% endif %}
-        {% elif t.status == 'no_route' %}<span class="lv-alert" title="no chain of 25 relays or fewer reaches a hub's network">no route</span>
+        {% elif t.status == 'no_route' %}<span class="lv-alert" title="{{ t.why or ('no chain of %d relays or fewer reaches a hub\'s network' % (t.max or 25)) }}">no route</span>
+          {% if t.why %}<div class="muted small">{{ t.why }}</div>{% endif %}
         {% else %}<span class="muted">planning</span>{% endif %}</td>
       <td class="num">{{ (t.chain or []) | length if t.status == 'building' else '' }}</td>
       <td>{% for x in t.chain or [] %}<a href="/systems/{{ x }}">{{ x }}</a>{% if x in (t.long or []) %} <span class="pill small">station</span>{% endif %}{% if x in (t.failed or {}) %} <span class="pill small lv-alert" title="{{ t.failed[x] }}">can't order</span>{% elif x in orders %} <span class="pill small st-move">on order</span>{% endif %}{{ ' → ' if not loop.last }}{% endfor %}
 </td>
-      <td><button class="small ghost" hx-post="/map/relays/target" hx-vals='{{ {"action": "check", "star": s} | tojson }}' hx-target="next .rt-row">Check now</button>
+      <td>{% if t.status == 'no_route' or t.max %}<form class="row small" hx-post="/map/relays/target" hx-target="next .rt-row"
+            hx-confirm="Let the chain to {{ s }} use this many new relays? Every one of them is ordered (spares sent, else printed).">
+          <input type="hidden" name="action" value="allow"><input type="hidden" name="star" value="{{ s }}">
+          <label title="the most new relays this target's chain may need (default 25, at most 150; 0 = default)">Allow up to
+            <input name="max" type="number" min="0" max="150" size="4" value="{{ t.max or ((((t.near or [0, 0])[1] / 7.5) | round(0, 'ceil') | int) + 5 if t.near else 50) }}"> relays</label>
+          <button class="small">Allow</button></form>{% endif %}
+        <button class="small ghost" hx-post="/map/relays/target" hx-vals='{{ {"action": "check", "star": s} | tojson }}' hx-target="next .rt-row">Check now</button>
         <button class="small ghost" hx-post="/map/relays/target" hx-vals='{{ {"action": "remove", "star": s} | tojson }}' hx-target="next .rt-row"
           hx-confirm="Stop working toward {{ s }}? Relay orders already made stay.">Remove</button><span class="rt-row"></span></td></tr>{% endfor %}
   </table>{% else %}<p class="muted small">No targets yet.</p>{% endif %}

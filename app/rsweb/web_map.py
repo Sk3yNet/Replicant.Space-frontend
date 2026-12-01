@@ -206,9 +206,11 @@ async def map_relays_rollout(request: Request, action: str = Form(...), seeds: s
 
 
 @router.post("/map/relays/target", response_class=HTMLResponse)
-async def map_relays_target(request: Request, action: str = Form(...), star: str = Form(""), user: str = Depends(current_user)):
-    """Relay targets: add a system (its chain to a hub's network is ordered right away), check one again now, or remove
-    one (relay orders already made stay; cancel them on the Wards & hubs page)."""
+async def map_relays_target(request: Request, action: str = Form(...), star: str = Form(""), max_: str = Form("", alias="max"),
+                            user: str = Depends(current_user)):
+    """Relay targets: add a system (its chain to a hub's network is ordered right away), check one again now, remove
+    one (relay orders already made stay; cancel them on the Wards & hubs page), or `allow` a longer chain than the
+    default 25 relays for one (`max`, up to relaynet.MAX_CHAIN_OVERRIDE; blank or 0 goes back to the default)."""
     from . import relaynet
     from . import relayroll as rr
     from .db import now_iso
@@ -228,11 +230,26 @@ async def map_relays_target(request: Request, action: str = Form(...), star: str
                 targets.setdefault(s, {"at": now_iso(), "by": user, "status": "planning"})
             await db.kv_set(rr.TARGETS_KV, targets)
             await eng.log("wards", f"relay target {', '.join(stars)} added (by {user})")
+        elif action == "allow":
+            try:
+                n = int(max_ or 0)
+            except ValueError:
+                return HTMLResponse('<span class="lv-alert small">Give a number of relays.</span>')
+            n = min(n, relaynet.MAX_CHAIN_OVERRIDE)
+            for s in stars:
+                if s in targets:
+                    if n > 0:
+                        targets[s]["max"] = n
+                    else:
+                        targets[s].pop("max", None)
+            await db.kv_set(rr.TARGETS_KV, targets)
+            await eng.log("wards", f"relay target {', '.join(stars)}: chains up to "
+                          f"{n if n > 0 else relaynet.MAX_CHAIN} relays allowed (by {user})")
         elif action == "remove":
             for s in stars:
                 targets.pop(s, None)
             await db.kv_set(rr.TARGETS_KV, targets)
-        if action in ("add", "check"):
+        if action in ("add", "check", "allow"):
             for s in stars:
                 await eng.relay_target_pass(only=s)
     return HTMLResponse("", headers={"HX-Refresh": "true"})

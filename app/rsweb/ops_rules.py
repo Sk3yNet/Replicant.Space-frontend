@@ -891,20 +891,26 @@ class OpsRules:
             planned = {**{s: net["hop"] for s in relays}, **{s: net["long_hop"] for s in stations}}
             avoid = await wo.no_lagrange(self.db)
             planned = {s_: r_ for s_, r_ in planned.items() if s_ not in avoid}
-            res = await asyncio.to_thread(relaynet.chain_to_hub, net, pos, star, planned, long, relaynet.MAX_CHAIN, avoid)
+            cap = relaynet.target_cap(t)
+            res = await asyncio.to_thread(relaynet.chain_to_hub, net, pos, star, planned, long, cap, avoid)
             t["checked"] = now_iso()
             if res is None:
-                t.update(status="no_route", chain=[], long=[], via=[], waiting=[])
+                near = relaynet.nearest_hub_node(net, pos, star)
+                why = (f"{star} has no L4/L5 point for a relay" if star in avoid and star not in net["nodes"] else
+                       f"no chain of {cap} relays or fewer links it to a hub's network"
+                       + (f"; the nearest system in one is {near[0]}, {near[1]} ly away (about "
+                          f"{-(-near[1] // float(net.get('hop') or relaynet.RELAY_LY)):.0f} relays)" if near else ""))
+                t.update(status="no_route", chain=[], long=[], via=[], waiting=[], why=why,
+                         near=list(near) if near else None)
                 if (targets[star].get("status") or "") != "no_route":
-                    await self.log("wards", f"relay target {star}: no chain of {relaynet.MAX_CHAIN} relays or fewer "
-                                   "links it to a hub's network" + ("" if long else " (long-range stations are off)"),
+                    await self.log("wards", f"relay target {star}: {why}" + ("" if long else " (long-range stations are off)"),
                                    "alert", notify=True)
             elif res["linked"]:
                 if targets[star].get("status") != "linked":
                     t["linked_at"] = now_iso()
                     await self.log("wards", f"relay target {star} is linked to a hub's relay network: commands reach it "
                                    "with no replicant there", notify=True)
-                t.update(status="linked", waiting=[], failed={})
+                t.update(status="linked", waiting=[], failed={}, why="", near=None)
             else:
                 failed = {}
                 for s in res["stars"]:
@@ -919,6 +925,7 @@ class OpsRules:
                     else:
                         failed[s] = msg
                 # the whole chain still to go: on the next pass its systems are on order and count as up in the search
+                t.update(why="", near=None)
                 t.update(status="building", chain=res["path"], long=res["path_long"], via=res["via"], hub=res.get("hub"),
                          waiting=res["path"], failed=failed)
             targets = await self.db.kv_get(rr.TARGETS_KV, {}) or {}
