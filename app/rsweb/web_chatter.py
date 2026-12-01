@@ -37,10 +37,11 @@ async def chatter_page(request: Request, user: str = Depends(current_user)):
         answers[r.get("after") or f"to:{r.get('to')}"].append(r)
     names = {c: r.get("name") or c for c, r in reps.items()}
     npc_list = [names[c] for c in ch.npcs(reps)]
+    own_names = ", ".join(names.get(c, c) for c in cfg.get("own_voice") or [])
     not_npc = [names[c] for c in reps if c not in ch.npcs(reps)]
     return await page(request, user, "chatter.html", "chatter", cfg=cfg, state=state, by_trigger=groups, answers=answers,
                       names=names, triggers=ch.TRIGGERS, slots=ch.SLOTS,
-                      channels=await channels(request.app.state.db, cfg), npc_list=npc_list, not_npc=not_npc,
+                      channels=await channels(request.app.state.db, cfg), npc_list=npc_list, not_npc=not_npc, own_names=own_names,
                       today=ch.posted_today(state), describe=lambda m: ch.describe(m, reps),
                       channel=lambda m: ch.channel_of(m, cfg, "(same as the post)"))
 
@@ -126,6 +127,19 @@ async def chatter_settings(request: Request, user: str = Depends(current_user)):
                 bad.append(f"hours for {key} (between 0 and 720, or blank for never)")
                 limits[key] = (cfg["limits"] or {}).get(key)
         cfg["limits"] = limits
+    if "own_voice" in form:   # names or codes, comma separated: NPCs that never say a message meant for any NPC
+        reps = (await load_state(request))["replicants"]
+        own = []
+        for w in str(form.get("own_voice") or "").replace("\n", ",").split(","):
+            w = w.strip()
+            if not w:
+                continue
+            c = ch._resolve(w, reps)
+            if c and c != "any":
+                own.append(c)
+            else:
+                bad.append(f"{w} (not one of your replicants)")
+        cfg["own_voice"] = sorted(set(own))
     await _save(request, cfg)
     msg = f"Saved. Posting is {'on' if cfg['enabled'] else 'off'}."
     if bad:
@@ -199,7 +213,7 @@ async def chatter_post(request: Request, id: str = Form(...), user: str = Depend
     db = request.app.state.db
     state = ch.norm_state(await db.kv_get(ch.STATE_KV, {}))
     can = ch.poster_check(reps, ch.relay_stars(st["devices"]), state)
-    by = ch.speaker_for(m, None, reps, can=can)
+    by = ch.speaker_for(m, None, reps, can=can, own=ch.own_voice(cfg))
     if not by:
         return HTMLResponse('<span class="lv-alert">no NPC to say it (mark the replicant NPC on its page; it needs an active relay in its system)</span>')
     if not cfg["enabled"]:

@@ -42,6 +42,8 @@
     <div style="margin-top:4px">Answers wait <input name="delay_min" value="{{ cfg.delay_min }}" size="3"> to <input name="delay_max" value="{{ cfg.delay_max }}" size="3"> minutes,
       a conversation stops after <input name="max_depth" value="{{ cfg.max_depth }}" size="2"> answers,
       at most <input name="daily_cap" value="{{ cfg.daily_cap }}" size="3"> posts a day in all <span class="muted">(today: {{ today }})</span></div>
+    <div style="margin-top:4px">Own voice only <input name="own_voice" value="{{ own_names }}" size="40" placeholder="SK3Y-Ordwin_Sparelens">
+      <span class="muted">(names, comma separated: these NPCs say only messages written for them, never one for <i>any</i>)</span></div>
     <button class="small" style="margin-top:6px">Save</button>
   </form>
   <div id="chatter-set"></div>

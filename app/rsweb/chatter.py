@@ -41,7 +41,7 @@ TRIGGERS = {
 }
 DEFAULTS = {"enabled": False, "general": "#general", "bots": "#bots", "chance": 0.5, "reply_chance": 0.85,
             "npc_reply_chance": 0.5, "daily_cap": 20, "delay_min": 1, "delay_max": 6,
-            "max_depth": 4}
+            "max_depth": 4, "own_voice": []}
 UNSAFE = re.compile(r"[\"'&<>]")
 # placeholders a message may use: filled from the post it answers or the event it is about; a message whose
 # placeholders can't all be filled isn't picked
@@ -242,6 +242,12 @@ def npcs(reps: dict[str, dict]) -> list[str]:
     return [c for c, r in reps.items() if r.get("is_npc")]
 
 
+def own_voice(cfg: dict) -> set[str]:
+    """NPCs that speak only the messages written for them, never one meant for any NPC (Ordwin, who thinks the
+    galaxy is a game, would sound wrong saying anyone's line)."""
+    return {str(c) for c in cfg.get("own_voice") or []}
+
+
 def trigger_of(ev: dict, devices: list[dict], reps: dict[str, dict], exhausted: set[str] | None = None) -> tuple[str, str] | None:
     """(trigger, speaker code) for a game event, or None. The speaker is the replicant that took part: the one riding
     the vessel the event is about, else the owner of the device."""
@@ -393,14 +399,14 @@ def poster_check(reps: dict[str, dict], relays: set[str], state: dict, now: floa
 
 
 def speaker_for(m: dict, other_than: str | None, reps: dict[str, dict], rnd: random.Random | None = None,
-                can=None) -> str | None:
+                can=None, own: set[str] | None = None) -> str | None:
     """Who says `m`: its own NPC, or for "any" an NPC that can post, preferring one with our relay in its system."""
     rnd = rnd or random
     can = can or (lambda c: (True, True))
     if m.get("by") != "any":
         by = m.get("by")
         return by if by in reps and reps[by].get("is_npc") and by != other_than and can(by)[0] else None
-    pool = [c for c in npcs(reps) if c != other_than and can(c)[0]]
+    pool = [c for c in npcs(reps) if c != other_than and c not in (own or ()) and can(c)[0]]
     best = [c for c in pool if can(c)[1]]
     return rnd.choice(best or pool) if pool else None
 
@@ -445,7 +451,7 @@ class ChatterMixin:
             if not opts or random.random() >= float(cfg["npc_reply_chance"]):
                 return
             m = pick(opts, state)
-            by = speaker_for(m, None, reps, can=await self.chatter_can(reps, state))
+            by = speaker_for(m, None, reps, can=await self.chatter_can(reps, state), own=own_voice(cfg))
             if not by:
                 return
             chan = channel_of(m, cfg, p.get("channel"))
@@ -467,7 +473,8 @@ class ChatterMixin:
             cat = await self.db.kv_get("stars", {}) or {}
             region = next((x.get("region") for x in cat.get("stars") or [] if isinstance(x, dict) and x.get("designation") == star), None)
             values = {"star": star, "region": region}
-            opts = [m for m in fillable([m for m in cfg["lines"] if m.get("on") == trig and m.get("by") in (who, "any")], values)
+            mine = (who,) if who in own_voice(cfg) else (who, "any")
+            opts = [m for m in fillable([m for m in cfg["lines"] if m.get("on") == trig and m.get("by") in mine], values)
                     if ready(state, channel_of(m, cfg), cfg)]
             if not opts or random.random() >= float(cfg["chance"]):
                 return
@@ -499,7 +506,8 @@ class ChatterMixin:
             tried = [*(item.get("tried") or []), item["by"]]
             if item.get("alt") and len(tried) < MAX_TRIES:
                 can = await self.chatter_can(reps, state)
-                pool = [c for c in npcs(reps) if c not in tried and c != item.get("other_than") and can(c)[0]]
+                pool = [c for c in npcs(reps) if c not in tried and c != item.get("other_than")
+                        and c not in own_voice(cfg) and can(c)[0]]
                 pool = [c for c in pool if can(c)[1]] or pool
                 if pool:
                     nxt = random.choice(pool)
@@ -514,7 +522,7 @@ class ChatterMixin:
             opts = fillable(replies_to(item["id"], cfg), values)
             if opts and random.random() < float(cfg["reply_chance"]):
                 m = pick(opts, state)
-                by = speaker_for(m, item["by"], reps, can=await self.chatter_can(reps, state))
+                by = speaker_for(m, item["by"], reps, can=await self.chatter_can(reps, state), own=own_voice(cfg))
                 if by:
                     nxt = queue_item(m, by, channel_of(m, cfg, item["channel"]), cfg, item.get("depth", 0) + 1,
                                      f"answers {item['by']}", values=values)

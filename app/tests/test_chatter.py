@@ -211,7 +211,7 @@ def test_timer_per_channel_and_another_npc_tries_a_refused_reply(client, monkeyp
     assert sorted(p["text"] for p in posts) == ["Bots line.", "General line."]   # one per channel, then both wait
     _world(client).bobnet_refuse.update({REP, OTHER, third})
     _world(client).bobnet_refuse.discard(third)
-    monkeypatch.setattr(ch, "speaker_for", lambda m, other, reps, rnd=None, can=None: REP)   # the first try is refused
+    monkeypatch.setattr(ch, "speaker_for", lambda m, other, reps, rnd=None, can=None, own=None: REP)   # the first try is refused
     riker = {"event": "bobnet.new", "payload": {"replicant_name": "Riker", "channel": "#general", "message": "Hello"}}
     for _ in range(4):
         client.portal.call(e.chatter_on_event, riker)
@@ -301,3 +301,17 @@ def test_profile_import_finds_a_clan_prefixed_name():
     from rsweb.web_profile import parse_import
     rows, _ = parse_import(json.dumps({"Ordwin_Sparelens": {"plan": "x"}}), {"2E0895BE": {"name": "SK3Y-Ordwin_Sparelens"}})
     assert rows[0]["code"] == "2E0895BE" and not rows[0]["errors"]
+
+
+def test_own_voice_npcs_never_say_anyones_lines(client):  # noqa: F811
+    """Ordwin thinks the galaxy is a game: an own-voice NPC is never picked for an *any* message (1.575.0)."""
+    reps = {"A": {"is_npc": True, "current_star": "SOL"}, "O": {"is_npc": True, "current_star": "SOL", "name": "SK3Y-Ordwin_Sparelens"}}
+    for _ in range(20):
+        assert ch.speaker_for({"by": "any"}, None, reps, own={"O"}) == "A"
+    assert ch.speaker_for({"by": "O"}, None, reps, own={"O"}) == "O"   # his own lines still go out
+    assert ch.speaker_for({"by": "any"}, "A", reps, own={"O"}) is None
+    _set(client, "replicants", {REP: {"name": "SK3Y-Ordwin_Sparelens", "is_npc": True}})
+    r = client.post("/chatter/settings", data={"own_voice": "Ordwin_Sparelens, Nobody_Here"}, headers=HX)
+    assert "Saved" in r.text and "Nobody_Here" in r.text
+    assert ch.normalize(_kv(client, ch.KV))["own_voice"] == [REP]
+    assert "SK3Y-Ordwin_Sparelens" in client.get("/chatter", headers=H).text
