@@ -234,6 +234,45 @@ class OpsRules:
             await self.log("wards", f"{star}: the game won't switch a ward on beside a hub or station there; "
                                     "no ward goes there again", "warning")
 
+    async def learn_no_kuiper(self, dest: str) -> None:
+        """The game has no Kuiper belt at `dest` (STAR-KUIPER): devices pinned there are pinned to STAR-OORT instead, and
+        an information beacon's deploy location follows, its text saying Oort cloud where it said Kuiper belt (Joe
+        2026-12-01: XANRANIS-KUIPER refused, the beacon novel's trail hints name systems only)."""
+        from . import infobeacons as ib
+        from . import loadouts as lo
+        dest = dest.upper()
+        if not dest.endswith("-KUIPER"):
+            return
+        new = dest[:-len("KUIPER")] + "OORT"
+        old_tag, new_tag = "at:" + dest.lower(), "at:" + new.lower()
+        moved = []
+        for d in await self.db.kv_get("devices", []) or []:
+            tags = d.get("tags") or []
+            if old_tag in tags:
+                code = d["device_code"]
+                ok, _r, _e = await self.send("PATCH", f"/devices/{code}", lo.tag_step(code, [new_tag], [old_tag])["body"],
+                                             f"{dest} has no Kuiper belt: {code} pinned to {new}")
+                if ok:
+                    await self.remember_tags(code, [t for t in tags if t != old_tag] + [new_tag])
+                    moved.append(code)
+        targets = await self.db.kv_get(ib.TARGETS_KV, {}) or {}
+        changed = False
+        for code, t in targets.items():
+            if str(t.get("dest") or "").upper() == dest:
+                t["dest"] = new
+                if t.get("text"):
+                    t["text"] = ib.kuiper_to_oort(t["text"])
+                    t["described"] = False
+                for k in ("stuck", "sent", "tries"):
+                    t.pop(k, None)
+                changed = True
+                if code not in moved:
+                    moved.append(code)
+        if changed:
+            await self.db.kv_set(ib.TARGETS_KV, targets)
+        await self.log("info_beacons", f"{dest}: the game says there is no Kuiper belt; "
+                       + (f"{', '.join(moved)} now go to {new}" if moved else "nothing was pinned there"), "warning")
+
     async def _retire_ward_order(self, star: str, o: dict, devices: list[dict], busy: set[str]) -> str:
         """A ward order for a system where no ward can work: the order goes, and the ward of ours there (idle, or on its
         way) is marked spare, so a later order elsewhere can send it."""

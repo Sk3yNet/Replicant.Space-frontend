@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.574.0"
+VERSION = "1.574.1"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.574.1", "2026-12-01", "A star without a Kuiper belt sends its pinned devices to the Oort cloud (Joe: the XANRANIS story beacon's trip failed with \"No kuiper belt at this location\"). When the game refuses a trip that way, devices pinned to that Kuiper spot are pinned to the star's Oort cloud, and an information beacon's deploy location follows, its log saying Oort cloud where it said Kuiper belt."),
     ("1.574.0", "2026-11-30", "Fleet check fixes. A mining fleet picking its next home no longer counts a system covered only by a passing survey or logistics vessel (Delta Miner 2 chose ORPHERION on 11-25 while Delta Surveyor was there; its three controllers landed out of range there once the surveyor left). A worn auto-scout fleet left away from home now goes home for repairs instead of waiting where it is (Surveyor 9 sat five days at LAOWAOI)."),
     ("1.573.5", "2026-11-30", "An information beacon the game calls \"already deployed\" gets its text and is switched on (Joe: the LOG 09 beacon at DELTA-OBJ-2). The game still offered deploy on it and refused each deploy, so the Info beacons pass gave up after three tries. Beacons stuck that way are tried once more."),
     ("1.573.4", "2026-11-30", "An information beacon that is already standing on its deploy spot gets deployed, written and switched on (Joe: the LOG 09 beacon at DELTA-OBJ-2 sat idle for days). No carrier ever moved it, so its at: tag was never cleared and the Info beacons pass kept waiting for logistics."),

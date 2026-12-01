@@ -458,6 +458,9 @@ class JobsMixin:
                         s2["status"], s2["note"] = "skipped", f"no moon at {dest}"
                 if dest:
                     await self.db.kv_merge("surveyed", {dest: now_iso()}, keep=True)
+            if not ok and "no kuiper belt at this location" in (err or "").lower():
+                # live 2026-12-01 (XANRANIS): a star without a Kuiper belt; devices pinned there go to its Oort cloud
+                await self.learn_no_kuiper(str((st.get("body") or {}).get("destination") or ""))
             if not ok and (st.get("body") or {}).get("command") == "attach" and "cannot attach a large device" in (err or "").lower():
                 await self.learn_no_attach(str((st.get("body") or {}).get("device") or ""))
             if not ok and (st.get("body") or {}).get("command") == "activate" and REFUSED_WARD in (err or "").lower():

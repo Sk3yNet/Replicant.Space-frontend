@@ -267,3 +267,26 @@ def test_already_deployed_answer_moves_on_to_the_text(client):
     out = client.portal.call(e.info_beacon_pass)
     assert "describe at SOL-3" in out[0], out
     assert sent[-1] == ib.settings_body("LOG 09")
+
+
+def test_no_kuiper_belt_moves_the_pin_and_the_log_to_the_oort_cloud(client):
+    from tests.test_ops import eng
+    _beacon(client, code="IB0000K1", loc="SOL-3", tags=["at:sol-kuiper", "to:sol"], available_commands=["deploy"])
+    client.portal.call(client.app.state.worker.sync_devices)
+    db = client.app.state.db
+    text = "SHIP'S LOG · UNNAMED STAR, KUIPER BELT\n\nI'll sit here in this belt."
+    client.portal.call(db.kv_set, ib.TARGETS_KV, {"IB0000K1": {"dest": "SOL-KUIPER", "activate": True, "text": text,
+                                                              "tries": {"deploy": 1}}})
+    e = eng(client)
+    sent = []
+
+    async def send(method, path, body, label, **kw):
+        sent.append((path, body))
+        return True, {}, None
+    e.send = send
+    client.portal.call(e.learn_no_kuiper, "SOL-KUIPER")
+    assert sent == [("/devices/IB0000K1", {"configuration": {"add_tags": ["at:sol-oort"], "remove_tags": ["at:sol-kuiper"]}})]
+    t = client.portal.call(db.kv_get, ib.TARGETS_KV, {})["IB0000K1"]
+    assert t["dest"] == "SOL-OORT" and t["text"].startswith("SHIP'S LOG · UNNAMED STAR, OORT CLOUD") and "tries" not in t
+    d = next(x for x in client.portal.call(db.kv_get, "devices", []) if x["device_code"] == "IB0000K1")
+    assert "at:sol-oort" in d["tags"] and "at:sol-kuiper" not in d["tags"] and "to:sol" in d["tags"]

@@ -228,6 +228,13 @@ def at_dest(d: dict, dest: str) -> bool:
     return loc == dest if "-" in dest else loc.split("-")[0] == dest
 
 
+def kuiper_to_oort(text: str) -> str:
+    """A log written for a Kuiper belt spot, moved to the Oort cloud (the game had no belt there)."""
+    for a, b in (("KUIPER BELT", "OORT CLOUD"), ("Kuiper belt", "Oort cloud"), ("kuiper belt", "Oort cloud")):
+        text = text.replace(a, b)
+    return text
+
+
 def target_step(d: dict | None, t: dict) -> str:
     """What a beacon with a deploy location needs next: gone, wait, deploy, describe, activate or done."""
     if not d:
