@@ -58,3 +58,11 @@ table.tbl tr.tbl-filter th { padding: 2px 3px; }
 table.tbl tr.tbl-filter input { width: 100%; min-width: 3em; padding: 1px 4px; font-size: 11px; box-sizing: border-box; }
 table.tbl .tbl-count { display: block; font-size: 10px; }
 table.tbl tr.tbl-hide { display: none; }
+/* phase 3 (desk_drag.js): drag devices onto a fleet */
+html.dd-dragging, html.dd-dragging * { user-select: none !important; cursor: grabbing !important; }
+.dw-body tr[data-code], .dw-body a[href^="/devices/"] { touch-action: pan-y; }
+.dd-ghost { position: fixed; z-index: 70; pointer-events: none; padding: 3px 9px; font-size: 12px; font-weight: 600;
+  background: var(--accent); color: #000; border-radius: 3px; box-shadow: 0 4px 14px rgba(0,0,0,.6); }
+.dd-over { outline: 2px dashed var(--accent); outline-offset: 2px; background: var(--accent-soft) !important; }
+.dd-confirm { position: fixed; z-index: 65; left: 50%; top: 30%; transform: translateX(-50%); width: min(440px, 92vw); padding: 14px 16px; }
+.dd-confirm .dd-msg:not(:empty) { margin-bottom: 8px; color: var(--accent); }

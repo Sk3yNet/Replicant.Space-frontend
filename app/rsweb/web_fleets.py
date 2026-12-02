@@ -686,9 +686,11 @@ async def fleets_members(request: Request, fid: str, user: str = Depends(current
     """Add (tag) or remove (untag) devices. Fleet devices drop their home:/spare/to: tags — the fleet owns them."""
     form = await request.form()
     tag = fl.fleet_tag(fid)
+    eng = request.app.state.worker.automations
+    if form.getlist("add") and not any(x.get("id") == fid for x in await eng.fleets()):
+        return HTMLResponse('<div class="result err">No such fleet.</div>')   # a stale card or drop target (desk)
     st = await load_state(request)
     by = {d.get("device_code"): d for d in st["devices"]}
-    eng = request.app.state.worker.automations
     steps = []
     for code in form.getlist("add"):
         d = by.get(code) or {}

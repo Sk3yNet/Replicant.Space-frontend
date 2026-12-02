@@ -40,7 +40,8 @@ and codes).
 Or the **desk** (Account › Interface, or `/desk`): every page opens as its own floating window over the live galaxy
 map, as many as you like (several device pages side by side). Drag windows by their bar, resize from the corner, collapse
 them to tabs in the top bar, or line them up with Tidy; the layout is remembered per browser. Every table sorts by any
-column (click a heading) and filters on any column (the ⌕ beside a heading: text, !text, >n, <n). Desktop-first.
+column (click a heading) and filters on any column (the ⌕ beside a heading: text, !text, >n, <n). Drag a device row or
+link onto a fleet card (Fleet details) or a fleet link to move it into that fleet, after a Confirm. Desktop-first.
 
 **Themes** (Account › Theme, per browser, for every interface): Standard, **Nixie** (orange tube glow, tube digits for
 numbers and headings) and **Terminal** (green phosphor on black, scanlines you can switch off). The galaxy map keeps its colors.

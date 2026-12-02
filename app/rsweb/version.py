@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.581.0"
+VERSION = "1.582.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.582.0", "2026-12-02", "The desk, phase 3 (Joe's to-do list): drag devices into a fleet. Pick up a device row or any link to a device page in one window and drop it on a fleet's card in Fleet details, or on a link to a fleet, in another (ticked rows of the Device list go together). A Confirm card names what moves where; there is no undo. It sends the same change as the card's Add: the device joins the fleet and drops its old fleet:, home:, to: and spare tags, and the open fleet and device windows reload. A short move still counts as a click, and Escape cancels a drag. Adding devices to a fleet that no longer exists is refused instead of tagging them for it."),
     ("1.581.0", "2026-12-02", "The desk, phase 2 (Joe's to-do list): every table in a desk window sorts by any column (click its heading for ascending, again for descending, a third time for the page's own order) and filters on any column (the ⌕ beside a heading opens a row of boxes under the headings, with a count of the rows shown). A box takes text (contains, any case), !text (doesn't contain), or >n, <n, =n for numbers; durations like 1.7h and 40m sort as times, ticked boxes before unticked. The choice stays while the page refreshes itself and for this browser tab. Detail rows move with the row above them."),
     ("1.580.0", "2026-12-02", "Pages read the database through three connections instead of one (Joe's to-do list): tabs, and windows on the desk, that load at the same time no longer wait their turn; each read goes to the least busy connection. The DB_READERS setting changes the number (1 to 8)."),
     ("1.579.0", "2026-12-02", "Wedged trips (Joe's to-do list): a device still on its way more than an hour past the game's arrival time, like the ~140 trips left hanging on 12-01/02 (Chaser_2 and Chaser_3 at KELMONENT-OBJ-27), gets no automated job until it lands, so no rule keeps commanding it. When new ones appear, one Needs-you notice lists them by system to report to the game's developers, and another says when they have all landed. Jobs you start by hand still go."),

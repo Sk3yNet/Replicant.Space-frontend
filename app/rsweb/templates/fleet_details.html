@@ -7,7 +7,7 @@
   {% for x in index %}<a href="/fleets/details?fleet={{ x.id }}" class="{{ 'lv-done' if x.id in shown and focus }}">{{ x.name or x.id }}</a> <span class="muted">{{ x.role }}{% if x.home %} @ {{ x.home }}{% endif %}</span>{{ ' · ' if not loop.last }}{% endfor %}
   {% if focus %} · <a href="/fleets/details"><b>all fleets</b></a>{% endif %}</div>{% endif %}
 {% for f in fleets %}{% if f.id in shown %}{% include "partials/fleet_card.html" %}{% else %}
-<div class="card" id="fleet-{{ f.id }}" style="margin-bottom:14px;min-height:600px" hx-get="/fleets/details/card/{{ f.id }}" hx-trigger="revealed" hx-swap="outerHTML">
+<div class="card" id="fleet-{{ f.id }}" data-drop-fleet="{{ f.id }}" data-fleet-name="{{ f.name }}" style="margin-bottom:14px;min-height:600px" hx-get="/fleets/details/card/{{ f.id }}" hx-trigger="revealed" hx-swap="outerHTML">
   <h2>{{ f.name }} <span class="muted small">{{ f.role }}{% if f.home %} @ {{ f.home }}{% endif %} · loading…</span></h2></div>{% endif %}
 {% else %}<div class="card"><p class="muted">No fleets yet. Create one above, add its devices, set its loadout, then station it at home or launch a mission.</p></div>{% endfor %}
 <div class="grid g2" style="margin-top:14px">

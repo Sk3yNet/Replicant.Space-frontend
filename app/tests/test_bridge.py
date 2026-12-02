@@ -79,6 +79,7 @@ def test_desk_draws_the_page_in_a_floating_window_over_the_map(client):
     head = r.text.split("<head>")[0]
     assert 'class="bridge desk"' in head and "desk.js" in r.text and "bridge.js" not in r.text
     assert "/static/tables.js" in r.text   # phase 2: sort and filter every table column
+    assert "/static/desk_drag.js" in r.text   # phase 3: drag devices onto a fleet
     assert 'class="desk-win metal" data-first="1"' in r.text and 'id="map"' in r.text and 'class="desk-launch"' in r.text
     assert 'id="outliner"' not in r.text and '<nav class="main">' not in r.text and 'data-src="/fleets"' in r.text
     assert 'class="desk-win metal closed"' in client.get("/map", headers=H).text   # the map itself: no window
@@ -86,3 +87,13 @@ def test_desk_draws_the_page_in_a_floating_window_over_the_map(client):
     assert w.text.lstrip().startswith("<main") and "<html" not in w.text
     acct = client.get("/account", headers=H).text
     assert 'href="/bridge/on"' in acct and 'href="/bridge/off"' in acct and 'href="/desk/on"' not in acct
+
+
+def test_desk_drop_targets_and_unknown_fleet(client):
+    """Desk phase 3: fleet cards are drop targets; a drop on a fleet that no longer exists tags nothing."""
+    client.cookies.set("ui", "desk")
+    client.post("/fleets", data={"name": "Droppers", "role": "mining", "home": "SOL"}, headers={**H, "HX-Request": "true"})
+    page = client.get("/fleets/details?all=1", headers=H).text
+    assert 'data-drop-fleet="droppers"' in page and 'data-fleet-name="Droppers"' in page
+    r = client.post("/fleets/nope/members", data={"add": "SP000001"}, headers={**H, "HX-Request": "true"})
+    assert "No such fleet" in r.text

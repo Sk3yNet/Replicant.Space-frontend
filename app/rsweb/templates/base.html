@@ -12,7 +12,7 @@
   {% if UI in ("bridge", "desk") %}<link rel="stylesheet" href="/static/bridge.css?v={{ APP_VERSION }}">
   <script type="importmap">{"imports": {"three": "/static/vendor/three.module.min.js?v={{ APP_VERSION }}", "three/addons/OrbitControls.js": "/static/vendor/OrbitControls.js?v={{ APP_VERSION }}"}}</script>
   {% if UI == "desk" %}<link rel="stylesheet" href="/static/desk.css?v={{ APP_VERSION }}">
-  <script src="/static/desk.js?v={{ APP_VERSION }}" defer></script><script src="/static/tables.js?v={{ APP_VERSION }}" defer></script>{% else %}<script src="/static/bridge.js?v={{ APP_VERSION }}" defer></script>{% endif %}{% endif %}
+  <script src="/static/desk.js?v={{ APP_VERSION }}" defer></script><script src="/static/tables.js?v={{ APP_VERSION }}" defer></script><script src="/static/desk_drag.js?v={{ APP_VERSION }}" defer></script>{% else %}<script src="/static/bridge.js?v={{ APP_VERSION }}" defer></script>{% endif %}{% endif %}
   {% if TH.name %}{% if TH.font %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family={{ TH.font }}&display=swap">{% endif %}
   <link rel="stylesheet" href="/static/themes.css?v={{ APP_VERSION }}">{% endif %}

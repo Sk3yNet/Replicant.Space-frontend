@@ -127,6 +127,8 @@
     return w;
   }
   window.deskOpen = href => open(new URL(href, location.href));
+  // reload the windows whose page matches (after a change made from another window, e.g. a drop on a fleet)
+  window.deskRefresh = test => pages().filter(w => w.dataset.url && test(w.dataset.url)).forEach(w => load(w, new URL(w.dataset.url, location.href), true));
 
   function remove(w) { w.remove(); tabs(); save(); const top = wins().sort((a, b) => b.style.zIndex - a.style.zIndex)[0]; if (top) focus(top); else history.replaceState({ desk: 1 }, "", "/map"); }
   function unfold(w) { w.classList.remove("folded"); tabs(); }
