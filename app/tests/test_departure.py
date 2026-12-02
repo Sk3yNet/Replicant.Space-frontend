@@ -1302,6 +1302,38 @@ def test_server_unavailable_step_is_retried_not_skipped(client):
     assert calls == ["travel", "travel"] and j["steps"][0]["status"] == "done"
 
 
+def test_persistent_500_cools_the_device_down(client):
+    """Live 2026-12-02: four propulsors wedged in the game answered 500 to every command and the chase pass made new jobs
+    for them every 3 min. A 500 is retried like a 503; still failing after every try, the device gets no automated job
+    for an hour."""
+    from rsweb import automations as au
+    e = eng(client)
+    calls = []
+
+    async def fake_send(method, path, body, label):
+        calls.append(path)
+        return False, None, "Internal server error"
+    e.send = fake_send
+    steps = [au.step("P1: switch off", "/devices/P1", {"command": "deactivate"}, critical=True)]
+    job = client.portal.call(e.create_job, "rock_chaser", "trip", "P1", steps, {})
+    j = next(x for x in client.portal.call(e.jobs) if x["id"] == job["id"])
+    assert j["steps"][0]["status"] == "retrying", (j["steps"][0], calls)
+    for _ in range(au.SERVER_TRIES):
+        jobs = client.portal.call(e.jobs)
+        for x in jobs:
+            for st in x["steps"]:
+                if st.get("retry_at"):
+                    st["retry_at"] = au._now().isoformat()
+        client.portal.call(e.save_jobs, jobs)
+        client.portal.call(e.tick)
+    j = next(x for x in client.portal.call(e.jobs) if x["id"] == job["id"])
+    assert j["status"] == "failed" and len(calls) == au.SERVER_TRIES
+    again = [au.step("P1: switch off", "/devices/P1", {"command": "deactivate"}, critical=True)]
+    assert client.portal.call(e.create_job, "rock_chaser", "trip again", "P1", again, {}) is None
+    other = [au.step("P2: switch off", "/devices/P2", {"command": "deactivate"}, critical=True)]
+    assert client.portal.call(e.create_job, "rock_chaser", "other", "P2", other, {}) is not None
+
+
 def test_ferry_freighter_is_no_stray():
     devs = [{"device_code": "C1", "device_type": "ami_transport_controller", "location": "HOME-6-L4", "tags": ["fleet:m"],
              "ami_directive": {"name": "ferry", "config": {"collect": "HOME-BELT-1", "deliver": "HUB-BELT-1"}}},

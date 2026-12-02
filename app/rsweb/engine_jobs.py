@@ -36,6 +36,14 @@ class JobsMixin:
                     seen[title] = _now()
                     await self.log(rule, f"not started: {title} — {far}")
                 return None
+        cool = self._server_cool(device, steps) if not force and not (meta or {}).get("by") else None
+        if cool:   # the game answers 500 to everything for it (INTERNAL_RE): logged once per cool-down
+            seen = self.__dict__.setdefault("_cool_logged", {})
+            if seen.get(cool[0]) != cool[1]:
+                seen[cool[0]] = cool[1]
+                await self.log(rule, f"not started: {title} — the game answered {cool[0]} with 'Internal server error' "
+                                     f"after every retry; no automated job for it until {cool[1]}", "warning")
+            return None
         from .modular import prepare_moves
         from .shapes import normalize_blueprints
         bps = {b["device_type"]: b for b in normalize_blueprints(await self.db.kv_get("blueprints", []))}
@@ -52,6 +60,32 @@ class JobsMixin:
         await self.log(rule, f"started: {title} ({len(steps)} steps)")
         await self._advance(job["id"])
         return job
+
+    def _server_cool(self, device: str | None, steps: list[dict]) -> tuple[str, str] | None:
+        """(code, until) when the job's device, or a device a step commands, is cooling down after persistent 500s."""
+        cool = self.__dict__.get("_server_err") or {}
+        if not cool:
+            return None
+        codes = {device} | {str(st.get("path") or "").split("/")[2] for st in steps
+                            if str(st.get("path") or "").startswith("/devices/") and str(st.get("path")).count("/") == 2}
+        t = _now().timestamp()
+        for c in codes:
+            until = (cool.get(c) or {}).get("until") or 0
+            if c and until > t:
+                return c, datetime.fromtimestamp(until, timezone.utc).isoformat(timespec="minutes")
+        return None
+
+    def _note_server_fail(self, st: dict, job: dict) -> None:
+        """A step still answered 500 after every retry: its device cools down (SERVER_COOL_S, doubling)."""
+        path = str(st.get("path") or "")
+        code = path.split("/")[2] if path.startswith("/devices/") and path.count("/") == 2 else job.get("device")
+        if not code:
+            return
+        cool = self.__dict__.setdefault("_server_err", {})
+        c = cool.get(code) or {}
+        t = _now().timestamp()
+        n = c.get("n", 0) + 1 if t - (c.get("until") or 0) < SERVER_COOL_MAX_S else 1
+        cool[code] = {"n": n, "until": t + min(SERVER_COOL_S * 2 ** (n - 1), SERVER_COOL_MAX_S)}
 
     async def _update(self, job: dict) -> None:
         jobs = await self.jobs()
@@ -521,6 +555,8 @@ class JobsMixin:
                     job["idx"] += 1
                     await self._update(job)
                     continue
+                if INTERNAL_RE.search(err or ""):
+                    self._note_server_fail(st, job)
                 if st["critical"]:
                     st["status"] = "failed"
                     job["status"] = "failed"

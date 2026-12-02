@@ -649,6 +649,20 @@ def test_propulsors_stop_pushing_a_rock_the_fleet_left(client):  # noqa: F811
     assert [st["body"] for st in job["steps"]][0] == {"command": "deactivate"}
 
 
+def test_a_travelling_propulsor_is_not_switched_off(client):  # noqa: F811
+    """Live 2026-12-01: a propulsor already leaving KELMONENT-OBJ-27 (the device list still showed it at the rock) was
+    counted as pushing; the deactivate cancelled its trip and sent it back to the rock."""
+    prop = {"device_code": "P1", "device_type": "propulsor", "location": "SOL-OBJ-1", "status": "travelling",
+            "tags": ["fleet:rc"], "features": ["cruise"], "available_commands": ["deactivate", "travel"]}
+    db, e = _setup(client, [rig("RIG1", "SOL-3-L4"), prop], {"SOL-OBJ-1": rock(pct={"rares": 0})})
+    f = client.portal.call(e.fleets)
+    f[0]["chase_run"] = {"phase": "idle", "drops": {"SOL-OBJ-1": "SOL-3-L4"}, "searched": {"SOL": iso(0)}}
+    client.portal.call(e.save_fleets, f)
+    out = client.portal.call(e.rock_chase_pass)
+    assert not any("P1" in x for x in out), out
+    assert not any("P1 off" in j["title"] for j in client.portal.call(e.jobs))
+
+
 def test_propulsors_keep_pushing_while_the_pile_is_hauled(client):  # noqa: F811
     """Joe 2026-11-20: time for the stockpile to be moved as well as the mining."""
     prop = {"device_code": "P1", "device_type": "propulsor", "location": "SOL-OBJ-1", "status": "diverting",

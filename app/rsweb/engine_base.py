@@ -276,8 +276,15 @@ BUSY_RETRY_S, BUSY_TRIES = 300, 36   # retry such a refusal every 5 min, for up 
 # the game server itself failing (a 502/503/504 answer, or no answer): nothing was done, so send the same step again
 # (snapshot 2026-10-31: two logistics trips answered "Service Unavailable" were skipped and their jobs then failed waiting
 # for carriers that had never left)
-SERVER_RE = re.compile(r"service unavailable|bad gateway|gateway time-?out|network error", re.I)
+# A 500 "Internal server error" is retried the same way (2026-12-02: one-off 500s stopped ~50 jobs in 3 h), though the
+# game may have done it (a travel answered 500 had left): the retry then meets "already in motion" and waits.
+SERVER_RE = re.compile(r"service unavailable|bad gateway|gateway time-?out|network error|internal server error", re.I)
 SERVER_RETRY_S, SERVER_TRIES = 120, 6
+# A device whose job still stopped on a 500 after every retry is broken in the game (live 2026-12-02: Chaser_2's four
+# propulsors stuck "entering_orbit" at KELMONENT-OBJ-27 answered 500 to every command, and the chase pass made a new
+# job for each every 3 min, 190 warnings in 3 h): no automated job for it for an hour, doubling up to 12 h.
+INTERNAL_RE = re.compile(r"internal server error", re.I)
+SERVER_COOL_S, SERVER_COOL_MAX_S = 3600, 12 * 3600
 HOP_SETTLE_S, HOP_SETTLE_TRIES = 15, 8   # a trip after a surge hop waits for the device to show at the spot (2 min at most)
 SHORT_TIMEOUT = 120          # waiting for deploy/stow confirmation
 MAX_LOG = 300

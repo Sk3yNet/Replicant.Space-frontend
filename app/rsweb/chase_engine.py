@@ -186,7 +186,11 @@ class ChaseMixin:
         out: list[str] = []
         for d in ms:
             code, loc = d["device_code"], d.get("location") or ""
-            pushing = d.get("device_type") == "propulsor" and str(d.get("status") or "").lower() not in ("idle", "inactive", "")
+            # a travelling propulsor isn't pushing: a deactivate would cancel its trip (live 2026-12-01: Chaser_2's four
+            # propulsors leaving KELMONENT-OBJ-27 were turned back to the rock, where the game wedged them)
+            st = str(d.get("status") or "").lower()
+            pushing = d.get("device_type") == "propulsor" and st not in ("idle", "inactive", "") \
+                and not st.startswith(("travel", "cruis", "surg", "moving"))
             if not rc.is_rock(loc) or loc == working or code in ctx["busy"] or d.get("stowed_in_device_code") \
                     or d.get("attached_to_device_code") or not rm_can_fly(d) \
                     or (str(d.get("status") or "").lower() != "idle" and not pushing):
@@ -272,7 +276,10 @@ class ChaseMixin:
             code, loc = p["device_code"], p.get("location") or ""
             if code in ctx["busy"] or p.get("stowed_in_device_code") or p.get("attached_to_device_code"):
                 continue
-            active = str(p.get("status") or "").lower() not in ("idle", "inactive", "")
+            pst = str(p.get("status") or "").lower()
+            if pst.startswith(("travel", "cruis", "surg", "moving")):
+                continue   # on its way: a deactivate would cancel the trip
+            active = pst not in ("idle", "inactive", "")
             if loc != rock:
                 if fl.star_of(loc) != fl.star_of(rock) or not rm_can_fly(p):
                     continue
