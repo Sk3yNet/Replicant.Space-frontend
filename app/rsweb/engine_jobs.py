@@ -4,6 +4,7 @@ A part of AutomationEngine (automations.py), split out by area; the methods are 
 from __future__ import annotations
 
 from .engine_base import *  # noqa: F401,F403
+from . import wedged
 
 
 class JobsMixin:
@@ -36,6 +37,15 @@ class JobsMixin:
                     seen[title] = _now()
                     await self.log(rule, f"not started: {title} — {far}")
                 return None
+        if not (meta or {}).get("by") and not (meta or {}).get("sim"):   # wedged trips (wedged.py): nothing automated
+            stuck = sorted(wedged.touched(device, steps) & set(self.__dict__.get("_wedged") or {}))
+            if stuck:
+                seen = self.__dict__.setdefault("_wedge_logged", set())
+                if title not in seen:
+                    seen.add(title)
+                    await self.log(rule, f"not started: {title} — {', '.join(stuck)} still on the way long past the "
+                                         f"game's arrival time (wedged trip)", "warning")
+                return None
         cool = self._server_cool(device, steps) if not force and not (meta or {}).get("by") else None
         if cool:   # the game answers 500 to everything for it (INTERNAL_RE): logged once per cool-down
             seen = self.__dict__.setdefault("_cool_logged", {})
@@ -60,6 +70,28 @@ class JobsMixin:
         await self.log(rule, f"started: {title} ({len(steps)} steps)")
         await self._advance(job["id"])
         return job
+
+    async def wedge_pass(self) -> None:
+        """Every 2 min: devices still moving an hour past their ETA (wedged.py) go to kv wedged; new ones raise one
+        Needs-you notice, and a notice follows when they have all landed."""
+        now = _now()
+        if not wedged.due(self.__dict__.get("_wedge_at"), now):
+            return
+        self._wedge_at = now
+        old = await self.db.kv_get(wedged.KV, {}) or {}
+        new = wedged.merge(old, wedged.find(await self.devices(), now), now)
+        self._wedged = new
+        if new == old:
+            return
+        await self.db.kv_set(wedged.KV, new)
+        if set(new) - set(old):
+            await self.log("engine", wedged.notice(new), "error", notify=True)
+        elif old and not new:
+            self.__dict__.pop("_wedge_logged", None)
+            await self.log("engine", f"The wedged trips have landed ({len(old)} device{'s' if len(old) != 1 else ''}); "
+                                     f"automated jobs may command them again.", "warning", notify=True)
+        else:
+            self.__dict__.pop("_wedge_logged", None)
 
     def _server_cool(self, device: str | None, steps: list[dict]) -> tuple[str, str] | None:
         """(code, until) when the job's device, or a device a step commands, is cooling down after persistent 500s."""

@@ -1151,6 +1151,9 @@ E.g. ~500 ly from the home sector to the Sol zone.
   heading where the job sent it.
 - A canceled trip, an arrival somewhere else, or a carrier that turned back stops the job (a fleet mission stalls;
   *Retry* flies again), so nothing is deployed or unloaded anywhere but the destination.
+- **Wedged trips** (1.579.0): a device still on its way more than an hour past the game's ETA gets no automated job
+  until it lands (jobs you start by hand still go). New ones raise one Needs-you notice listing them by system, to report
+  to the game's developers; a second notice says when they have all landed. The list is kept in `wedged`.
 
 ### Via hubs
 Arriving in a system with a hub is 25 % faster, whoever owns it, and the game never routes through one by itself.

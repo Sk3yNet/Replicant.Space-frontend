@@ -407,6 +407,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 await self.outage_pass()
             except Exception:
                 log.exception("outage schedule failed")
+            try:
+                await self.wedge_pass()
+            except Exception:
+                log.exception("wedged trip check failed")
             held = await self.held()
             for job in await self.jobs():
                 if held and not job.get("forced") and not (job.get("meta") or {}).get("through_hold"):
