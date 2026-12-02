@@ -366,6 +366,7 @@ open them directly with `DEV_USER` unset and an `X-Auth-Request-Email` header, o
 | `POLL_REPLICANT` | 1800 s | a replicant's details (`/replicants/{code}`) are re-read this often, or sooner when it moves, its vessel has an event, or you order it |
 | `POLL_TRAFFIC`, `POLL_OBJECTS` | 600, 900 s | beacon audit logs (one GET per deployed beacon) and incoming asteroids (one GET per tracked object; none when there are none) |
 | `VISIT_GAP_MINUTES` | 30 | idle gap that starts a new visit for the digest |
+| `DB_READERS` | 3 | read-only database connections for pages (1–8): tabs and desk windows load side by side; each keeps its own page cache |
 
 ## Layout
 

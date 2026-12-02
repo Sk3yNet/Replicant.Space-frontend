@@ -1,6 +1,7 @@
 """SQLite storage: snapshots, full event history, timers, notifications, visits."""
 from __future__ import annotations
 
+import os
 import hashlib
 import json
 import marshal
@@ -163,6 +164,7 @@ def now_iso() -> str:
 # several times per page and per tick). Each read gets its own copy of the top level and of each list item, so a
 # caller annotating star dicts (the map does) doesn't change the cached catalog.
 CACHED = {"stars"}
+READ_POOL = max(1, min(8, int(os.environ.get("DB_READERS", "3") or 3)))   # page read connections
 SPLIT_KEYS = ("devices", "inventory", "stars")   # their VIRT… (simulated) part goes to sim:<key>
 # lists stored one row per item (device_rows) instead of one JSON value: key -> the item field that names the row (None:
 # a digest of the item, for append-only lists such as the log). Jobs and the log were rewritten whole on every job step
@@ -229,7 +231,9 @@ class DB:
     def __init__(self, path: str):
         self.path = path
         self.conn: aiosqlite.Connection | None = None
-        self.rconn: aiosqlite.Connection | None = None
+        self.rconn: aiosqlite.Connection | None = None   # the first of rpool (kept for older callers)
+        self.rpool: list[aiosqlite.Connection] = []
+        self._busy: dict[int, int] = {}       # id(read connection) -> reads under way on it
         self._cache: dict[str, Any] = {}
         self._derived: dict[tuple[str, str], Any] = {}
         self._packed: dict[str, bytes] = {}   # key -> the decoded value, marshaled (see kv_get)
@@ -251,9 +255,15 @@ class DB:
         # events table held a start for 15+ minutes on a slow disk (Joe 2026-11-22, 1.3 GB database)
         # page requests read through their own connection (WAL lets it read while the engine writes), so a page's
         # reads don't queue behind the engine's on the one connection's worker thread; every write stays on conn
-        self.rconn = await aiosqlite.connect(self.path)
-        self.rconn.row_factory = aiosqlite.Row
-        await self.rconn.execute("PRAGMA query_only=1")
+        # Several read connections (to-do 2, Joe 2026-11-24): tabs and desk windows load side by side instead of
+        # taking turns on one. Each keeps its own page cache, so the pool stays small (READ_POOL, env DB_READERS).
+        for _ in range(READ_POOL):
+            c = await aiosqlite.connect(self.path)
+            c.row_factory = aiosqlite.Row
+            await c.execute("PRAGMA query_only=1")
+            self.rpool.append(c)
+            self._busy[id(c)] = 0
+        self.rconn = self.rpool[0]
 
     async def _system_columns(self) -> None:
         """Add the SYSTEM_COLS to an older systems table and fill them once (one pass over the stored surveys)."""
@@ -280,14 +290,17 @@ class DB:
                 await self.kv_set(key, cur)
 
     async def close(self) -> None:
-        if self.rconn:
-            await self.rconn.close()
+        for c in self.rpool:
+            await c.close()
+        self.rpool, self.rconn = [], None
         if self.conn:
             await self.conn.close()
 
     def _reader(self) -> aiosqlite.Connection:
         """The connection for a read: the read-only one inside a page request (perf has a request open), else conn."""
-        return self.rconn if self.rconn is not None and perf.in_request() else self.conn
+        if not self.rpool or not perf.in_request():
+            return self.conn
+        return min(self.rpool, key=lambda c: self._busy.get(id(c), 0))   # the least busy one (first on a tie)
 
     # --- generic helpers -------------------------------------------------
     async def execute(self, sql: str, params: Iterable[Any] = ()) -> aiosqlite.Cursor:
@@ -323,8 +336,13 @@ class DB:
 
     async def fetchall(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
         t0 = time.perf_counter()
-        async with self._reader().execute(sql, tuple(params)) as cur:
-            rows = [dict(r) for r in await cur.fetchall()]
+        conn = self._reader()
+        self._busy[id(conn)] = self._busy.get(id(conn), 0) + 1
+        try:
+            async with conn.execute(sql, tuple(params)) as cur:
+                rows = [dict(r) for r in await cur.fetchall()]
+        finally:
+            self._busy[id(conn)] -= 1
         perf.note_query((time.perf_counter() - t0) * 1000)
         return rows
 
@@ -346,8 +364,13 @@ class DB:
 
     async def fetchone(self, sql: str, params: Iterable[Any] = ()) -> dict | None:
         t0 = time.perf_counter()
-        async with self._reader().execute(sql, tuple(params)) as cur:
-            row = await cur.fetchone()
+        conn = self._reader()
+        self._busy[id(conn)] = self._busy.get(id(conn), 0) + 1
+        try:
+            async with conn.execute(sql, tuple(params)) as cur:
+                row = await cur.fetchone()
+        finally:
+            self._busy[id(conn)] -= 1
         perf.note_query((time.perf_counter() - t0) * 1000)
         return dict(row) if row else None
 
