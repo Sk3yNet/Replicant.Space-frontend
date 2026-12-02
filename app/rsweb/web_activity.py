@@ -20,6 +20,12 @@ async def events_page(request: Request, category: str = "", event: str = "", dev
     return await page(request, user, "events.html", "events", categories=cats, total=total["n"], **kw)
 
 
+@router.get("/stream", response_class=HTMLResponse)
+async def stream_page(request: Request, user: str = Depends(current_user)):
+    """Event stream (desk phase 4): the latest events, then each new one as it arrives (filtered in the browser)."""
+    return await page(request, user, "stream.html", "stream", recent=await query_events(request, "", "", "", "", None, 150))
+
+
 @router.post("/events/backfill", response_class=HTMLResponse)
 async def events_backfill(request: Request, user: str = Depends(current_user)):
     try:

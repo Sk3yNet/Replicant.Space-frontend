@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Event stream{% endblock %}
+{% block content %}
+{# Desk phase 4 (to-do 5, Joe 2026-11-25): the game's events as they arrive, filtered in the browser. Works in every
+   interface; on the desk it is a window like the pages. #}
+<div class="row between"><h1>Event stream <span class="muted small" id="es-count"></span></h1>
+  <span class="row small"><a href="/events">full history</a></span></div>
+<div class="card inline es-bar" data-no-live style="margin-bottom:10px">
+  <input type="search" id="es-q" placeholder="filter: text, device, event (several words: all must match; !word excludes)" autocomplete="off" style="flex:1;min-width:14em">
+  <label class="small"><input type="checkbox" class="es-lv" value="alert" checked> alerts</label>
+  <label class="small"><input type="checkbox" class="es-lv" value="done" checked> done</label>
+  <label class="small"><input type="checkbox" class="es-lv" value="info" checked> other</label>
+  <button type="button" class="small" id="es-pause" title="Hold new events back until you resume">Pause</button>
+</div>
+<div class="card">
+  <ul class="feed es-feed" style="max-height:none" id="stream-feed" sse-swap="event" hx-swap="afterbegin">
+    {% for e in recent %}{% include "partials/event_row.html" %}{% endfor %}
+  </ul>
+</div>
+<style>
+  .es-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .es-feed li.es-out, .es-feed li.es-held { display: none; }
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const feed = document.getElementById("stream-feed");
+  if (!feed || feed.dataset.on) return;
+  feed.dataset.on = "1";
+  const root = feed.closest("main") || document;
+  const q = root.querySelector("#es-q"), lvs = [...root.querySelectorAll(".es-lv")], pause = root.querySelector("#es-pause");
+  const count = root.querySelector("#es-count");
+  const KEY = "stream:filter", MAX = 400;
+  let paused = false;
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || "{}") || {};
+    if (s.q) q.value = s.q;
+    if (s.lv) lvs.forEach(b => b.checked = s.lv.includes(b.value));
+  } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ q: q.value, lv: lvs.filter(b => b.checked).map(b => b.value) })); } catch (e) {} };
+  function ok(li) {
+    const lv = li.dataset.lv || "info";
+    if (!lvs.some(b => b.checked && b.value === lv)) return false;
+    const text = (li.textContent + " " + (li.dataset.ev || "")).toLowerCase();
+    return q.value.toLowerCase().split(/\s+/).filter(Boolean).every(w => w.startsWith("!") ? !w.slice(1) || !text.includes(w.slice(1)) : text.includes(w));
+  }
+  function apply() {
+    const all = [...feed.children];
+    all.slice(MAX).forEach(li => li.remove());
+    let shown = 0, held = 0;
+    for (const li of feed.children) {
+      li.classList.toggle("es-out", !ok(li));
+      if (li.classList.contains("es-held")) held++;
+      else if (!li.classList.contains("es-out")) shown++;
+    }
+    count.textContent = `${shown} shown` + (held ? ` · ${held} new held` : "");
+    pause.textContent = paused ? (held ? `Resume (${held})` : "Resume") : "Pause";
+  }
+  new MutationObserver(ms => {
+    ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1 && paused) n.classList.add("es-held"); }));
+    apply();
+  }).observe(feed, { childList: true });
+  q.addEventListener("input", () => { save(); apply(); });
+  lvs.forEach(b => b.addEventListener("change", () => { save(); apply(); }));
+  pause.addEventListener("click", () => {
+    paused = !paused;
+    if (!paused) feed.querySelectorAll("li.es-held").forEach(li => li.classList.remove("es-held"));
+    apply();
+  });
+  apply();
+});
+</script>
+{% endblock %}

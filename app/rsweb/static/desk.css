@@ -66,3 +66,10 @@ html.dd-dragging, html.dd-dragging * { user-select: none !important; cursor: gra
 .dd-over { outline: 2px dashed var(--accent); outline-offset: 2px; background: var(--accent-soft) !important; }
 .dd-confirm { position: fixed; z-index: 65; left: 50%; top: 30%; transform: translateX(-50%); width: min(440px, 92vw); padding: 14px 16px; }
 .dd-confirm .dd-msg:not(:empty) { margin-bottom: 8px; color: var(--accent); }
+/* phase 4: named layouts */
+#desk-layouts .desk-menu { left: auto; right: 0; }
+#desk-layouts .desk-menu .in { display: flex; flex-direction: column; gap: 6px; grid-template-columns: none; min-width: 260px; }
+.dl-save { display: flex; gap: 6px; }
+.dl-save input { flex: 1; min-width: 0; }
+.dl-row { display: flex; gap: 4px; }
+.dl-row button:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

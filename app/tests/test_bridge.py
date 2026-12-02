@@ -97,3 +97,13 @@ def test_desk_drop_targets_and_unknown_fleet(client):
     assert 'data-drop-fleet="droppers"' in page and 'data-fleet-name="Droppers"' in page
     r = client.post("/fleets/nope/members", data={"add": "SP000001"}, headers={**H, "HX-Request": "true"})
     assert "No such fleet" in r.text
+
+
+def test_event_stream_page_and_desk_layouts(client):
+    """Desk phase 4: an Event stream page (live events, filtered in the browser) and named layouts on the desk bar."""
+    r = client.get("/stream", headers=H)
+    assert r.status_code == 200 and 'id="stream-feed" sse-swap="event"' in r.text and 'id="es-q"' in r.text
+    assert 'href="/stream"' in r.text   # listed under Activity
+    client.cookies.set("ui", "desk")
+    d = client.get("/fleets", headers=H).text
+    assert 'id="desk-layouts"' in d and 'id="desk-layout-save"' in d

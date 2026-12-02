@@ -14,6 +14,14 @@
   <span class="spacer"></span>
   <div id="rate" sse-swap="rate">{% include "partials/rate.html" %}</div>
   <a class="needs" href="/notifications" title="Errors and mentions waiting for you">Needs you<span id="notif-badge" sse-swap="badge">{% include "partials/badge.html" with context %}</span></a>
+  <details class="desk-launch" id="desk-layouts">
+    <summary class="btn small ghost" title="Named window layouts, kept in this browser">Layouts ▾</summary>
+    <div class="desk-menu desk-lay metal"><div class="in">
+      <div class="dl-save"><input id="desk-layout-name" placeholder="name for the open windows" maxlength="40" autocomplete="off">
+        <button type="button" class="small" id="desk-layout-save">Save</button></div>
+      <div id="desk-layouts-list"></div>
+    </div></div>
+  </details>
   <button type="button" class="ghost small" id="desk-tidy" title="Line the open windows up side by side">Tidy</button>
   <button type="button" class="ghost small" id="desk-clear" title="Close every window">Close all</button>
   <details class="acct-menu">

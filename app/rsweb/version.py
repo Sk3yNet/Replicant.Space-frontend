@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.582.0"
+VERSION = "1.583.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.583.0", "2026-12-02", "The desk, phase 4 (Joe's to-do list), which completes the desk plan. Activity › Event stream shows the game's events as they arrive (the latest 150 first, up to 400 kept), filtered as you type (several words must all match, !word leaves rows out) and by kind (alerts, done, other), with Pause, which holds new events back and counts them until you resume; the filter is remembered in this browser. It works in every interface; on the desk it is a window like the pages. The desk bar has Layouts: name the open windows and save them, then bring that set back (each window's place and size) with one click, or forget it; layouts stay in this browser."),
     ("1.582.0", "2026-12-02", "The desk, phase 3 (Joe's to-do list): drag devices into a fleet. Pick up a device row or any link to a device page in one window and drop it on a fleet's card in Fleet details, or on a link to a fleet, in another (ticked rows of the Device list go together). A Confirm card names what moves where; there is no undo. It sends the same change as the card's Add: the device joins the fleet and drops its old fleet:, home:, to: and spare tags, and the open fleet and device windows reload. A short move still counts as a click, and Escape cancels a drag. Adding devices to a fleet that no longer exists is refused instead of tagging them for it."),
     ("1.581.0", "2026-12-02", "The desk, phase 2 (Joe's to-do list): every table in a desk window sorts by any column (click its heading for ascending, again for descending, a third time for the page's own order) and filters on any column (the ⌕ beside a heading opens a row of boxes under the headings, with a count of the rows shown). A box takes text (contains, any case), !text (doesn't contain), or >n, <n, =n for numbers; durations like 1.7h and 40m sort as times, ticked boxes before unticked. The choice stays while the page refreshes itself and for this browser tab. Detail rows move with the row above them."),
     ("1.580.0", "2026-12-02", "Pages read the database through three connections instead of one (Joe's to-do list): tabs, and windows on the desk, that load at the same time no longer wait their turn; each read goes to the least busy connection. The DB_READERS setting changes the number (1 to 8)."),

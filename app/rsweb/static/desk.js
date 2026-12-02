@@ -153,10 +153,7 @@
       const info = desk().querySelector(".desk-win[data-panel]");
       if (info) store(INFO_KEY, JSON.stringify({ x: parseInt(info.style.left) || 0, y: parseInt(info.style.top) || 0,
         w: info.offsetWidth, h: info.offsetHeight, f: info.classList.contains("folded") ? 1 : 0 }));
-      const list = pages().filter(w => w.dataset.url).sort((a, b) => a.style.zIndex - b.style.zIndex).map(w => ({
-        u: w.dataset.url, x: parseInt(w.style.left) || 0, y: parseInt(w.style.top) || 0, w: w.offsetWidth, h: w.offsetHeight,
-        f: w.classList.contains("folded") ? 1 : 0, m: w.classList.contains("max") ? 1 : 0 }));
-      store(KEY, JSON.stringify(list));
+      store(KEY, JSON.stringify(current()));
     }, 200);
   }
   function saved() { try { return JSON.parse(store(KEY) || "[]") || []; } catch (e) { return []; } }
@@ -164,6 +161,70 @@
     geom(w, it);
     w.classList.toggle("folded", !!it.f);
     w.classList.toggle("max", !!it.m);
+  }
+
+  // open the windows of a saved list (the last layout, or a named one); `keep` is a window already showing one of them
+  function restore(list, keep) {
+    let matched = false;
+    for (const it of list || []) {
+      if (!it || !it.u) continue;
+      if (keep && it.u === keep.dataset.url && !matched) { apply(keep, it); keep.style.zIndex = ++zTop; matched = true; continue; }
+      const u = new URL(it.u, location.href);
+      if (SKIP.test(u.pathname) || isMap(u)) continue;
+      const w = frame();
+      w.dataset.url = it.u;
+      apply(w, it);
+      w.style.zIndex = ++zTop;
+      w.querySelector(".dw-title").textContent = it.u;
+      load(w, u, true);
+    }
+    return matched;
+  }
+
+  // --- named layouts (phase 4, Joe 2026-11-25: per browser, no server store) -------------------------------------
+  const LAYOUTS = "desk:layouts";
+  function layouts() { try { return JSON.parse(store(LAYOUTS) || "{}") || {}; } catch (e) { return {}; } }
+  function current() {
+    return pages().filter(w => w.dataset.url).sort((a, b) => a.style.zIndex - b.style.zIndex).map(w => ({
+      u: w.dataset.url, x: parseInt(w.style.left) || 0, y: parseInt(w.style.top) || 0, w: w.offsetWidth, h: w.offsetHeight,
+      f: w.classList.contains("folded") ? 1 : 0, m: w.classList.contains("max") ? 1 : 0 }));
+  }
+  function layoutMenu() {
+    const box = $("desk-layouts-list");
+    if (!box) return;
+    const all = layouts(), names = Object.keys(all).sort((a, b) => a.localeCompare(b));
+    box.innerHTML = "";
+    if (!names.length) box.innerHTML = '<span class="muted small">None saved yet.</span>';
+    names.forEach(n => {
+      const row = document.createElement("div");
+      row.className = "dl-row";
+      const go = document.createElement("button");
+      go.type = "button"; go.className = "small"; go.textContent = n;
+      go.title = `Open ${all[n].length} window(s): ` + all[n].map(i => i.u).join(", ");
+      go.addEventListener("click", () => {
+        pages().forEach(w => w.remove());
+        restore(all[n]);
+        tabs();
+        const top = pages().sort((a, b) => a.style.zIndex - b.style.zIndex).pop();
+        if (top) focus(top);
+        $("desk-layouts").open = false;
+        save();
+      });
+      const del = document.createElement("button");
+      del.type = "button"; del.className = "small ghost"; del.textContent = "✕"; del.title = "Forget this layout";
+      del.addEventListener("click", () => { const a = layouts(); delete a[n]; store(LAYOUTS, JSON.stringify(a)); layoutMenu(); });
+      row.append(go, del);
+      box.appendChild(row);
+    });
+  }
+  function saveLayout() {
+    const inp = $("desk-layout-name"), name = (inp.value || "").trim().slice(0, 40);
+    if (!name) { inp.focus(); return; }
+    const a = layouts();
+    a[name] = current();
+    store(LAYOUTS, JSON.stringify(a));
+    inp.value = "";
+    layoutMenu();
   }
 
   function tidy() {   // side by side in a grid, unfolded
@@ -220,8 +281,10 @@
       else if (btn.classList.contains("dw-max")) { w.classList.toggle("max"); save(); }
       return;
     }
-    const launch = document.querySelector(".desk-launch[open]");
+    const launch = document.querySelector(".desk-launch[open]:not(#desk-layouts)");
     if (launch && !launch.contains(e.target)) launch.open = false;
+    const lay = document.querySelector("#desk-layouts[open]");
+    if (lay && !lay.contains(e.target)) lay.open = false;
     const acct = document.querySelector(".acct-menu[open]");
     if (acct && !acct.contains(e.target)) acct.open = false;
     const a = e.target.closest && e.target.closest("a");
@@ -299,25 +362,17 @@
       title(first);
       keep = first;
     } else if (first) first.remove();
-    const list = saved();
-    let matched = false;
-    for (const it of list) {
-      if (!it || !it.u) continue;
-      if (keep && it.u === keep.dataset.url && !matched) { apply(keep, it); keep.style.zIndex = ++zTop; matched = true; continue; }
-      const u = new URL(it.u, location.href);
-      if (SKIP.test(u.pathname) || isMap(u)) continue;
-      const w = frame();
-      w.dataset.url = it.u;
-      apply(w, it);
-      w.style.zIndex = ++zTop;
-      w.querySelector(".dw-title").textContent = it.u;
-      load(w, u, true);
-    }
+    const matched = restore(saved(), keep);
     if (keep && !matched) geom(keep);
     tabs();
     if (keep) { keep.classList.remove("folded"); focus(keep); }
     else { const top = wins().pop(); if (top) focus(top); }
     $("desk-tidy").addEventListener("click", tidy);
+    if ($("desk-layout-save")) {
+      $("desk-layout-save").addEventListener("click", saveLayout);
+      $("desk-layout-name").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveLayout(); } });
+      layoutMenu();
+    }
     infoWindow();
     $("desk-clear").addEventListener("click", () => { pages().forEach(w => w.remove()); tabs(); save(); history.replaceState({ desk: 1 }, "", "/map"); });
     save();
