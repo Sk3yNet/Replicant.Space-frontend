@@ -1351,7 +1351,13 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
             continue   # nowhere known to fetch it from
         if here == dest and in_transit(d, by_code_all, stowed_in):
             continue   # its carrier is still on the way (seen live 2026-10-11: "arrived" mid-surge, detach refused for 3 h)
-        if here == dest:
+        if here == dest and host and (d.get("device_type") or "") in ESCORTED_TYPES:
+            # a relay (or beacon) still aboard a free carrier in the system it's for: a delivery of its own, so the
+            # dispatcher drops it at an L4/L5 point and switches it on before that carrier is given other work (live
+            # 2026-12-02: the PINGA relay rode 08B41810 on three more runs out of PINGA, then 530 ly back to FALQUORYX;
+            # the arrival step runs only every 15 minutes, and the carrier never sat idle that long)
+            batches[(here, here, d.get("replicant_code"))].append(code)
+        elif here == dest:
             arrived.append(code)
         elif can_surge(d) and code not in stowed_in and (commandable is None or dest in commandable):
             self_moves.append((code, dest))
@@ -1555,7 +1561,7 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
                 # flew back there with fleet members aboard): it goes home to its fleet instead
                 dl["back_to"] = own_home
             left = room - len(load)
-            if left > 0 and not codes and relay_only(load):
+            if not codes and relay_only(load) and (left > 0 or bool(carrying.get(c["device_code"]))):
                 # relays (and beacons): the carrier fills its hold with more waiting at the same pick-up point and drops them
                 # system by system, nearest first (owner 2026-10-20: as many as its free stowage holds)
                 dest_of, cur, stops = {}, dest, []
@@ -1567,13 +1573,19 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
                              or not any((by_code.get(x) or {}).get("hosting_replicant") for x in v))
                         and (commandable is None or k[1] in commandable or c["device_code"] in escorts)
                         and may_carry(c, v) and fits(c, v)}
-                while left > 0:
-                    nxt = min((k for k, v in more.items() if v), key=lambda k: (_dist(cur, k[1], pos), k[1]), default=None)
+                # relays already aboard this carrier hold their own seats (_free counts them as taken): they always go
+                # along (live 2026-12-02: 08B41810's run broke off at PINGA with 7 relays aboard, and with its hold
+                # counted full it flew them out from PINGA 2, 4 and 1 at a time, back to PINGA between the runs)
+                while True:
+                    nxt = min((k for k, v in more.items() if v and (left > 0 or on_c & set(v))),
+                              key=lambda k: (_dist(cur, k[1], pos), k[1]), default=None)
                     if nxt is None:
                         break
-                    extra = more[nxt][:left]
-                    more[nxt] = more[nxt][left:]
-                    left -= len(extra)
+                    mine_ = [x for x in more[nxt] if x in on_c]
+                    rest_ = [x for x in more[nxt] if x not in on_c]
+                    extra = mine_ + rest_[:max(left, 0)]
+                    more[nxt] = rest_[max(left, 0):]
+                    left -= len(extra) - len(mine_)
                     dl["devices"] = dl["devices"] + extra
                     dest_of.update({x: nxt[1] for x in extra})
                     if nxt[1] not in stops:
@@ -1591,6 +1603,9 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
 
     todo: list[dict] = []   # the batches, most urgent first
     for key, codes in sorted(batches.items(), key=lambda kv: (not (awaited(kv[1]) or bool(prio & set(kv[1]))), not awaited(kv[1]),
+                                                              # relays aboard in their own system first: dropped before
+                                                              # their carrier flies on with the rest
+                                                              not (kv[0][0] == kv[0][1] and relay_only(kv[1])),
                                                               -len(kv[1]), kv[0][0], kv[0][1], kv[0][2] or "", kv[0][3])):
         here, dest = key[0], key[1]
         stuck = [x for x in codes if unboardable(x)]

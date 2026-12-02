@@ -478,6 +478,12 @@ class JobsMixin:
                 # seen live (2026-10-06): a second owner pass for a device the first had already moved
                 ok, st["note"] = True, err
                 st["wait"] = []
+            if (not ok and (st.get("body") or {}).get("command") == "activate"
+                    and re.search(r"\balready (active|activated|on|relaying)\b", (err or "").lower())):
+                # live 2026-12-02: "Relay is already active" stopped 442BA858's relay run at DREGWEW, and it flew its
+                # four other relays 340 ly back to SOLARES: switched on is what the step wanted
+                ok, st["note"] = True, err
+                st["wait"] = []
             if (not ok and job.get("rule") == "auto_survey" and (st.get("body") or {}).get("command") == "travel"
                     and "no moon at this location" in (err or "").lower()):
                 # live 2026-11-17 (CHAOPHRA): a planet's moon_count is an estimate until the planet is scanned

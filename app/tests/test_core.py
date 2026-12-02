@@ -2837,3 +2837,22 @@ def test_deposit_with_an_empty_hold_is_done(client):
     job = client.portal.call(eng.create_job, "logistics", "load and deposit", "C", [load, dep], {"devices": ["C"]}, True)
     job = next(j for j in client.portal.call(eng.jobs) if j["id"] == job["id"])
     assert job["status"] == "failed"
+
+
+def test_activate_answered_already_active_counts_as_done(client):
+    """Live 2026-12-02: "Relay is already active" stopped 442BA858's relay run at DREGWEW with four relays still aboard."""
+    import time
+    from rsweb.automations import step
+    eng = client.app.state.worker.automations
+    world = client.app.state.api.http._transport.app.state.world
+    d = next(x for x in world.devices if x["device_type"] == "ftl_relay" and x.get("status") == "relaying")
+    job = client.portal.call(eng.create_job, "loadouts", "relay run", None,
+                             [step("activate", f"/devices/{d['device_code']}", {"command": "activate"}, critical=True)],
+                             {}, True)
+    for _ in range(20):
+        client.portal.call(eng.tick)
+        j = next(x for x in client.portal.call(eng.jobs) if x["id"] == job["id"])
+        if j["status"] not in ("running", "waiting"):
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done" and "already active" in j["steps"][0]["note"]

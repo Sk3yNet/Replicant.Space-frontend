@@ -1574,3 +1574,44 @@ def test_template_save_takes_a_large_grid(client):
     r = client.post("/loadouts/phases", data=data, headers=HX)
     assert r.status_code == 200
     assert client.portal.call(client.app.state.db.kv_get, "loadouts")["phases"][0]["wants"] == {"mining_drone": 3}
+
+
+def _aboard_case(here_relay: bool):
+    """A full hold of relays still aboard a logistics vessel at PIN after its run broke off (live 2026-12-02, 08B41810)."""
+    from rsweb import loadouts as lo
+    def dev(code, t, loc, **kw):
+        return {"device_code": code, "device_type": t, "location": loc, "status": kw.pop("status", "idle"),
+                "operational_capacity": 100.0, "features": kw.pop("features", ["cruise", "stow"]),
+                "available_commands": ["travel", "stow", "deploy"], **kw}
+    targets = (["PIN"] if here_relay else []) + ["AAA", "BBB", "CCC", "DDD"]
+    relays = [dev(f"R{t}", "ftl_relay", None, status="stowed", stowed_in_device_code="HV", tags=[f"to:{t.lower()}"])
+              for t in targets]
+    hv = dev("HV", "heaven_vessel", "PIN-1-L4", features=["surge", "cruise"], stow_capacity=len(targets),
+             stowed_devices=[{"device_code": r["device_code"]} for r in relays],
+             hosting_replicant={"replicant_code": "R1"}, tags=["fleet:logistics"])
+    stars = {s: {"designation": s, "position": {"x": x, "y": 0, "z": 0}} for s, x in
+             (("HUB", 0), ("PIN", 50), ("AAA", 52), ("BBB", 54), ("CCC", 56), ("DDD", 58))}
+    cfg = {"phases": [], "systems": {}, "fleets": [{"id": "logistics", "name": "Logistics", "role": "logistics",
+                                                    "home": "HUB", "wants": {}}]}
+    return lo.plan(cfg, relays + [hv], [], {}, stars, {"HV": "R1"}, set(), [], {}, commandable={"HUB"}), stars
+
+
+def test_relays_already_aboard_go_on_one_run_with_a_full_hold():
+    """1.578.0: relays aboard a carrier hold their own seats, so they all go on one run (before: 1 per run, back between)."""
+    p, _ = _aboard_case(False)
+    dl = [d for d in p["deliveries"] if d["carrier"] == "HV"]
+    assert len(dl) == 1 and sorted(dl[0]["devices"]) == ["RAAA", "RBBB", "RCCC", "RDDD"]
+    assert [dl[0]["to"]] + dl[0]["stops"] == ["AAA", "BBB", "CCC", "DDD"]
+
+
+def test_a_relay_aboard_in_its_own_system_is_dropped_first():
+    """1.578.0: the relay for the system the carrier is in is a delivery of its own (dropped and switched on), not an
+    arrival left for the 15-minute pass (the PINGA relay rode 08B41810 on three more runs and then home)."""
+    from rsweb import loadouts as lo
+    p, stars = _aboard_case(True)
+    assert "RPIN" not in p["arrived"]
+    dl = [d for d in p["deliveries"] if d["carrier"] == "HV"]
+    assert len(dl) == 1 and dl[0]["to"] == "PIN" and dl[0]["stops"] == ["AAA", "BBB", "CCC", "DDD"]
+    descs = [st["desc"] for st in lo.delivery_steps(dl[0], p["by_code"], stars, False)]
+    assert descs.index("deploy RPIN in PIN") < descs.index("activate RPIN") < next(
+        n for n, d in enumerate(descs) if "AAA" in d and "HV →" in d)

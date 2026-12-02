@@ -892,6 +892,8 @@ def create_mock(event_interval: float = 4.0) -> FastAPI:
             if any(k in d["device_type"] for k in ("maintenance", "trade")):
                 d["ami_directive"] = {"name": body.get("directive"), "config": body.get("configuration") or {}, "_eval_state": "idle"}
                 d["ami_directive_status"] = "active"
+        if cmd == "activate" and d["device_type"] == "ftl_relay" and d.get("status") == "relaying":
+            return ok({"error": "Relay is already active"}, 400)   # live 2026-12-02 (03F90B0E at DREGWEW)
         if cmd in ("activate", "deactivate") and d["device_type"] == "system_ward":
             d["status"] = "warding" if cmd == "activate" else "inactive"
             d["available_commands"] = [c for c in d["available_commands"] if c not in ("activate", "deactivate")] + [
