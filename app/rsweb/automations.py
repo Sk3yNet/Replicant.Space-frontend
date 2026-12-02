@@ -411,6 +411,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 await self.wedge_pass()
             except Exception:
                 log.exception("wedged trip check failed")
+            try:
+                await self.broken_pass()
+            except Exception:
+                log.exception("broken device check failed")
             held = await self.held()
             for job in await self.jobs():
                 if held and not job.get("forced") and not (job.get("meta") or {}).get("through_hold"):
@@ -747,8 +751,11 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         # the loadout pass plans to send these home and waits for a carrier: not "nothing is bringing it home"
         lines = (await self.db.kv_get("loadouts_last", {}) or {}).get("lines") or []
         queued = {ln.split(" ", 1)[0] for ln in lines if "is away from its fleet's home" in ln}
+        why = fl.stuck_reasons(lines)
         for s in cur:
             s["queued"] = s["code"] in queued
+            if s["queued"] and why.get(s["home"]):
+                s["why"] = why[s["home"]]
         now = _now()
         logistics = {fl.fleet_tag(f["id"])[6:] for f in items if f.get("role") == "logistics"}
         commandable = await self.commandable(devices)

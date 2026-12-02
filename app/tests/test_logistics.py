@@ -1759,3 +1759,20 @@ def test_repair_patrols_never_pick_up_or_start_at_a_rock():
     assert run["point"] == "Z-3"                                   # the worst one off the rocks
     devs[3]["location"] = "Z-OBJ-2"
     assert not any(r["kind"] == "repair" for r in _repair_plan(devs)["runs"])
+
+
+def test_a_non_operational_device_makes_its_repair_patrol_urgent():
+    # live 2026-12-02: D3421F90 at 20 % failed the same trip six times while its patrol waited in tier 7
+    devs = [dev("HV", "heaven_vessel", "A-1", **SURGE),
+            dev("MD", "maintenance_drone", "A-1", operational_capacity=100, **MAINT, **PATROL),
+            dev("Y1", "mining_drone", "Z-2", tags=[], operational_capacity=60),
+            dev("Y2", "ami_mining_controller", "Z-3", tags=[], operational_capacity=20)]
+    base = dict(fleets=FLEETS, devices=devs, bps=BPS, inventory={}, pos=POS, commandable={"A", "B", "Z"},
+                hosts={"HV": "R1"}, busy=set(), reach=100, contracts=[], trades=[], incoming={}, replicants={},
+                drop=lambda s: f"{s}-1")
+    r = next(x for x in lg.plan(**base)["requests"] if x["id"] == "repair:Z")
+    assert r["tier"] == 7
+    p = lg.plan(**base, broken={"Y2"})
+    r = next(x for x in p["requests"] if x["id"] == "repair:Z")
+    assert r["tier"] == 0 and r["to"] == "Z-3" and "Y2 non-operational" in r["label"]
+    assert any(x["req"] == "repair:Z" for x in p["runs"])

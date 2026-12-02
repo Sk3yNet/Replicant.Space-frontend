@@ -4,7 +4,7 @@ A part of AutomationEngine (automations.py), split out by area; the methods are 
 from __future__ import annotations
 
 from .engine_base import *  # noqa: F401,F403
-from . import wedged
+from . import broken, wedged
 
 
 class JobsMixin:
@@ -56,6 +56,21 @@ class JobsMixin:
                     await self.log(rule, f"not started: {title} — {', '.join(stuck)} still on the way long past the "
                                          f"game's arrival time (wedged trip)", "warning")
                 return None
+        held = self._misplaced_hold(device, steps) if not force and not (meta or {}).get("by") else None
+        if held:   # rides another carrier, found by a refused attach (_not_here)
+            seen = self.__dict__.setdefault("_misplaced_logged", set())
+            if (held, title) not in seen:
+                seen.add((held, title))
+                await self.log(rule, f"not started: {title} — {held} rides another carrier (a refused attach found it)")
+            return None
+        if not force and not (meta or {}).get("by") and not (meta or {}).get("sim"):   # broken devices (broken.py)
+            bad = sorted(wedged.touched(device, steps) & set(self.__dict__.get("_broken") or {}))
+            if bad:
+                seen = self.__dict__.setdefault("_broken_logged", set())
+                if title not in seen:
+                    seen.add(title)
+                    await self.log(rule, f"not started: {title} — {', '.join(bad)} non-operational until repaired")
+                return None
         cool = self._server_cool(device, steps) if not force and not (meta or {}).get("by") else None
         if cool:   # the game answers 500 to everything for it (INTERNAL_RE): logged once per cool-down
             seen = self.__dict__.setdefault("_cool_logged", {})
@@ -102,6 +117,101 @@ class JobsMixin:
                                      f"automated jobs may command them again.", "warning", notify=True)
         else:
             self.__dict__.pop("_wedge_logged", None)
+
+    async def _not_here(self, st: dict, job: dict, err: str) -> str | None:
+        """An attach / stow refused "not at the same location". "again": a trip to the other device was put in
+        front of the step; "wait": one of them is still on its way, the step retries after its ETA; otherwise the
+        error to stop with (a device that rides another carrier is held from automated jobs for MISPLACED_S)."""
+        st["regathered"] = True
+        body = st.get("body") or {}
+        a = str(st.get("path") or "").split("/")[2] if str(st.get("path") or "").startswith("/devices/") else ""
+        b = str(body.get("device") or body.get("target") or "")
+        if not a or not b:
+            return None
+        if self.worker:
+            try:
+                await self.worker.refresh_devices_now({a, b})
+            except Exception:
+                log.exception("refreshing %s/%s failed", a, b)
+        from .loadouts import in_transit
+        by = {x.get("device_code"): x for x in await self.devices()}
+        da, db_ = by.get(a) or {}, by.get(b) or {}
+        mover = a if body.get("command") == "attach" else b          # the carrier goes to the cargo
+        other = b if mover == a else a
+        do = by.get(other) or {}
+        host = do.get("attached_to_device_code") or do.get("stowed_in_device_code")
+        if host and host != mover:
+            self.__dict__.setdefault("_misplaced", {})[other] = _now().timestamp() + MISPLACED_S
+            return f"{err} — {other} rides {host}; no automated job takes it for {MISPLACED_S // 60} min"
+        if in_transit(da, by) or in_transit(db_, by):
+            eta = await self._moving_eta(st)
+            when = max((eta or _now()) + timedelta(seconds=60), _now() + timedelta(seconds=60))
+            st["status"], st["retry_at"] = "retrying", when.isoformat(timespec="seconds")
+            st["regathered"] = False   # it may need the trip once it has landed
+            await self.log(job["rule"], f"{job['title']}: '{st['desc']}' — {err}; still on its way, trying again "
+                                        f"{eta_text(when)}")
+            return "wait"
+        loc = str(do.get("location") or "")
+        here = str((by.get(mover) or {}).get("location") or "")
+        if loc and here and loc != here and star_of(loc) == star_of(here) and not do.get("location_stale"):
+            go = step(f"{mover} → {loc} (to {other})", f"/devices/{mover}", {"command": "travel", "destination": loc},
+                      wait=["travel.arrived"], match={"destination": loc}, critical=True)
+            go["wait_device"] = mover
+            st["status"], st["tries"] = "pending", 0
+            st.pop("error", None)
+            job["steps"][job["idx"]:job["idx"]] = [go]
+            await self.log(job["rule"], f"{job['title']}: {other} is at {loc}, not {here}: {mover} goes there first")
+            return "again"
+        return f"{err} — {other} at {loc or '?'}, {mover} at {here or '?'}"
+
+    def _misplaced_hold(self, device: str | None, steps: list[dict]) -> str | None:
+        """A device an attach found riding another carrier (_not_here): no automated job names it for a while."""
+        held = self.__dict__.get("_misplaced") or {}
+        if not held:
+            return None
+        t = _now().timestamp()
+        for c in list(held):
+            if held[c] <= t:
+                held.pop(c)
+        codes = wedged.touched(device, steps)
+        for x in steps or []:
+            b = x.get("body") or {}
+            codes |= {str(b.get(k)) for k in ("device", "target") if b.get(k)}
+        return next((c for c in sorted(codes) if c in held), None)
+
+    async def broken_load(self) -> dict:
+        if "_broken" not in self.__dict__:
+            self._broken = await self.db.kv_get(broken.KV, {}) or {}
+        return self._broken
+
+    async def _note_broken(self, st: dict, job: dict, err: str) -> None:
+        """A step answered "non-operational ... Requires repair": its device goes to kv broken, with one notice."""
+        path = str(st.get("path") or "")
+        code = path.split("/")[2] if path.startswith("/devices/") and path.count("/") >= 2 else job.get("device")
+        if not code:
+            return
+        old = await self.broken_load()
+        dev = next((d for d in await self.devices() if d.get("device_code") == code), None)
+        new = broken.learn(old, code, err, dev, _now())
+        self._broken = new
+        await self.db.kv_set(broken.KV, new)
+        if code not in old:
+            await self.log("engine", broken.notice(code, new[code]), "warning", notify=True)
+
+    async def broken_pass(self) -> None:
+        """Forget broken devices once repaired or gone (with the wedged-trip check, every 2 min)."""
+        old = await self.broken_load()
+        if not old:
+            return
+        new = broken.prune(old, await self.devices())
+        if new != old:
+            fixed = sorted(set(old) - set(new))
+            self._broken = new
+            self.__dict__.pop("_broken_logged", None)
+            await self.db.kv_set(broken.KV, new)
+            if fixed:
+                await self.log("engine", f"repaired or gone: {', '.join(fixed)}; automated jobs may command "
+                                         f"{'it' if len(fixed) == 1 else 'them'} again")
 
     def _server_cool(self, device: str | None, steps: list[dict]) -> tuple[str, str] | None:
         """(code, until) when the job's device, or a device a step commands, is cooling down after persistent 500s."""
@@ -549,6 +659,20 @@ class JobsMixin:
                 await self.learn_ward_refused(str(st.get("path") or "").rsplit("/", 1)[-1])
             if not ok and "device not found" in (err or "").lower():
                 await self._drop_lost(str(st.get("path") or ""))
+            if not ok and NOT_HERE_RE.search(err or "") and (st.get("body") or {}).get("command") in ("attach", "stow") \
+                    and not st.get("regathered"):
+                # live 2026-12-02: seven jobs stopped on "Target device is not at the same location" (a device that had
+                # moved on, or rode another carrier). Both are read from the game first, then: still arriving → wait;
+                # same system → the carrier goes to it once; riding something else → it's left alone for an hour.
+                fix = await self._not_here(st, job, err)
+                if fix == "again":
+                    await self._update(job)
+                    continue
+                if fix == "wait":
+                    job["status"] = "waiting"
+                    await self._update(job)
+                    return
+                err = fix or err
             if not ok:
                 hint = next((h for k, h in (st.get("hint") or {}).items() if k in (err or "").lower()), None)
                 st["error"] = err = f"{err} — {hint}" if hint else err
@@ -605,6 +729,8 @@ class JobsMixin:
                     continue
                 if INTERNAL_RE.search(err or ""):
                     self._note_server_fail(st, job)
+                if broken.is_broken_error(err):
+                    await self._note_broken(st, job, err)
                 if st["critical"]:
                     st["status"] = "failed"
                     job["status"] = "failed"

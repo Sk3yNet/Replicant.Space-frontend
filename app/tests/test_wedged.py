@@ -56,3 +56,73 @@ def test_wedged_devices_get_no_automated_job_and_one_notice(client):
     assert client.portal.call(e.db.kv_get, wedged.KV, {}) == {}
     assert "landed" in logs[-1][2]
     assert client.portal.call(e.create_job, "rock_chaser", "trip 2", "P1", steps, {}) is not None
+
+
+def test_broken_devices_get_no_automated_job_until_repaired(client):
+    from rsweb import automations as au
+    from rsweb import broken
+    e = eng(client)
+    devs = [{"device_code": "C1", "device_type": "ami_mining_controller", "status": "coordinating",
+             "location": "AXOLOTOL-7-L4", "operational_capacity": 19.98}]
+
+    async def fake_devices():
+        return devs
+    e.devices = fake_devices
+    logs = []
+    real_log = e.log
+
+    async def spy(rule, text, level="info", notify=False, job=None):
+        logs.append((level, notify, text))
+        await real_log(rule, text, level, notify, job)
+    e.log = spy
+    st = {"path": "/devices/C1"}
+    err = "Device non-operational (capacity 20%). Requires repair."
+    client.portal.call(e._note_broken, st, {"device": "C1"}, err)
+    kv = client.portal.call(e.db.kv_get, broken.KV, {})
+    assert kv["C1"]["cap"] == 20 and kv["C1"]["at"] == "AXOLOTOL-7-L4"
+    assert [x for x in logs if x[0] == "warning" and x[1] and "non-operational" in x[2]]
+    n = len(logs)
+    client.portal.call(e._note_broken, st, {"device": "C1"}, err)   # known: no second notice
+    assert len(logs) == n
+    steps = [au.step("C1 → AXOLOTOL-BELT-1", "/devices/C1", {"command": "travel"}, critical=True)]
+    assert client.portal.call(e.create_job, "salvage_when_depleted", "back", "C1", steps, {}) is None
+    assert client.portal.call(e.create_job, "manual", "hand", "C1", steps, {"by": "you"}) is not None
+    client.portal.call(e.broken_pass)   # still 20 %: kept
+    assert "C1" in client.portal.call(e.db.kv_get, broken.KV, {})
+    devs[0]["operational_capacity"] = 85.0   # repaired
+    client.portal.call(e.broken_pass)
+    assert client.portal.call(e.db.kv_get, broken.KV, {}) == {}
+    assert client.portal.call(e.create_job, "salvage_when_depleted", "back 2", "C1", steps, {}) is not None
+
+
+def test_a_failed_step_saying_non_operational_marks_the_device():
+    from rsweb import broken
+    assert broken.is_broken_error("Device non-operational (capacity 20%). Requires repair.")
+    assert not broken.is_broken_error("Device is out of comms range")
+
+
+def test_an_attach_refused_not_here_goes_to_the_device_or_holds_it(client):
+    from rsweb import automations as au
+    e = eng(client)
+    e.worker = None
+    devs = [{"device_code": "CA", "device_type": "cargo_vessel", "status": "idle", "location": "FALQUORYX-BELT-1"},
+            {"device_code": "T1", "device_type": "propulsor", "status": "idle", "location": "FALQUORYX-1-L4"},
+            {"device_code": "T2", "device_type": "deep_space_relay_station", "status": "compacted",
+             "location": "FALQUORYX-1-L4", "attached_to_device_code": "PL"},
+            {"device_code": "PL", "device_type": "surge_plate", "status": "stowed", "location": None,
+             "stowed_in_device_code": "CV"}]
+
+    async def fake_devices():
+        return devs
+    e.devices = fake_devices
+    err = "Target device is not at the same location"
+    st = au.step("CA: attach T1", "/devices/CA", {"command": "attach", "device": "T1"}, critical=True)
+    job = {"rule": "loadouts", "title": "t", "steps": [st], "idx": 0}
+    assert client.portal.call(e._not_here, st, job, err) == "again"
+    assert job["steps"][0]["body"] == {"command": "travel", "destination": "FALQUORYX-1-L4"}
+    assert job["steps"][1] is st and st["status"] == "pending" and st["regathered"]
+    st2 = au.step("CA: attach T2", "/devices/CA", {"command": "attach", "device": "T2"}, critical=True)
+    out = client.portal.call(e._not_here, st2, {"rule": "loadouts", "title": "t2", "steps": [st2], "idx": 0}, err)
+    assert "T2 rides PL" in out
+    assert client.portal.call(e.create_job, "loadouts", "again", "CA", [st2], {}) is None
+    assert client.portal.call(e.create_job, "manual", "hand", "CA", [st2], {"by": "you"}) is not None

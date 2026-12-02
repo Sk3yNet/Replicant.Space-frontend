@@ -2242,8 +2242,38 @@ def stray_reason(s: dict) -> str:
     if s["busy"]:
         return "in a job"
     if s.get("queued"):
-        return "waiting for a free carrier to bring it home"
+        # the loadout planner's own word on why nothing goes (live 2026-12-02: Delta Miner 2 waited a week "for a free
+        # carrier" while the plan said ORPHERION is outside the relay network and needs a vessel with a replicant)
+        return f"waiting: {s['why']}" if s.get("why") else "waiting for a free carrier to bring it home"
     return "nothing is bringing it home"
+
+
+CANT_FILL_RE = re.compile(r"^can't fill .*? in ([A-Z0-9][A-Z0-9\-]*): (.+)$")
+
+
+def stuck_reasons(lines: list[str]) -> dict[str, str]:
+    """{star: why} from the loadout plan's "can't fill … in STAR: why" lines (the first one per star)."""
+    out: dict[str, str] = {}
+    for ln in lines or []:
+        m = CANT_FILL_RE.match(str(ln))
+        if m:
+            out.setdefault(m.group(1), m.group(2))
+    return out
+
+
+def stray_groups(strays: list[dict]) -> list[dict]:
+    """Strays one row per fleet and system: {fleet, name, star, home, codes, types, why, since}."""
+    groups: dict[tuple, dict] = {}
+    for s in strays or []:
+        g = groups.setdefault((s.get("fleet"), s.get("star")), {
+            "fleet": s.get("fleet"), "name": s.get("name"), "star": s.get("star"), "home": s.get("home"),
+            "codes": [], "types": {}, "why": stray_reason(s), "since": s.get("since")})
+        g["codes"].append(s["code"])
+        t = (s.get("type") or "device").replace("_", " ")
+        g["types"][t] = g["types"].get(t, 0) + 1
+        if s.get("since") and (not g["since"] or s["since"] < g["since"]):
+            g["since"] = s["since"]
+    return sorted(groups.values(), key=lambda g: (g["name"] or "", g["star"] or ""))
 
 
 def job_touches(job: dict, code: str) -> bool:

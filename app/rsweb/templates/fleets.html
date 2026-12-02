@@ -39,9 +39,12 @@
   {% for fid, m in home_moves.items() %}{% set f = fleets | selectattr("id", "equalto", fid) | first %}
   <p class="small">{{ f.name if f else fid }}: moving {{ m["from"] }} → {{ m.to }} since {{ m.at | ago }},
     {{ strays | selectattr("fleet", "equalto", fid) | list | length }} member(s) not there yet.</p>{% endfor %}
-  {% if strays %}<table class="small"><tr><th>Device</th><th>Fleet</th><th>In</th><th>Home</th><th>Why</th><th>Since</th></tr>
-  {% for s in strays %}<tr><td><a href="/devices/{{ s.code }}">{{ s.code }}</a> <span class="muted">{{ (s.type or "") | replace("_", " ") }}</span></td>
-    <td>{{ s.name }}</td><td>{{ s.star }}</td><td>{{ s.home }}</td><td>{{ stray_reason(s) }}</td><td>{{ s.since | ago }}</td></tr>{% endfor %}
+  {% if strays %}<table class="small"><tr><th>Fleet</th><th>Devices</th><th>In</th><th>Home</th><th>Why</th><th>Since</th><th></th></tr>
+  {% for g in stray_groups(strays) %}<tr><td>{{ g.name }}</td>
+    <td title="{{ g.codes | join(', ') }}">{% if g.codes | length == 1 %}<a href="/devices/{{ g.codes[0] }}">{{ g.codes[0] }}</a> {% endif %}<span class="muted">{% for t, n in g.types.items() %}{{ n }} {{ t }}{% if not loop.last %}, {% endif %}{% endfor %}</span></td>
+    <td>{{ g.star }}</td><td>{{ g.home }}</td><td>{{ g.why }}</td><td>{{ g.since | ago }}</td>
+    <td>{% if g.fleet and g.star and g.star != g.home %}<button class="small ghost" hx-post="/fleets/{{ g.fleet }}/edit" hx-vals='{"home": "{{ g.star }}"}' hx-swap="none"
+      hx-confirm="Make {{ g.star }} the home of {{ g.name }}? Members still in {{ g.home }} then move to {{ g.star }} (or show here as strays)." title="the fleet settles where these members are">Make {{ g.star }} home</button>{% endif %}</td></tr>{% endfor %}
   </table>{% else %}<p class="muted small">Everyone's home.</p>{% endif %}
   <p class="muted small">Checked every tick: a member riding another fleet's idle carrier is let off so the loadout pass brings it
     home; one stuck away an hour with nothing bringing it is reported once.</p>

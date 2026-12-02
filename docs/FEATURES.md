@@ -633,6 +633,9 @@ beacons, replicants and matrices left out), with where they are and why.
 - One riding another fleet's idle carrier is let off there so the loadout pass can bring it home (logistics carriers
   bring them home themselves).
 - One away an hour with nothing bringing it is reported once.
+- The card shows one row per fleet and system (1.585.0). When the loadout pass can't bring them home, *Why* gives its
+  own reason (for example a home outside the relay network that needs a vessel with a replicant), and *Make STAR home*
+  makes the system they're in the fleet's home (with a Confirm).
 - Before any carrier leaves on a trip, members of another fleet riding it that the trip would take away from their fleet
   (not going to their fleet's home, not named in the job, not the job's or the carrier's fleet, not a replicant or a
   matrix) are let off where it is first; the loadout pass then brings them home.
@@ -1158,6 +1161,12 @@ E.g. ~500 ly from the home sector to the Sol zone.
 - **Wedged trips** (1.579.0): a device still on its way more than an hour past the game's ETA gets no automated job
   until it lands (jobs you start by hand still go). New ones raise one Needs-you notice listing them by system, to report
   to the game's developers; a second notice says when they have all landed. The list is kept in `wedged`.
+- **Broken devices** (1.585.0): a device the game refuses as "non-operational ... Requires repair" gets no automated
+  job until its capacity rises (jobs you start by hand still go), with one notice; its system's repair patrol goes at
+  priority 0 instead of 7. The list is kept in `broken`.
+- **Attach on a stale location** (1.585.0): an attach or stow the game refuses "not at the same location" reads both
+  devices from the game, then waits for one still on its way, sends the carrier to the other device once when it's
+  elsewhere in the same system, or keeps a device found riding another carrier out of automated jobs for an hour.
 
 ### Via hubs
 Arriving in a system with a hub is 25 % faster, whoever owns it, and the game never routes through one by itself.

@@ -358,7 +358,7 @@ class FleetsMixin:
                     dark_nets=await self.dark_networks(devices, pos, bps, reps), away_fleets=away_fleets,
                     no_consolidate=no_consolidate, evacuate=evac, listings=listings,
                     repair_threshold=float(((await self.settings())["rules"].get("maintenance") or {}).get("threshold") or 80),
-                    repair_to=repair_to,
+                    repair_to=repair_to, broken=set(await self.broken_load()),
                     # repair patrols stay in the network or at a fleet's home (live 2026-10-22: one sent to ERAJAELAE, lit
                     # only by a survey fleet's replicant, arrived after the fleet left and is stranded out of range)
                     repair_stars=(await self.commandable(devices, stars, networked=True)) | (homes_now & commandable),

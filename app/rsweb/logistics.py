@@ -713,7 +713,8 @@ def repairs(d: dict) -> bool:
 def repair_runs(*, reqs: list[dict], runs: list[dict], unmet: list[dict], used: set[str], free: dict[str, dict],
                 pool: list[dict], devices: list[dict], pos: dict[str, Any], commandable: set[str], hosts: dict[str, str],
                 reach: float, prefs: dict | None, threshold: float, incoming: dict[str, int],
-                evacuate: dict[str, str], targets: set[str] | None = None) -> list[tuple[dict, Any]]:
+                evacuate: dict[str, str], targets: set[str] | None = None,
+                broken: set[str] | frozenset = frozenset()) -> list[tuple[dict, Any]]:
     """Repair patrols (owner 2026-10-22): the logistics fleets' own repair devices go to the systems with the most wear
     that lack one and patrol there. A system wants one repair device per PATROL_LOAD worn devices (below `threshold`);
     those it has already (any owner's, placed there, or on their way: `incoming`) count. Worst first: the most missing
@@ -813,11 +814,16 @@ def repair_runs(*, reqs: list[dict], runs: list[dict], unmet: list[dict], used: 
         rid = f"repair:{star}"
         # the patrol starts at the worst worn device off the rocks: a rock may be gone before the trip ends (live
         # 2026-11-28: 3750A26D sent to XANDUNYR-OBJ-12, due 2 h after its impact); the patrol finds the rest itself
-        worst = next((x for x in r["damaged"] if not is_rock(x.get("location"))), None)
+        dead = [x for x in r["damaged"] if x["code"] in broken and not is_rock(x.get("location"))]
+        worst = dead[0] if dead else next((x for x in r["damaged"] if not is_rock(x.get("location"))), None)
         if worst is None:
             continue
-        req = {"id": rid, "kind": "repair", "to": worst["location"], "need": {}, "tier": 7, "base_tier": 7,
-               "label": f"repair patrol for {star}: {len(r['damaged'])} worn, worst {worst['code']} at {worst['capacity']:g} %"}
+        # a non-operational device (broken.py) can't be commanded at all until repaired: priority 0, not 7
+        tier = 0 if dead else 7
+        req = {"id": rid, "kind": "repair", "to": worst["location"], "need": {}, "tier": tier, "base_tier": tier,
+               "label": f"repair patrol for {star}: {len(r['damaged'])} worn, "
+                        + (f"{', '.join(x['code'] for x in dead)} non-operational" if dead else
+                           f"worst {worst['code']} at {worst['capacity']:g} %")}
         if rid in ((prefs or {}).get("bump") or {}):
             req["tier"] = int(prefs["bump"][rid])
         req["skipped"] = rid in set((prefs or {}).get("skip") or [])
@@ -836,6 +842,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
          no_consolidate: set[str] | frozenset = frozenset(), evacuate: dict[str, str] | None = None,
          listings: list[dict] | None = None, repair_threshold: float = 80.0,
          repair_to: dict[str, int] | None = None, repair_stars: set[str] | None = None,
+         broken: set[str] | None = None,
          lanes: dict[str, str] | None = None, upkeep: list[dict] | None = None,
          rescue_pause: dict | None = None, moves: tuple[list[dict], Any] | None = None,
          device_escorts: set[str] | frozenset = frozenset(), rescue_since: dict[str, str] | None = None,
@@ -1522,7 +1529,8 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
 
     repair_tasks = repair_runs(reqs=reqs, runs=runs, unmet=unmet, used=used, free=free, pool=pool, devices=devices, pos=pos,
                                commandable=commandable, hosts=hosts, reach=reach, prefs=prefs, threshold=repair_threshold,
-                               incoming=repair_to or {}, evacuate=evacuate or {}, targets=repair_stars)
+                               incoming=repair_to or {}, evacuate=evacuate or {}, targets=repair_stars,
+                               broken=set(broken or ()))
 
     # Task categories (owner 2026-10-23): every free carrier is given one category (LANES) that has work, and keeps it
     # pass after pass until that category runs dry; a category with work and no carrier takes one from the biggest.
