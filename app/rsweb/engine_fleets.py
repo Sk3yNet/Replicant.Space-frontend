@@ -328,6 +328,12 @@ class FleetsMixin:
         if ll.get("escort_wanted") and _ts(ll.get("at")) and (_now() - _ts(ll["at"])).total_seconds() < 3600:
             escorts = lg.keep_escorts(ll["escort_wanted"], items, devices, hosts, busy, bps, pos, await self.supply_reach())
             busy |= set(escorts)
+        # a carrier whose delivery run just ended with relays still aboard for other systems is the loadout planner's:
+        # logistics doesn't send it off idle for half an hour (live 2026-12-02: 442BA858's run stopped at DREGWEW and two
+        # minutes later "idle: gathers at the printing hub" flew its four relays 340 ly back to SOLARES)
+        held = lo.held_carriers(devices, jobs, busy, _now())
+        busy |= set(held)
+        escorts = {**escorts, **held}
         wanted = None
         from . import wardhub as wh
         mcfg = await self.rule_cfg("maintenance") or {}   # hub upkeep is stocked at the hub's own spot (owner 2026-10-25)

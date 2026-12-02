@@ -1952,7 +1952,7 @@ def delivery_steps(dl: dict, by_code: dict, stars: dict, carriers_return: bool, 
         cur = loc
         for code in codes:
             steps.append(fl.board_step(carrier, code, "attach" if attach else "stow"))
-    def drop_steps(codes_: list[str], stop: str) -> list[dict]:
+    def drop_steps(codes_: list[str], stop: str, spot: str = "") -> list[dict]:
         out = []
         for code in codes_:
             if attach:
@@ -1976,7 +1976,11 @@ def delivery_steps(dl: dict, by_code: dict, stars: dict, carriers_return: bool, 
                                     {"configuration": {"settings": {"description": t["text"]}}}, method="PATCH"))
                 if t.get("activate"):
                     out.append(activate_step(code, critical=True))   # refused: the job stops with the carrier still there
-            if (by_code.get(code) or {}).get("device_type") in RELAY_TYPES and code not in gathering:
+            if (by_code.get(code) or {}).get("device_type") in RELAY_TYPES and code not in gathering \
+                    and not (spot and not is_lagrange(spot)):
+                # (one pinned to a spot that isn't an L4/L5 point is there for a deal, which takes it as it is: live
+                # 2026-12-02, three relay stations for the DORBARAS-4 contract were consumed off, while each run had
+                # stopped on "can only be deployed at L4 or L5 Lagrange points")
                 # switched on while the carrier is still there: left off out of everyone's reach it can't be commanded
                 # any more (live 2026-10-15: F6A3A357 dropped at KAMUYIS, "out_of_range"); placement takes it to L4/L5 after
                 out.append(activate_step(code, critical=True))   # refused: the job stops with the carrier still there
@@ -2005,7 +2009,7 @@ def delivery_steps(dl: dict, by_code: dict, stars: dict, carriers_return: bool, 
                     st = move(stop, "to an L4/L5 point: relays switch on only there", stop)
                     st["to_entry"] = stop
                     steps.append(st)
-            steps += drop_steps(spots[spot], stop)
+            steps += drop_steps(spots[spot], stop, spot)
     back = destination(dl["back_to"], stars) if dl.get("back_to") else dl.get("fetch_from") or cloc
     if (carriers_return or dl.get("back_to")) and back and not dl.get("stay"):
         steps.append(move(back, f"home to its fleet in {dl['back_to']}" if dl.get("back_to") else "return", star_of(back)))
@@ -2053,6 +2057,36 @@ def arrived_steps(code: str, d: dict, stowed_in: dict, join: str | None = None) 
 
 # information beacons too (Joe 2026-11-28: bulk-imported story beacons, one per system, ride a vessel's hold together)
 ESCORTED_TYPES = ("ftl_relay", "ftl_beacon", "deep_space_relay_station", "information_beacon")
+
+
+HELD_AFTER_RUN_S = 1800
+
+
+def held_carriers(devices: list[dict], jobs: list[dict], busy: set[str], now: Any) -> dict[str, str]:
+    """Free carriers whose loadouts run ended in the last HELD_AFTER_RUN_S with relays or beacons still aboard that are
+    tagged for other systems: the next loadout plan takes them on from there, not logistics' idle moves. {carrier: star}"""
+    from datetime import datetime, timezone
+    ended: set[str] = set()
+    for j in jobs:
+        if j.get("rule") != "loadouts" or j.get("status") in ("running", "waiting") or not j.get("device"):
+            continue
+        try:
+            t = datetime.fromisoformat(str(j.get("finished_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        if (now - t).total_seconds() < HELD_AFTER_RUN_S:
+            ended.add(j["device"])
+    by = {d.get("device_code"): d for d in devices}
+    out: dict[str, str] = {}
+    for d in devices:
+        c = d.get("stowed_in_device_code") or d.get("attached_to_device_code")
+        if not c or c not in ended or c in busy or (d.get("device_type") or "") not in ESCORTED_TYPES:
+            continue
+        here = star_of((by.get(c) or {}).get("location"))
+        if any(str(t).startswith("to:") and is_place(t[3:]) and star_of(t[3:].upper()) != here for t in d.get("tags") or []):
+            out[c] = here or "?"
+    return out
 
 
 def escort_wanted(p: dict) -> dict[str, int]:

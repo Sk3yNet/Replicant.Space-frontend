@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.578.0"
+VERSION = "1.578.1"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.578.1", "2026-12-02", "Relay runs: a relay or relay station pinned to a spot that isn't an L4/L5 point (a contract's planet) is dropped there without being switched on; three DORBARAS-4 contract stations each stopped their run on \"can only be deployed at L4 or L5\", though the contract took them. A carrier whose loadouts run ended with relays still aboard for other systems is kept out of logistics' idle moves for half an hour (Logistics: Kept free), so the next loadout plan takes them on instead of flying them back to a hub (442BA858)."),
     ("1.578.0", "2026-12-02", "Relay runs (Joe: relays look like they go out one by one): relays still aboard a carrier keep their own seats, so after a run breaks off the carrier takes them all on one run again instead of 1, 2 and 4 at a time with a trip back between (08B41810 at PINGA). A relay aboard a free carrier in the system it is for is dropped and switched on right away, before the carrier is given other work (the PINGA relay rode along on three runs and then 530 ly home). An activate answered \"Relay is already active\" counts as done instead of stopping the run (442BA858 at DREGWEW flew four relays back to SOLARES)."),
     ("1.577.0", "2026-12-02", "Map › Relays and the galaxy map: suggested bridges count the plan (Joe: a relay deployed partway along a relay target's chain got many suggestions to link it to places the plan already reaches). Relays and stations on order and the chains of relay targets still planning or building count as up, so no bridge is suggested between networks they will join, and only the cheapest bridge is kept between two planned groups. Map › Relays says how many suggestions it left out."),
     ("1.576.1", "2026-12-02", "Game server errors: a step answered \"Internal server error\" is tried again every 2 min (up to 6 times) like a 503, instead of stopping its job at once; a device that still gets 500 after every try gets no automated job for an hour (doubling up to 12 h), so a device the game has wedged no longer makes a new failed job and warning every few minutes (Chaser_2 at KELMONENT-OBJ-27: 190 in 3 h). Rock chasers never switch off a propulsor that is already travelling: that cancelled its trip and sent it back to the rock."),

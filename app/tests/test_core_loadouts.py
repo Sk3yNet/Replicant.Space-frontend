@@ -1615,3 +1615,34 @@ def test_a_relay_aboard_in_its_own_system_is_dropped_first():
     descs = [st["desc"] for st in lo.delivery_steps(dl[0], p["by_code"], stars, False)]
     assert descs.index("deploy RPIN in PIN") < descs.index("activate RPIN") < next(
         n for n, d in enumerate(descs) if "AAA" in d and "HV →" in d)
+
+
+def test_a_relay_pinned_to_a_body_for_a_deal_is_dropped_without_switching_on():
+    """1.578.1: three relay stations for the DORBARAS-4 contract each stopped their run on "can only be deployed at L4
+    or L5 Lagrange points"; the contract takes them as they are. A relay dropped at an L4 pin is still switched on."""
+    from rsweb import loadouts as lo
+    by_code = {"S1": {"device_code": "S1", "device_type": "deep_space_relay_station", "location": "HUB-1-L4",
+                      "tags": ["to:aaa", "at:aaa-4", "contract:aaa-4-evt-006"]},
+               "R1": {"device_code": "R1", "device_type": "ftl_relay", "location": "HUB-1-L4", "tags": ["to:bbb", "at:bbb-2-l4"]},
+               "C": {"device_code": "C", "device_type": "surge_plate", "location": "HUB-1-L4"}}
+    dl = {"carrier": "C", "carrier_loc": "HUB-1-L4", "from": "HUB", "to": "AAA", "devices": ["S1", "R1"], "mode": "attach",
+          "dest_of": {"R1": "BBB"}, "stops": ["BBB"], "stay": True}
+    descs = [st["desc"] for st in lo.delivery_steps(dl, by_code, {}, False)]
+    assert "activate S1" not in descs and any("detach S1" in d for d in descs)
+    assert "activate R1" in descs
+
+
+def test_a_carrier_whose_run_ended_with_relays_aboard_is_held_for_the_loadouts():
+    """1.578.1: 442BA858's run stopped at DREGWEW and logistics flew its four relays 340 ly home two minutes later."""
+    from datetime import datetime, timedelta, timezone
+    from rsweb import loadouts as lo
+    now = datetime(2026, 12, 2, 19, 12, tzinfo=timezone.utc)
+    devices = [{"device_code": "C", "device_type": "mobile_fleet", "location": "DRE-9-L4"},
+               {"device_code": "R", "device_type": "ftl_relay", "attached_to_device_code": "C", "tags": ["to:ddy"]},
+               {"device_code": "C2", "device_type": "mobile_fleet", "location": "AAA-1-L4"},
+               {"device_code": "R2", "device_type": "ftl_relay", "attached_to_device_code": "C2", "tags": ["gather"]}]
+    jobs = [{"rule": "loadouts", "device": d, "status": "failed", "finished_at": (now - timedelta(minutes=2)).isoformat()}
+            for d in ("C", "C2")]
+    assert lo.held_carriers(devices, jobs, set(), now) == {"C": "DRE"}
+    assert lo.held_carriers(devices, jobs, set(), now + timedelta(hours=1)) == {}   # only for half an hour
+    assert lo.held_carriers(devices, jobs, {"C"}, now) == {}
