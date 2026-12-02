@@ -471,7 +471,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             for stage in ("season_snapshot_pass", "evacuate_pass", "rock_mining_pass", "rock_chase_pass", "terraformer_pass", "run_fleets", "auto_deals_pass", "trade_post_pass", "autobuy_pass", "mega_order_pass", "contract_supply_pass", "dispatch_pass", "component_pass", "print_reroute_pass", "fill_fleets", "matrix_pickup_pass", "fleet_owners", "dispatch_new_prints", "rule_contracts", "refresh_known_belts", "track_viability",
                           "rule_consolidate", "rule_reopen_sites", "rule_salvage", "rest_dry_controllers", "rule_restart_idle_miners",
                           "run_due_schedules", "run_due_repeats", "civ_beacon_pass", "maintenance_pass",
-                          "decommission_queue_pass", "trail_follow_pass", "trail_pass", "fleet_rename_pass", "place_tag_pass", "rider_pass", "stray_pass", "pathing_pass", "observatory_pass", "auto_scout_pass", "repair_return_pass", "hub_watch_pass", "bootstrap_pass", "pending_home_pass", "ward_orders_pass", "relay_rollout_pass", "relay_target_pass", "dark_relay_pass", "season_rescan_pass", "station_swap_pass", "news_pass", "station_jobs_pass", "sim_pass", "prospector_pass", "stock_pass", "vqueue_pass", "chatter_pass", "shop_rollcall_pass", "info_beacon_pass"):
+                          "decommission_queue_pass", "trail_follow_pass", "trail_pass", "fleet_rename_pass", "place_tag_pass", "rider_pass", "stray_pass", "pathing_pass", "observatory_pass", "auto_scout_pass", "repair_return_pass", "hub_watch_pass", "hub_stand_down_pass", "bootstrap_pass", "pending_home_pass", "ward_orders_pass", "relay_rollout_pass", "relay_target_pass", "dark_relay_pass", "season_rescan_pass", "station_swap_pass", "news_pass", "station_jobs_pass", "sim_pass", "prospector_pass", "stock_pass", "vqueue_pass", "chatter_pass", "shop_rollcall_pass", "info_beacon_pass"):
                 every, at = SPREAD.get(stage, (1, 0))
                 if self.tick_n and self.tick_n % every != at:
                     continue   # a heavy pass that runs every few ticks, on a tick of its own (all run on the first)
@@ -1133,6 +1133,55 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             self.hub.publish("notify", {"id": cur.lastrowid, "level": "warning", "title": text, "link": "/wards"})
             out.append(text)
         await self.db.kv_set("hub_alerts", seen)
+        return out
+
+    async def hub_stand_down_pass(self) -> list[str]:
+        """hubstand.py: a hub fleet you stood down has its system hub switched off and compacted; one you returned to
+        station has it unfurled and switched on again (then the flag clears)."""
+        from . import hubstand as hs
+        from .modular import compact_step, compacted, folded, unfurl_step
+        from .shapes import normalize_blueprints
+        items = await self.fleets()
+        todo = [f for f in items if f.get("stand_down") or f.get("hub_restore")]
+        if not todo:
+            self._stood_down = set()
+            return []
+        devices = await self.devices()
+        self._stood_down = hs.stood_down_codes(items, devices)
+        jobs = await self.jobs()
+        busy = self.busy_devices(jobs)
+        bps = {b["device_type"]: b for b in normalize_blueprints(await self.db.kv_get("blueprints", []))}
+        out, changed = [], False
+        for f in todo:
+            hubs = hs.hubs_of(f, devices)
+            down = bool(f.get("stand_down"))
+            settled = True
+            for d in hubs:
+                code = d["device_code"]
+                now = hs.state(d, folded(d), compacted(d) and not folded(d))
+                if down and now in ("folded", "busy"):
+                    continue
+                if not down and now == "on":
+                    continue
+                settled = False
+                if code in busy or now in ("busy", "compacting"):
+                    continue
+                meta = {"devices": [code], "stand_down": f["id"]}
+                if down:
+                    steps = ([step(f"{code}: switch off (fleet stood down)", f"/devices/{code}", {"command": "deactivate"})]
+                             if now == "on" else []) + [compact_step(code, bps, d, "(fleet stood down)")]
+                    title = f"{f.get('name') or f['id']}: stand down hub {code} (switch off, compact)"
+                else:
+                    steps = ([unfurl_step(code, bps, d)] if now == "folded" else []) + \
+                            [step(f"{code}: switch on (back on station)", f"/devices/{code}", {"command": "activate"})]
+                    title = f"{f.get('name') or f['id']}: hub {code} back on station (unfurl, switch on)"
+                if await self.create_job("hub_stand_down", title, code, steps, meta, force=True):
+                    out.append(title)
+            if not down and settled:
+                f.pop("hub_restore", None)
+                changed = True
+        if changed:
+            await self.save_fleets(items)
         return out
 
     async def observatory_pass(self) -> list[str]:

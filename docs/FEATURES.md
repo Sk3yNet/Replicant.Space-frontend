@@ -381,6 +381,10 @@ station, since the game won't switch one on there: an open order is dropped and 
 the game is remembered for that system. One ward per system works: every 10 minutes the one warding there loses a
 spare tag, and a second ward working in the same system is switched off and made spare (1.548.0).
 
+- **Stand down hub** (1.584.0, Fleet details, fleets with a system hub in their loadout): the fleet goes off station and
+  its hub is switched off and compacted to save upkeep; no automation switches it on again until **Return to station**,
+  which unfurls it and switches it on. Hubs are never switched off automatically.
+
 ### Defense
 
 <img src="screens/defense.jpg" width="320" align="right" alt="Defense">

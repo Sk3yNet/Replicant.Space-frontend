@@ -616,11 +616,40 @@ async def fleets_station(request: Request, fid: str, user: str = Depends(current
     if not f:
         return HTMLResponse("", status_code=404)
     f["station"] = form.get("station") == "on"
+    if f["station"] and f.pop("stand_down", None):   # back on station: its hub unfurls and switches on (hubstand.py)
+        f["hub_restore"] = True
     if "materials" in form:   # receiving is automatic (hub fleets, fleets.designate_hubs); the page no longer sends this
         m = (form.get("materials") or "").strip()
         f["materials"] = m if m in ("self", "supply") or any(x["id"] == m and x["id"] != fid for x in items) else ""
     f.pop("supplied_from", None)   # retired with the Materials column (1.464.0)
     await eng.save_fleets(items)
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
+
+
+@router.post("/fleets/{fid}/stand-down", response_class=HTMLResponse)
+@_fleet_locked
+async def fleets_stand_down(request: Request, fid: str, action: str = Form("down"), user: str = Depends(current_user)):
+    """Hub stand-down (hubstand.py, Joe 2026-12-02): off station, its system hub switched off and compacted; `up` puts
+    the fleet back on station and its hub unfurls and switches on again."""
+    from . import hubstand as hs
+    eng, items = await _fleets(request)
+    f = next((x for x in items if x["id"] == fid), None)
+    if not f or not hs.hub_fleet(f):
+        return HTMLResponse('<div class="result err">Only a fleet with a system hub in its loadout can stand down.</div>')
+    if action == "up":
+        f["station"] = True
+        f.pop("stand_down", None)
+        f["hub_restore"] = True
+    else:
+        f["station"] = False
+        f["stand_down"] = True
+        f.pop("hub_restore", None)
+        eng._stood_down = (eng.__dict__.get("_stood_down") or set()) | {
+            d["device_code"] for d in hs.hubs_of(f, (await load_state(request))["devices"])}
+    await eng.save_fleets(items)
+    await eng.log("hub_stand_down", f"{f.get('name') or fid}: " + (
+        "back on station; its hub unfurls and switches on" if action == "up"
+        else "stood down (off station); its hub switches off and compacts"))
     return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 

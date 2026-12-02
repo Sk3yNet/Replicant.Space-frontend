@@ -37,6 +37,16 @@ class JobsMixin:
                     seen[title] = _now()
                     await self.log(rule, f"not started: {title} — {far}")
                 return None
+        if not (meta or {}).get("by") and not (meta or {}).get("stand_down"):   # a stood-down hub stays off (hubstand.py)
+            from .hubstand import blocks
+            off = blocks(self.__dict__.get("_stood_down") or set(), steps)
+            if off:
+                seen = self.__dict__.setdefault("_stand_logged", set())
+                if title not in seen:
+                    seen.add(title)
+                    await self.log(rule, f"not started: {title} — hub {off} stands down with its fleet (Return to station "
+                                         f"on the fleet card to switch it on again)")
+                return None
         if not (meta or {}).get("by") and not (meta or {}).get("sim"):   # wedged trips (wedged.py): nothing automated
             stuck = sorted(wedged.touched(device, steps) & set(self.__dict__.get("_wedged") or {}))
             if stuck:

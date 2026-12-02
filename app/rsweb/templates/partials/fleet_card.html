@@ -17,6 +17,12 @@
     {% if not f.auto_scout %}Not launching by itself: auto-scout is off (tick it below, or start a mission by hand).
     {% elif f.scout_note and not f.scout_note.startswith('scouting from') %}Not launched: {{ f.scout_note }}{% else %}Auto-scout: the next pass picks a system.{% endif %}</div>{% endif %}
   {% include "partials/recall_buttons.html" %}
+  {% if ((f.wants or {}).get('system_hub') or 0) | int > 0 %}<div class="row small" style="gap:8px;margin-top:4px">
+    {% if f.stand_down %}<span class="pill lv-alert">stood down</span><span class="muted">off station; its system hub is switched off and compacted, and no automation switches it on.</span>
+      <button class="small" hx-post="/fleets/{{ f.id }}/stand-down" hx-vals='{"action": "up"}' hx-swap="none" title="Station the fleet again: its hub unfurls and switches on">Return to station</button>
+    {% else %}{% if f.hub_restore %}<span class="muted">back on station: its hub is unfurling and switching on.</span>{% endif %}
+      <button class="small" hx-post="/fleets/{{ f.id }}/stand-down" hx-vals='{"action": "down"}' hx-swap="none" title="Take the fleet off station and switch its system hub off and compact it (saves upkeep; loses the hub's faster arrivals, relaying and anything that needs it on) until you return it to station">Stand down hub</button>{% endif %}
+  </div>{% endif %}
   {% if f.role == 'rock_chaser' %}{% include "partials/chase_card.html" %}{% endif %}
   {% if f.role == 'terraformer' and f.tf_view %}{% include "partials/terraformer_card.html" %}{% endif %}
   {% if f.role == 'trade_post' and f.tp_view %}{% include "partials/trade_post_card.html" %}{% endif %}
