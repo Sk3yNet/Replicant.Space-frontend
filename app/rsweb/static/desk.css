@@ -47,3 +47,14 @@ html.desk #map-panel[hidden] { display: none; }
   .desk-win { left: 4px !important; right: 4px; top: 4px !important; width: auto !important; height: calc(100% - 8px) !important; resize: none; }
   #desk-tidy { display: none; }
 }
+/* phase 2 (tables.js): sort and filter every table column */
+table.tbl th.tbl-th { cursor: pointer; user-select: none; white-space: nowrap; }
+table.tbl th.tbl-th:hover { color: var(--accent); }
+table.tbl th.tbl-asc::after { content: " ▲"; font-size: 9px; color: var(--accent); }
+table.tbl th.tbl-desc::after { content: " ▼"; font-size: 9px; color: var(--accent); }
+table.tbl .tbl-f { margin-left: 4px; font-size: 10px; opacity: .35; cursor: pointer; }
+table.tbl th:hover .tbl-f, table.tbl .tbl-f:hover { opacity: 1; }
+table.tbl tr.tbl-filter th { padding: 2px 3px; }
+table.tbl tr.tbl-filter input { width: 100%; min-width: 3em; padding: 1px 4px; font-size: 11px; box-sizing: border-box; }
+table.tbl .tbl-count { display: block; font-size: 10px; }
+table.tbl tr.tbl-hide { display: none; }

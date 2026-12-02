@@ -78,6 +78,7 @@ def test_desk_draws_the_page_in_a_floating_window_over_the_map(client):
     r = client.get("/fleets", headers=H)
     head = r.text.split("<head>")[0]
     assert 'class="bridge desk"' in head and "desk.js" in r.text and "bridge.js" not in r.text
+    assert "/static/tables.js" in r.text   # phase 2: sort and filter every table column
     assert 'class="desk-win metal" data-first="1"' in r.text and 'id="map"' in r.text and 'class="desk-launch"' in r.text
     assert 'id="outliner"' not in r.text and '<nav class="main">' not in r.text and 'data-src="/fleets"' in r.text
     assert 'class="desk-win metal closed"' in client.get("/map", headers=H).text   # the map itself: no window
