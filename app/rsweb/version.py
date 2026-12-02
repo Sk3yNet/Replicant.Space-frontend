@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.576.1"
+VERSION = "1.577.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.577.0", "2026-12-02", "Map › Relays and the galaxy map: suggested bridges count the plan (Joe: a relay deployed partway along a relay target's chain got many suggestions to link it to places the plan already reaches). Relays and stations on order and the chains of relay targets still planning or building count as up, so no bridge is suggested between networks they will join, and only the cheapest bridge is kept between two planned groups. Map › Relays says how many suggestions it left out."),
     ("1.576.1", "2026-12-02", "Game server errors: a step answered \"Internal server error\" is tried again every 2 min (up to 6 times) like a 503, instead of stopping its job at once; a device that still gets 500 after every try gets no automated job for an hour (doubling up to 12 h), so a device the game has wedged no longer makes a new failed job and warning every few minutes (Chaser_2 at KELMONENT-OBJ-27: 190 in 3 h). Rock chasers never switch off a propulsor that is already travelling: that cancelled its trip and sent it back to the rock."),
     ("1.576.0", "2026-12-01", "Map › Relays: relay targets can use longer chains (Joe: MAZARAR and TRYNLLYR had no route). The app limits a target's chain to 25 new relays; a target past that now says which hub network system is nearest and about how many relays it would take, and Allow up to raises the limit for that target (up to 150), ordering every relay on the chain."),
     ("1.575.0", "2026-12-01", "Chatter: Own voice only (Joe: Ordwin should sound like Ordwin in every message). NPCs named in the new Chatter setting say only the messages written for them: they never speak a line or an answer meant for any NPC, so Ordwin, who is sure the galaxy is a game, never says somebody else's ordinary line."),

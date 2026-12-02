@@ -146,6 +146,9 @@ async def map_relays(request: Request, user: str = Depends(current_user)):
     db = request.app.state.db
     relays, stations = await db.kv_get(wo.kv_key("relay"), {}) or {}, await db.kv_get(wo.kv_key("station"), {}) or {}
     orders = {**stations, **relays}
+    targets = await db.kv_get(rr.TARGETS_KV, {}) or {}
+    planned = relaynet.planned_reach(relays, stations, targets, rn.get("hop") or relaynet.RELAY_LY, rn.get("long_hop") or relaynet.STATION_LY)
+    br, folded = relaynet.fold_planned(br, relaynet.plan_groups(rn, pos, planned))
     for b in br:
         b["ordered"] = [s for s in b["stars"] if s in (stations if s in b["long"] else relays)]
     ranges = {**{x: n["range"] for x, n in rn["nodes"].items()}, **{x: rn["long_hop"] for x in stations}}
@@ -156,8 +159,7 @@ async def map_relays(request: Request, user: str = Depends(current_user)):
     sbp = bps.get(relaynet.STATION)
     station = {"known": bool(sbp), "range": rn["long_hop"], "hop": rn["hop"],
                "cost": as_amounts((sbp or {}).get("resources")), "relay_cost": as_amounts((bps.get("ftl_relay") or {}).get("resources"))}
-    targets = await db.kv_get(rr.TARGETS_KV, {}) or {}
-    return await page(request, user, "relays.html", "relays", nets=rn["networks"], bridges=br, targets=targets,
+    return await page(request, user, "relays.html", "relays", nets=rn["networks"], bridges=br, targets=targets, folded=folded,
                       orders=orders, stations=stations, max_new=relaynet.MAX_BRIDGE, roll=roll, up_next=up_next[:15],
                       n_next=len(up_next), known=set(pos), station=station)
 

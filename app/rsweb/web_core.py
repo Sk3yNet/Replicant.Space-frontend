@@ -1433,11 +1433,15 @@ async def relay_overlay(request: Request, st: dict, positions: dict) -> dict:
     from . import relayroll as rr
     long = bool(rr.state(await request.app.state.db.kv_get(rr.KV, {}))["long"])
     suggested = []
-    for b in await relaynet.bridges_async(rn, positions, long=long):
+    db = request.app.state.db
+    relays, stations = await db.kv_get(wo.kv_key("relay"), {}) or {}, await db.kv_get(wo.kv_key("station"), {}) or {}
+    planned = relaynet.planned_reach(relays, stations, await db.kv_get(rr.TARGETS_KV, {}) or {}, rn.get("hop") or relaynet.RELAY_LY, rn.get("long_hop") or relaynet.STATION_LY)
+    br, _ = relaynet.fold_planned(await relaynet.bridges_async(rn, positions, long=long),
+                                  relaynet.plan_groups(rn, positions, planned))
+    for b in br:
         suggested.append({"stars": b["stars"], "from": ends(b["a"], b["stars"][0]), "to": ends(b["b"], b["stars"][-1]),
                           "n": b["n"], "long": b["long"]})
-    orders = {**(await request.app.state.db.kv_get(wo.kv_key("station"), {}) or {}),
-              **(await request.app.state.db.kv_get(wo.kv_key("relay"), {}) or {})}
+    orders = {**stations, **relays}
     # a hub's links get the hub color; two relays that are both linked to the same hub are connected through it, so
     # their own link isn't drawn
     hub_of: dict[str, set[str]] = defaultdict(set)

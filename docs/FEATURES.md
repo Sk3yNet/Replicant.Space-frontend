@@ -216,7 +216,7 @@ color and note; either kind shows at any distance and wins the hover.
     `relay.activated`, or the last time it was seen relaying or inactive.
   - A delivered relay is switched on before its carrier leaves.
   - A switched-off relay gets a red ring unless its system has a working relay or hub.
-- **Suggested bridges**: the fewest new relays (at most 10) joining two networks, with *Add route* to order them.
+- **Suggested bridges**: the fewest new relays (at most 10) joining two networks, with *Add route* to order them. Networks that relays on order or a relay target's chain will already join get no bridge, and only the cheapest bridge between two such planned groups is listed.
   With *long-range stations* on, a deep space relay station goes where it saves five relays or more (one of your systems may get
   one beside its relay); the page shows the station blueprint's cost.
 - **Relay targets**: name a system you visit often and the app orders a relay in every system on the shortest chain

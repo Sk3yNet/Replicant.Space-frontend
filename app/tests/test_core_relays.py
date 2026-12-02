@@ -2114,3 +2114,23 @@ def test_relay_target_allow_longer_chain(client):
     assert t["max"] == 40 and t["status"] == "building" and len(t["chain"]) == 29 and len(calls) == 29
     client.post("/map/relays/target", headers=HX, data={"action": "allow", "star": "S30", "max": "0"})
     assert "max" not in client.portal.call(db.kv_get, rr.TARGETS_KV, {})["S30"]
+
+
+def test_bridges_fold_planned_chains():
+    """Owner 2026-12-02: a relay deployed partway along a target's chain got suggestions to link it to networks the
+    plan already reaches. Bridges between networks the planned relays join are left out, one per planned group."""
+    from rsweb import relaynet
+    pos = {s: {"x": x, "y": y, "z": 0} for s, (x, y) in
+           {"H": (0, 0), "P1": (7, 0), "P2": (14, 0), "P3": (21, 0), "M": (28, 0), "X": (28, 20)}.items()}
+    net = {"nodes": {s: {"xyz": (pos[s]["x"], pos[s]["y"], 0), "range": 7.5} for s in ("H", "M", "X")},
+           "of": {"H": 0, "M": 1, "X": 2},
+           "networks": [{"id": 0, "stars": ["H"], "hubs": ["H"]}, {"id": 1, "stars": ["M"]}, {"id": 2, "stars": ["X"]}]}
+    targets = {"T": {"status": "building", "chain": ["P1", "P2"], "long": []}, "OLD": {"status": "linked", "chain": ["X"]}}
+    planned = relaynet.planned_reach({"P3": {}}, {}, targets)
+    assert planned == {"P3": 7.5, "P1": 7.5, "P2": 7.5}
+    g = relaynet.plan_groups(net, pos, planned)
+    assert g[0] == g[1] != g[2]
+    br = [{"a": 0, "b": 1, "n": 3}, {"a": 1, "b": 2, "n": 3}, {"a": 0, "b": 2, "n": 4}]
+    kept, hidden = relaynet.fold_planned(br, g)
+    assert kept == [{"a": 1, "b": 2, "n": 3}] and hidden == 2
+    assert relaynet.fold_planned(br, relaynet.plan_groups(net, pos, {}))[1] == 0

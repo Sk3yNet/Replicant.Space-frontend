@@ -30,7 +30,8 @@
     · costs {% for r, q in station.cost | dictsort %}{{ q | num }} {{ r }}{{ ', ' if not loop.last }}{% else %}?{% endfor %}
     {% if station.relay_cost %}<span class="muted">(an FTL relay: {% for r, q in station.relay_cost | dictsort %}{{ q | num }} {{ r }}{{ ', ' if not loop.last }}{% endfor %})</span>{% endif %}</p>
   {% else %}<p class="small muted">No deep space relay station blueprint among yours yet: a station order can't be printed.</p>{% endif %}
-  {% if not bridges %}<p class="muted">{{ 'Nothing to join: one network.' if nets | length < 2 else 'No two networks are within ' ~ max_new ~ ' relays of each other.' }}</p>{% else %}
+  {% if folded %}<p class="small muted">{{ folded }} suggestion{{ 's' if folded != 1 }} left out: relays on order or relay target chains already join those networks.</p>{% endif %}
+  {% if not bridges %}<p class="muted">{{ 'Nothing to join: one network.' if nets | length < 2 else ('Nothing left to join: the planned relays link the rest.' if folded else 'No two networks are within ' ~ max_new ~ ' relays of each other.') }}</p>{% else %}
   <table class="small"><tr><th>Joins</th><th class="num">New relays</th><th>Route</th><th></th></tr>
     {% for b in bridges %}<tr>
       <td><span style="color:{{ nets[b.a].color }}">●</span> {{ b.a + 1 }} ↔ <span style="color:{{ nets[b.b].color }}">●</span> {{ b.b + 1 }}</td>

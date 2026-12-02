@@ -428,6 +428,72 @@ def _bridges(net: dict, pos: dict[str, Any], max_new: int, long: bool = False) -
     return sorted(best.values(), key=lambda b: (b["n"] + (STATION_COST - 1) * len(b["long"]), len(b["long"]), b["a"], b["b"]))
 
 
+def planned_reach(orders: dict, stations: dict, targets: dict, hop: float = RELAY_LY,
+                  long_hop: float = STATION_LY) -> dict[str, float]:
+    """{star: ly} of every relay the plan will put up: relay and station orders, and the chains of relay targets still
+    planning or building (a chain's system may not be ordered yet). Used to fold bridges the plan already makes."""
+    out = {s: float(hop) for s in orders or {}}
+    for s in stations or {}:
+        out[s] = max(out.get(s, 0.0), float(long_hop))
+    for t in (targets or {}).values():
+        if not isinstance(t, dict) or t.get("status") not in ("planning", "building"):
+            continue
+        lng = set(t.get("long") or [])
+        for s in t.get("chain") or []:
+            out[s] = max(out.get(s, 0.0), float(long_hop if s in lng else hop))
+    return out
+
+
+def plan_groups(net: dict, pos: dict[str, Any], planned: dict[str, float]) -> dict[int, int]:
+    """{network id: group}: networks that the planned relays ({star: ly}, planned_reach) will join share a group."""
+    ns, of = net["nodes"], net["of"]
+    parent: dict[Any, Any] = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        parent[find(a)] = find(b)
+    for g in net["networks"]:
+        find(("n", g["id"]))
+    xyz_all, _ = star_grid(pos)
+    pts = []
+    for s, r in (planned or {}).items():
+        if s in ns:
+            continue
+        x = xyz_all.get(s) or _xyz(pos.get(s))
+        if x is not None:
+            pts.append((s, r, x))
+    for i, (s, r, x) in enumerate(pts):
+        find(("p", s))
+        for t, n in ns.items():
+            if n.get("xyz") is not None and links(math.dist(x, n["xyz"]), r, n["range"]):
+                union(("p", s), ("n", of[t]))
+        for s2, r2, x2 in pts[i + 1:]:
+            if links(math.dist(x, x2), r, r2):
+                union(("p", s), ("p", s2))
+    return {g["id"]: find(("n", g["id"])) for g in net["networks"]}
+
+
+def fold_planned(bridges_: list[dict], groups: dict[int, int]) -> tuple[list[dict], int]:
+    """Bridges left once the plan is counted: none between networks the plan already joins, and one (the cheapest) per
+    pair of planned groups (owner 2026-12-02: a relay deployed partway along a target's chain got many suggestions to
+    link it to places the plan already reaches). (kept, number hidden); bridges_ come cheapest first."""
+    seen, out = set(), []
+    for b in bridges_:
+        ga, gb = groups.get(b["a"], ("n", b["a"])), groups.get(b["b"], ("n", b["b"]))
+        k = tuple(sorted((ga, gb), key=repr))
+        if ga == gb or k in seen:
+            continue
+        seen.add(k)
+        out.append(b)
+    return out, len(bridges_) - len(out)
+
+
 MAX_CHAIN = 25   # new relays a target's chain may need at most (a relay target, Map › Relays)
 MAX_CHAIN_OVERRIDE = 150   # the most a target's own limit (Allow up to, owner 2026-12-01) may raise it to
 
