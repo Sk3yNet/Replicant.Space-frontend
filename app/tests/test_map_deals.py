@@ -97,3 +97,19 @@ def test_automated_job_finished_notice_is_born_read(client):
     client.portal.call(eng.create_job, "chain", "my chain", None, [step("look", "/devices", None, method="GET")], {"by": "joe"}, True)
     rows = {r["title"]: r["read"] for r in client.portal.call(db.fetchall, "SELECT title, read FROM notifications WHERE title LIKE '%finished:%'")}
     assert rows.get("Automation: finished: auto thing") == 1 and rows.get("Automation: finished: my chain") == 0
+
+
+def test_event_echo_messages_raise_no_notice():
+    from rsweb import notify
+    assert notify.notification_for({"event": "message.new", "payload": {"title": "Event completed: Ice World Thaw"}}) is None
+    assert notify.notification_for({"event": "message.new", "payload": {"title": "Hello from Bill"}}) is not None
+
+
+def test_game_fault_stop_notice_is_born_read(client):
+    eng = client.app.state.worker.automations
+    db = client.app.state.db
+    client.portal.call(eng.log, "loadouts", "stopped: x — y failed: Internal server error", "alert", True)
+    client.portal.call(eng.log, "loadouts", "stopped: z — y failed: Device is not deployed", "alert", True)
+    rows = {r["title"]: r["read"] for r in client.portal.call(db.fetchall, "SELECT title, read FROM notifications WHERE title LIKE '%stopped:%'")}
+    assert rows["Automation: stopped: x — y failed: Internal server error"] == 1
+    assert rows["Automation: stopped: z — y failed: Device is not deployed"] == 0

@@ -95,6 +95,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         return {"evacuate": "/defence", "station_jobs": "/jobs", "simulation": "/simulations", "trail": "/trail",
                 "repeats": "/console", "logistics": "/fleets/logistics", "belt_viability": "/systems"}.get(rule, "/automations")
 
+    GAME_FAULT_RE = re.compile(r"internal server error|bad gateway|service unavailable|gateway time-?out", re.I)
+
     async def log(self, rule: str, text: str, level: str = "info", notify: bool = False, job: dict | None = None,
                   read: bool = False) -> None:
         entries = await self.db.kv_get("automation_log", []) or []
@@ -106,6 +108,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             link = await self.notify_link(rule, text, job)
             title = f"Automation: {text}"
             nlevel = severity({"level": level, "text": text})   # error / warning / info, like the log
+            if nlevel != "error" and text.startswith("stopped: ") and self.GAME_FAULT_RE.search(text):
+                # an automated job stopped by the game's own fault: its rule plans it again on a later pass, nothing
+                # for you to do (Joe 2026-12-03: 169 of 311 warnings in a day were "Internal server error" stops)
+                read = True
             cur = await self.db.execute(
                 "INSERT INTO notifications(event_id, level, title, body, link, created_at, read) VALUES(?,?,?,?,?,?,?)",
                 (None, nlevel, title, None, link, now_iso(), 1 if read else 0))
@@ -808,10 +814,15 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     await self.log("fleets", f"{f.get('name')}: move to {m['to']} complete, every member is there")
                     moves.pop(fid)
                 elif hours >= 2 and not m.get("alerted"):
-                    m["alerted"] = now_iso()
-                    await self.log("fleets", f"{f.get('name')}: move to {m['to']} still missing "
-                                   + "; ".join(f"{s['code']} in {s['star']} ({fl.stray_reason(s)})" for s in left),
-                                   "alert", notify=True)
+                    # only when one of them has nothing bringing it: members in a job, moving or riding a logistics
+                    # carrier are on their way (Joe 2026-12-03: these were most of the move notices)
+                    stuck = [s for s in left if not s["busy"] and not s["moving"]
+                             and not (s.get("riding") and s.get("riding_fleet") in logistics)]
+                    if stuck:
+                        m["alerted"] = now_iso()
+                        await self.log("fleets", f"{f.get('name')}: move to {m['to']} still missing "
+                                       + "; ".join(f"{s['code']} in {s['star']} ({fl.stray_reason(s)})" for s in left),
+                                       "alert", notify=True)
                 elif hours >= 48:
                     moves.pop(fid)   # two days: the stray list and its alerts carry on without it
             await self.db.kv_set("home_moves", moves)

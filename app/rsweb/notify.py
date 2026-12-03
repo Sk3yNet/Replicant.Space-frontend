@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import re
 
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -188,10 +189,15 @@ def describe(ev: dict) -> str:
     return f"{e} — {who}{extra}"
 
 
+EVENT_ECHO = re.compile(r"\s*event (completed|discovered|expired|failed|cancelled)\b", re.I)
+
+
 def notification_for(ev: dict) -> dict | None:
     e = ev.get("event", "")
     if e in QUIET:
         return None
+    if e == "message.new" and EVENT_ECHO.match(str((ev.get("payload") or {}).get("title") or "")):
+        return None   # the game's message repeating a contract's event, which has its own notice (Joe 2026-12-03)
     if e in ERROR_EVENTS:
         level = "error"
     elif e in WARNING_EVENTS:

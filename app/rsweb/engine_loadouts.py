@@ -787,11 +787,15 @@ class LoadoutMixin:
             if await self.create_job("evacuate", f"evacuate {code} from {m['from']} → {m['to']}", code, steps,
                                      {"devices": codes, "through_hold": True}):   # an asteroid doesn't wait for a resume
                 out.append(f"{code}: leaving {m['from']} for {m['to']} ({m['why']})")
+        stuck_new: dict[tuple, list[str]] = {}
         for s_ in p["stuck"]:
             key = f"evac-stuck:{s_['code']}"
             if self.stage_errors.get(key) != s_["why"]:
                 self.stage_errors[key] = s_["why"]
-                await self.log("evacuate", f"{s_['code']} at {s_['location']} can't be evacuated: {s_['why']}", "error", notify=True)
+                stuck_new.setdefault((s_["location"], s_["why"]), []).append(s_["code"])
+        for (loc, why), codes in stuck_new.items():   # one notice per place and reason (was one per device: 7 at once)
+            what = codes[0] if len(codes) == 1 else f"{len(codes)} devices ({', '.join(codes)})"
+            await self.log("evacuate", f"{what} at {loc} can't be evacuated: {why}", "error", notify=True)
         for line in out:
             await self.log("evacuate", line, "alert", notify=True)
         return early + out
