@@ -239,6 +239,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             resp = await self.api.request(method, path, json_body=body, background=True, **kw)
             if self.worker:
                 await self.worker.timers_from_response(path, resp, label)
+                await self.worker.note_answer(path, body, resp)
         except ApiError as e:
             status, err, resp = e.status, e.message, e.body
         await self.db.execute(

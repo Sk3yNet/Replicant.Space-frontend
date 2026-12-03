@@ -747,6 +747,35 @@ class Worker:
             return {code: f}
         return {}
 
+    # an automated command's answer: where the device now is (stow, deploy) and its directive. The answer's own
+    # status word ("deployed", "directive_set") isn't a device status, so only stow and deploy set one
+    ANSWER_FIELDS = ("ami_directive", "ami_directive_status", "settings", "configuration")
+
+    async def note_answer(self, path: str, body: Any, resp: Any) -> None:
+        """1.591.0 (Joe: keep the list current between reads): the answer to an automated command on the cached list,
+        like answers to orders given by hand, but without re-reading anything from the game."""
+        try:
+            if not isinstance(resp, dict) or not resp.get("device_code") or "arrives_at" in resp:
+                return   # trips: note_trip
+            codes = self.order_codes(path, body)
+            code = resp["device_code"]
+            if code not in codes:
+                return
+            f = {k: resp[k] for k in self.ANSWER_FIELDS if k in resp}
+            if resp.get("stowed_in"):
+                f.update(stowed_in_device_code=resp["stowed_in"], attached_to_device_code=None, location=None,
+                         status="stowed")
+            elif resp.get("deployed_from") and resp.get("location"):
+                f.update(stowed_in_device_code=None, attached_to_device_code=None, location=resp["location"])
+                was = str((await self.db.kv_row("devices", code) or {}).get("status") or "").lower()
+                if was in ("stowed", "attached"):
+                    f["status"] = "idle"   # a relay or beacon then shows its own status at the next list
+            if f:
+                cmd = (body or {}).get("command") if isinstance(body, dict) else None
+                await self.note_reply({code: f}, cmd or "order")
+        except Exception:
+            log.exception("noting an answer for %s failed", path)
+
     async def note_reply(self, answered: dict[str, dict], what: str) -> None:
         """Put the answers on the cached device list, marked _unconfirmed {at, what} (shown as "unconfirmed")."""
         mark = {"at": now_iso(), "t": time.time(), "what": what}
@@ -779,6 +808,9 @@ class Worker:
             # aboard, and the fleet pass sent the same nine detaches at 23:17 and 23:19)
             self._spawn(self.note_tow(ev.get("device_code"), ev["payload"].get("target_code"),
                                       ev["event"] == "device.attached", ev.get("location")))
+        elif ev.get("event") in self.STATE_EVENTS and (ev["event"] in ("mining.stopped", "device.unfurled")
+                                                        or any(self.event_changes(ev, None).values())):
+            self._spawn(self.note_event(ev))
         if not watch:
             return
         for c in [c for c, t in watch.items() if t < now]:
@@ -814,6 +846,90 @@ class Worker:
                 hit = True
         if hit:
             self.hub.publish("state", "devices")
+
+    # what the sync keeps from a newer change on the cached list (an order's answer or an event that came in while
+    # the list was being paged)
+    HELD_FIELDS = ("travel", "_unconfirmed", "stowed_in_device_code", "attached_to_device_code", "location",
+                   "attached_devices", "controller_device_code")
+    # events whose payload says what the device is doing now (1.591.0, Joe: keep the list current between reads)
+    STATE_EVENTS = ("device.stowed", "device.deployed", "travel.departed", "mining.started", "mining.stopped",
+                    "device.compacted", "device.unfurled", "ami.adopted", "ami.released")
+
+    @staticmethod
+    def event_changes(ev: dict, d: dict | None) -> dict[str, dict]:
+        """{device code: fields} an event puts on the cached list. `d`: the event's own device as cached (None when
+        the list doesn't have it). Payload shapes as seen live 2026-12-02."""
+        e, code = ev.get("event"), ev.get("device_code")
+        p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+        status = str((d or {}).get("status") or "").lower()
+        if e == "device.stowed" and p.get("stowed_in_device_code"):
+            return {code: {"stowed_in_device_code": p["stowed_in_device_code"], "attached_to_device_code": None,
+                           "location": None, "status": "stowed"}}
+        if e == "device.deployed" and ev.get("location"):
+            ch = {"stowed_in_device_code": None, "attached_to_device_code": None, "location": ev["location"]}
+            if status in ("stowed", "attached", "compacted") or not status:
+                ch["status"] = "idle"
+            return {code: ch}
+        if e == "travel.departed" and not status.startswith(("travel", "cruis", "surg", "stowed", "attached")):
+            return {code: {"status": "travelling"}}
+        if e == "mining.started" and (p.get("resource_type") or "").strip():
+            return {code: {"status": f"mining ({p['resource_type']})"}}
+        if e == "mining.stopped" and status.startswith("mining"):
+            return {code: {"status": "idle"}}
+        if e == "device.compacted":
+            return {code: {"status": "compacted"}}
+        if e == "device.unfurled" and status.startswith(("compact", "unfurl")):
+            return {code: {"status": "idle"}}
+        if e in ("ami.adopted", "ami.released"):
+            ctl = code if e == "ami.adopted" else None
+            return {x["device_code"]: {"controller_device_code": ctl} for x in p.get("devices") or []
+                    if isinstance(x, dict) and x.get("device_code")}
+        return {}
+
+    async def note_event(self, ev: dict) -> None:
+        """A state event put on the cached device list, marked _unconfirmed like a command's answer."""
+        code = ev.get("device_code")
+        if not code:
+            return
+        mark = {"at": now_iso(), "t": time.time(), "what": str(ev.get("event"))}
+        hit = False
+        async with self.devices_lock:
+            changes = self.event_changes(ev, await self.db.kv_row("devices", code))
+            rows = [{**f, "device_code": c, "_unconfirmed": mark} for c, f in changes.items()
+                    if f and await self.db.kv_row("devices", c) is not None]
+            if rows:
+                await self.db.kv_patch_rows("devices", rows)
+                hit = True
+        if hit:
+            self.hub.publish("state", "devices")
+
+    DRIFT_KV, DRIFT_FIELDS = "device_sync_drift", ("status", "location", "stowed_in_device_code",
+                                                   "attached_to_device_code", "controller_device_code")
+
+    async def _note_drift(self, prev: list[dict], devices: list[dict], t0: float) -> None:
+        """How much a full device list still changes (Joe 2026-12-03: could the list be read less often?): per sync,
+        the devices whose status, place or controller differ from the cached list, by field, and how many of those the
+        cache had marked from an order or event. Last 200 syncs in kv device_sync_drift."""
+        try:
+            by = {d.get("device_code"): d for d in prev}
+            n, fields, marked = 0, {}, 0
+            for d in devices:
+                o = by.get(d.get("device_code"))
+                if o is None:
+                    continue
+                diff = [f for f in self.DRIFT_FIELDS if (o.get(f) or None) != (d.get(f) or None)]
+                if diff:
+                    n += 1
+                    for f in diff:
+                        fields[f] = fields.get(f, 0) + 1
+                if o.get("_unconfirmed"):
+                    marked += 1
+            rows = await self.db.kv_get(self.DRIFT_KV, []) or []
+            rows.append({"at": now_iso(), "s": round(time.time() - t0, 1), "devices": len(devices), "changed": n,
+                         "fields": fields, "marked": marked})
+            await self.db.kv_set(self.DRIFT_KV, rows[-200:])
+        except Exception:
+            log.exception("noting device sync drift failed")
 
     async def note_tow(self, carrier: str | None, cargo: str | None, on: bool, loc: str | None = None) -> None:
         """An attach (on) or detach that went through, put on the cached list for both devices, marked _unconfirmed
@@ -1114,7 +1230,7 @@ class Worker:
         for d in devices if held else []:
             h = held.get(d.get("device_code"))
             if h:
-                d.update({k: h[k] for k in (*self.REPLY_FIELDS, "travel", "_unconfirmed") if k in h})
+                d.update({k: h[k] for k in (*self.REPLY_FIELDS, *self.HELD_FIELDS) if k in h})
         # a renamed fleet: devices the game still lists under the old fleet: tag show the new one until retagged;
         # a rename nothing carries any more is done
         from . import fleets as fl
@@ -1146,8 +1262,8 @@ class Worker:
             for d in devices if now else []:
                 h = now.get(d.get("device_code"))
                 if h:
-                    d.update({k: h[k] for k in (*self.REPLY_FIELDS, "travel", "_unconfirmed", "stowed_in_device_code",
-                                                "attached_to_device_code", "location") if k in h})
+                    d.update({k: h[k] for k in (*self.REPLY_FIELDS, *self.HELD_FIELDS) if k in h})
+            await self._note_drift(prev, devices, t0)
             await self.db.kv_set("devices", devices)
         self.hub.publish("state", "devices")
         try:   # lost equipment: out of sight (surging, unlisted, out of range) until seen again

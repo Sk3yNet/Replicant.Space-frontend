@@ -72,3 +72,42 @@ def test_a_detach_is_on_the_cached_list_before_the_next_device_sync(client):
     by = {d["device_code"]: d for d in client.portal.call(db.kv_get, "devices", [])}
     assert by["SV000009"]["attached_to_device_code"] == "CAR00009" and by["SV000009"]["location"] is None
     assert [x["device_code"] for x in by["CAR00009"]["attached_devices"]] == ["SV000009"]
+
+
+def test_events_and_automated_answers_go_on_the_cached_list(client):
+    db = client.app.state.db
+    w = client.app.state.worker
+    rows = [{"device_code": "SC000001", "status": "idle", "location": "TANIUBOR-3-L4"},
+            {"device_code": "VS000001", "status": "idle", "location": "TANIUBOR-3-L4"},
+            {"device_code": "RG000001", "status": "mining (carbon)", "location": "KELMONENT-OBJ-31"},
+            {"device_code": "DR000001", "status": "idle", "location": "ENIPH-BELT-1", "controller_device_code": None}]
+    client.portal.call(db.kv_patch_rows, "devices", rows)
+
+    def by():
+        return {d["device_code"]: d for d in client.portal.call(db.kv_get, "devices", [])}
+    client.portal.call(w.note_event, {"event": "device.stowed", "device_code": "SC000001",
+                                      "payload": {"stowed_in_device_code": "VS000001"}})
+    assert by()["SC000001"]["stowed_in_device_code"] == "VS000001" and by()["SC000001"]["status"] == "stowed"
+    client.portal.call(w.note_event, {"event": "device.deployed", "device_code": "SC000001", "location": "TANIUBOR-3-L4",
+                                      "payload": {"deployed_from": "VS000001"}})
+    d = by()["SC000001"]
+    assert d["stowed_in_device_code"] is None and d["location"] == "TANIUBOR-3-L4" and d["status"] == "idle"
+    client.portal.call(w.note_event, {"event": "mining.stopped", "device_code": "RG000001", "payload": {}})
+    assert by()["RG000001"]["status"] == "idle"
+    client.portal.call(w.note_event, {"event": "mining.started", "device_code": "RG000001",
+                                      "payload": {"resource_type": "silicates"}})
+    assert by()["RG000001"]["status"] == "mining (silicates)"
+    client.portal.call(w.note_event, {"event": "ami.adopted", "device_code": "CT000001",
+                                      "payload": {"devices": [{"device_code": "DR000001"}]}})
+    assert by()["DR000001"]["controller_device_code"] == "CT000001"
+    client.portal.call(w.note_event, {"event": "ami.released", "device_code": "CT000001",
+                                      "payload": {"devices": [{"device_code": "DR000001"}]}})
+    assert by()["DR000001"]["controller_device_code"] is None
+    # an automated stow's answer
+    client.portal.call(w.note_answer, "/devices/SC000001", {"command": "stow", "target": "VS000001"},
+                       {"device_code": "SC000001", "status": "stowed", "stowed_in": "VS000001"})
+    assert by()["SC000001"]["stowed_in_device_code"] == "VS000001" and by()["SC000001"]["location"] is None
+    client.portal.call(w.note_answer, "/devices/SC000001", {"command": "deploy"},
+                       {"device_code": "SC000001", "status": "deployed", "deployed_from": "VS000001",
+                        "location": "TANIUBOR-3-L4"})
+    assert by()["SC000001"]["status"] == "idle" and by()["SC000001"]["location"] == "TANIUBOR-3-L4"

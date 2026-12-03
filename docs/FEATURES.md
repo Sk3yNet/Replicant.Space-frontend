@@ -1178,6 +1178,9 @@ E.g. ~500 ly from the home sector to the Sol zone.
   scanning are retried every 5 minutes, and information beacons out of comms range wait for coverage.
   Since 1.590.0 attaches and detaches go on the cached device list as they happen (job answers and the game's
   device.attached / device.detached events), so the next pass never plans from riders a carrier already let go.
+  Since 1.591.0 the answers to automated stows, deploys and directives, and the game's stowed, deployed, departed,
+  mining, compacted, unfurled and adopted/released events, go on the list too; each full read records what it still
+  changed in kv `device_sync_drift`.
 - **Tag changes for lost devices** (1.586.0): a tag change the game answers "Device not found" (a device a contract used
   up) is skipped quietly and doesn't stop the job; contract leftovers the game no longer lists aren't released at all.
 - **Attach on a stale location** (1.585.0): an attach or stow the game refuses "not at the same location" reads both
