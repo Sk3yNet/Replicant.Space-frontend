@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.597.1"
+VERSION = "1.597.2"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.597.2", "2026-12-03", "Impact warning notices name the body the object strikes, not the game's envelope location (often another system: FALQUORYX-1-L4 for a strike on KELMONENT-1), say the warned devices are at risk, and show the impact time in the app's time zone (e.g. Dec 3, 2:33 PM EST) instead of raw ISO. Object detected notices show the ETA the same way."),
     ("1.597.1", "2026-12-03", "The fleet card's Merge box now shows when a single fleet is opened (Fleet details › one fleet listed only that fleet, so there was nothing to merge into). TWAFFY-OBJ-1 confirmed as the TWAFFY end of the gate (Joe)."),
     ("1.597.0", "2026-12-03", "The DELTA–TWAFFY wormhole goes both ways (Kepler, Dec 3): automated trips now take the gate in either direction, and every planner (logistics reach and carrier choice, hub balance, supply range, print sharing) measures distance through it, plus 300 ly so carriers in the request's own region come first. Delta work is no longer cut off by the sector range. Old sector-range refusals on gate legs are measured again. New Merge button on a fleet card moves its members into another fleet of the same role and adds up the loadouts (Joe: one logistics fleet)."),
     ("1.596.0", "2026-12-03", "Fewer needless notifications (Joe). An automated job stopped by the game's own fault (Internal server error, bad gateway) arrives already read: its rule plans it again, and these were 169 of 311 warnings in a day. The game's \"Event completed: …\" messages raise no notice of their own (the contract's event already has one). A fleet's \"move still missing\" warning comes only when a member has nothing bringing it, not while they're all in a job, moving or riding a logistics carrier. Devices that can't be evacuated from one place for one reason share one error instead of one each."),

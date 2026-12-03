@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .db import DB, now_iso, row_event
-from .shapes import as_amounts
+from .shapes import as_amounts, game_time
 
 # Event feed level: alert = needs attention, done = something was accomplished, info = everything else.
 ALERT_EVENTS = {
@@ -66,6 +66,20 @@ def _res(d: Any) -> str:
     return ", ".join(f"{v:g} {k}" for k, v in amounts.items())
 
 
+def _when(v: Any) -> str:
+    """A game time for a notice, in the app's time zone (TZ), e.g. "Dec 3, 2:33 PM EST"; as given when unreadable."""
+    dt = game_time(v)
+    if dt is None:
+        return str(v or "?")
+    try:
+        import os
+        from zoneinfo import ZoneInfo
+        dt = dt.astimezone(ZoneInfo(os.getenv("TZ") or "America/New_York"))
+    except Exception:
+        dt = dt.astimezone(timezone.utc)
+    return f"{dt:%b} {dt.day}, {dt.hour % 12 or 12}:{dt:%M} {'AM' if dt.hour < 12 else 'PM'} {dt.tzname()}"
+
+
 def describe(ev: dict) -> str:
     """One-line human description of an event."""
     e = ev.get("event", "")
@@ -111,9 +125,14 @@ def describe(ev: dict) -> str:
         case "hub.warning":
             return f"Hub warning at {loc}: {p.get('warning_type', '')} (capacity {p.get('capacity', '?')})"
         case "system.impact_warning":
-            n = len(p.get("device_codes") or [])
-            return (f"Impact warning at {loc or '?'}: hits {p.get('destination', '?')} at {p.get('impact_eta', '?')}"
-                    + (f" — {n} of your devices there" if n else "") + "; anything left is destroyed")
+            # named by the struck body: the envelope location is often in another system altogether (live 2026-12-03:
+            # FALQUORYX-1-L4 for a strike on KELMONENT-1, and the one warned device was at KELMONENT)
+            codes = p.get("device_codes") or []
+            dest = p.get("destination") or loc or "?"
+            n = len(codes)
+            at_risk = (f" — your device {codes[0]} is at risk" if n == 1
+                       else f" — {n} of your devices are at risk" if n else "")
+            return f"Impact warning: an object hits {dest} at {_when(p.get('impact_eta'))}{at_risk}; anything left is destroyed"
         case "system.object_impacted":   # v3.6.0 adds description, composition, approach_speed/angle, depleted
             fx = p.get("terraform_effects")
             what = p.get("description") or (f"{p.get('composition')} impact" if p.get("composition") else "")
@@ -130,7 +149,7 @@ def describe(ev: dict) -> str:
         case "device.lost":
             return f"{who} was lost in space" + (f" from {loc}" if loc else "") + " (flung off by a diversion)"
         case "system.object_detected":
-            return f"Object {p.get('object_designation')} detected, impact target {p.get('impact_target')} ETA {p.get('impact_eta')}"
+            return f"Object {p.get('object_designation')} detected, impact target {p.get('impact_target')} ETA {_when(p.get('impact_eta'))}"
         case "directive.set":
             return f"{who} directive set: {p.get('directive')}"
         case "directive.completed":

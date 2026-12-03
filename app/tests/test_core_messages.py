@@ -351,3 +351,16 @@ def test_dashboard_loads_the_digest_card_on_its_own(client):
     r = client.get(f"/partials/digest?since={since}", headers=H)
     assert r.status_code == 200 and "since" in r.text
     assert len(notify._digests) >= 1
+
+
+def test_impact_warning_names_the_struck_body_not_the_envelope_location(monkeypatch):
+    # live 2026-12-03: envelope FALQUORYX-1-L4, strike on KELMONENT-1, the warned device was at KELMONENT-OBJ-34
+    from rsweb import notify
+    monkeypatch.setenv("TZ", "America/New_York")
+    t = notify.describe({"event": "system.impact_warning", "location": "FALQUORYX-1-L4",
+                         "payload": {"destination": "KELMONENT-1", "device_codes": ["0C48D7E7"],
+                                     "impact_eta": "2026-12-03T19:33:57.036897Z"}})
+    assert "FALQUORYX" not in t and "hits KELMONENT-1 at Dec 3, 2:33 PM EST" in t and "0C48D7E7 is at risk" in t
+    t = notify.describe({"event": "system.impact_warning", "location": "X-1-L4",
+                         "payload": {"destination": "X-1", "device_codes": ["A", "B"], "impact_eta": "bad"}})
+    assert "at bad — 2 of your devices are at risk" in t
