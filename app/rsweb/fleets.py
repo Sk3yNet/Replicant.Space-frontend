@@ -1442,7 +1442,14 @@ def owner_steps(fleet: dict, devices: list[dict], skip: set[str] | None = None) 
     return [step(f"{d['device_code']} ({d.get('device_type')}): owner {d.get('replicant_code')} → {owner}",
                  f"/devices/{d['device_code']}", {"command": "change_owner", "target": owner})
             for d in ownership(fleet, devices)["move"] if d["device_code"] not in (skip or set())
-            and "change_owner" in (d.get("available_commands") or ["change_owner"])]
+            and "change_owner" in (d.get("available_commands") or ["change_owner"])
+            # an occupied matrix can't change hands (live 2026-12-02: 24FDD5CC refused every 15 min)
+            and not (_occupied_matrix(d))]
+
+
+def _occupied_matrix(d: dict) -> bool:
+    t = str(d.get("device_type") or "")
+    return "matrix" in t and "container" not in t and bool(d.get("replicant_code"))
 
 
 def outside_controllers(fleet: dict, devices: list[dict]) -> list[dict]:

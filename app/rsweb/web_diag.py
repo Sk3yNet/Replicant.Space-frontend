@@ -15,13 +15,40 @@ async def diagnostics(request: Request, user: str = Depends(current_user)):
     ctx = {"snap": snap, "diag": (snap or {}).get("diagnosis"), "status": status,
            "feedback_sent": await db.kv_get("feedback_sent", []) or [], "feedback_types": FEEDBACK_TYPES,
            "viability": await request.app.state.worker.automations.viability_report(),
-           "snap_sections": snapmod.SECTIONS, "snap_on": await _snapshot_sections(db)}
+           "snap_sections": snapmod.SECTIONS, "snap_on": await _snapshot_sections(db),
+           "refusals": _refusal_rows(await db.kv_get("refusals", {}) or {})}
     if request.query_params.get("perf"):
         from . import perf
         return partial(request, "partials/perf.html", perf=await perf.report(db))
     if tmpl.startswith("partials"):
         return partial(request, tmpl, **ctx)
     return await page(request, user, tmpl, "diagnostics", **ctx)
+
+
+def _refusal_rows(store: dict) -> list[dict]:
+    """Commands the game keeps refusing the same way (wasted.py), held ones first."""
+    import time
+    from datetime import datetime, timezone
+    now = time.time()
+    rows = []
+    for k, e in store.items():
+        dev, cmd, tgt = (k.split("|") + ["", ""])[:3]
+        until = float(e.get("until") or 0)
+        rows.append({"key": k, "device": dev, "command": cmd, "target": tgt, "err": e.get("err"),
+                     "held": until > now, "until": datetime.fromtimestamp(until, timezone.utc).isoformat(timespec="minutes")
+                     if until else None, "n": e.get("n")})
+    return sorted(rows, key=lambda r: (not r["held"], r["device"]))
+
+
+@router.post("/diagnostics/refusals/release", response_class=HTMLResponse)
+async def diagnostics_refusal_release(request: Request, key: str = Form(""), user: str = Depends(current_user)):
+    """Send a held command again from the next automated job (or all of them, with no key)."""
+    db = request.app.state.db
+    store = await db.kv_get("refusals", {}) or {}
+    store = {k: v for k, v in store.items() if key and k != key}
+    await db.kv_set("refusals", store)
+    request.app.state.worker.automations.__dict__["_refusals"] = store
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 @router.post("/diagnostics/snapshot", response_class=HTMLResponse)

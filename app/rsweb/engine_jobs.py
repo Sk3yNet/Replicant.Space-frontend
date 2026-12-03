@@ -4,7 +4,7 @@ A part of AutomationEngine (automations.py), split out by area; the methods are 
 from __future__ import annotations
 
 from .engine_base import *  # noqa: F401,F403
-from . import broken, wedged
+from . import broken, wasted, wedged
 
 
 class JobsMixin:
@@ -178,6 +178,55 @@ class JobsMixin:
             b = x.get("body") or {}
             codes |= {str(b.get(k)) for k in ("device", "target") if b.get(k)}
         return next((c for c in sorted(codes) if c in held), None)
+
+    async def _skip_wasted(self, st: dict, job: dict) -> bool:
+        """True when the step is settled without sending it (wasted.py): a stow into a carrier that already holds the
+        device (the carrier read once per job), or an automated command the game keeps refusing the same way."""
+        body = st.get("body") or {}
+        now = _now()
+        if body.get("command") == "stow" and body.get("target") and st.get("method") == "POST":
+            tgt = str(body["target"])
+            seen = job.setdefault("peeked", {})
+            if tgt not in seen:
+                try:
+                    car = await self.api.request("GET", f"/devices/{tgt}", background=True) or {}
+                except ApiError:
+                    car = {}
+                seen[tgt] = sorted(wasted.aboard(car))
+            code = str(st.get("path") or "").split("/")[2] if str(st.get("path") or "").startswith("/devices/") else ""
+            if code and code in set(seen[tgt]):
+                st["status"], st["note"] = "done", f"already aboard {tgt} (read before sending)"
+                st["wait"] = []
+                job["idx"] += 1
+                return True
+        if job.get("forced") or (job.get("meta") or {}).get("by") or (job.get("meta") or {}).get("sim"):
+            return False
+        store = self.__dict__.get("_refusals")
+        if store is None:
+            store = self._refusals = await self.db.kv_get(wasted.KV, {}) or {}
+        e = wasted.held(store, st, now)
+        if not e:
+            return False
+        until = datetime.fromtimestamp(float(e["until"]), timezone.utc).isoformat(timespec="minutes")
+        st["status"], st["error"], st["quiet"] = "skipped", f"not sent: the game refused it the same way {wasted.REPEAT} times " \
+                                                            f"({e['err']}); held until {until}", True
+        job["idx"] += 1
+        if st.get("critical"):
+            job["status"] = "failed"
+            await self.log(job["rule"], f"stopped: {job['title']} — '{st['desc']}' {st['error']}")
+        return True
+
+    async def _note_refusal(self, st: dict, job: dict, err: str) -> None:
+        store = self.__dict__.get("_refusals")
+        if store is None:
+            store = await self.db.kv_get(wasted.KV, {}) or {}
+        new, fresh = wasted.note(wasted.prune(store, _now()), st, err, _now())
+        self._refusals = new
+        if new != store:
+            await self.db.kv_set(wasted.KV, new)
+        if fresh:
+            await self.log(job["rule"], f"'{st['desc']}' refused {wasted.REPEAT} times the same way ({err}): automated "
+                                        f"jobs won't send it for {int(fresh['hold']) // 3600} h (Diagnostics › Refusals)")
 
     async def broken_load(self) -> dict:
         if "_broken" not in self.__dict__:
@@ -388,6 +437,9 @@ class JobsMixin:
                     st["timeout"] = max(st.get("timeout", STEP_TIMEOUT), (eta - _now()).total_seconds() + 1800)
                 ok, resp, err = True, None, None
             else:
+                if await self._skip_wasted(st, job):
+                    await self._update(job)
+                    continue   # already aboard, or a refusal that keeps coming back (wasted.py): nothing sent
                 if await self._relay_drop_spot(st, job):
                     continue   # the carrier flies to an L4/L5 point first
                 if st.get("meet") and await self._meet(st, job):
@@ -731,6 +783,8 @@ class JobsMixin:
                     self._note_server_fail(st, job)
                 if broken.is_broken_error(err):
                     await self._note_broken(st, job, err)
+                if not job.get("forced") and not (job.get("meta") or {}).get("by"):
+                    await self._note_refusal(st, job, err)
                 if st["critical"]:
                     st["status"] = "failed"
                     job["status"] = "failed"
