@@ -4,7 +4,7 @@ A part of AutomationEngine (automations.py), split out by area; the methods are 
 from __future__ import annotations
 
 from .engine_base import *  # noqa: F401,F403
-from . import broken, wasted, wedged
+from . import broken, ghosts, wasted, wedged
 
 
 class JobsMixin:
@@ -55,6 +55,14 @@ class JobsMixin:
                     seen.add(title)
                     await self.log(rule, f"not started: {title} — {', '.join(stuck)} still on the way long past the "
                                          f"game's arrival time (wedged trip)", "warning")
+                return None
+        if not force and not (meta or {}).get("by") and not (meta or {}).get("sim"):   # ghost attachments (ghosts.py)
+            gh = sorted(ghosts.names(device, steps) & set(self.__dict__.get("_ghosts") or {}))
+            if gh:
+                seen = self.__dict__.setdefault("_ghost_logged", set())
+                if title not in seen:
+                    seen.add(title)
+                    await self.log(rule, f"not started: {title} — {', '.join(gh)}: ghost attachment (Diagnostics)")
                 return None
         held = self._misplaced_hold(device, steps) if not force and not (meta or {}).get("by") else None
         if held:   # rides another carrier, found by a refused attach (_not_here)
@@ -246,6 +254,26 @@ class JobsMixin:
         await self.db.kv_set(broken.KV, new)
         if code not in old:
             await self.log("engine", broken.notice(code, new[code]), "warning", notify=True)
+
+    async def ghost_pass(self) -> None:
+        """Every 2 min (with the wedged-trip check): impossible carrier states (ghosts.py) go to kv ghosts; ones seen
+        for GRACE_S are kept from automated jobs, with one notice for new ones."""
+        now = _now()
+        last = self.__dict__.get("_ghost_at")
+        if last and (now - last).total_seconds() < 120:
+            return
+        self._ghost_at = now
+        old = await self.db.kv_get(ghosts.KV, {}) or {}
+        new = ghosts.merge(old, ghosts.find(await self.devices()), now)
+        before, after = ghosts.confirmed(old, now), ghosts.confirmed(new, now)
+        self._ghosts = after
+        if new != old:
+            await self.db.kv_set(ghosts.KV, new)
+        fresh = {c: v for c, v in after.items() if c not in before}
+        if fresh:
+            await self.log("engine", ghosts.notice(fresh), "warning", notify=True)
+        if set(before) - set(after):
+            self.__dict__.pop("_ghost_logged", None)
 
     async def broken_pass(self) -> None:
         """Forget broken devices once repaired or gone (with the wedged-trip check, every 2 min)."""

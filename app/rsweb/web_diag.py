@@ -16,7 +16,8 @@ async def diagnostics(request: Request, user: str = Depends(current_user)):
            "feedback_sent": await db.kv_get("feedback_sent", []) or [], "feedback_types": FEEDBACK_TYPES,
            "viability": await request.app.state.worker.automations.viability_report(),
            "snap_sections": snapmod.SECTIONS, "snap_on": await _snapshot_sections(db),
-           "refusals": _refusal_rows(await db.kv_get("refusals", {}) or {})}
+           "refusals": _refusal_rows(await db.kv_get("refusals", {}) or {}),
+           "ghosts": sorted((await db.kv_get("ghosts", {}) or {}).items())}
     if request.query_params.get("perf"):
         from . import perf
         return partial(request, "partials/perf.html", perf=await perf.report(db))
@@ -49,6 +50,22 @@ async def diagnostics_refusal_release(request: Request, key: str = Form(""), use
     await db.kv_set("refusals", store)
     request.app.state.worker.automations.__dict__["_refusals"] = store
     return HTMLResponse("", headers={"HX-Refresh": "true"})
+
+
+@router.post("/diagnostics/ghosts/{code}", response_class=HTMLResponse)
+async def diagnostics_ghost(request: Request, code: str, action: str = Form("read"), user: str = Depends(current_user)):
+    """A ghost attachment: *Detach* asks its carrier to let go of it; *Read again* reads both from the game."""
+    from .web import call_action, render_action
+    db = request.app.state.db
+    g = (await db.kv_get("ghosts", {}) or {}).get(code) or {}
+    host = g.get("host")
+    if action == "detach" and host:
+        out = await call_action(request, user, "POST", f"/devices/{host}", {"command": "detach", "device": code},
+                                f"ghost attachment: {host} detaches {code}")
+        await request.app.state.worker.refresh_devices_now({code, host})
+        return render_action(request, out)
+    await request.app.state.worker.refresh_devices_now({c for c in (code, host, g.get("outer")) if c})
+    return HTMLResponse('<span class="muted small">Read again; the list updates within 2 minutes.</span>')
 
 
 @router.post("/diagnostics/snapshot", response_class=HTMLResponse)

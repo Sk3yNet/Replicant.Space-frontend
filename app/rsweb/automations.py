@@ -415,6 +415,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 await self.broken_pass()
             except Exception:
                 log.exception("broken device check failed")
+            try:
+                await self.ghost_pass()
+            except Exception:
+                log.exception("ghost attachment check failed")
             held = await self.held()
             for job in await self.jobs():
                 if held and not job.get("forced") and not (job.get("meta") or {}).get("through_hold"):

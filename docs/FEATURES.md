@@ -1166,6 +1166,9 @@ E.g. ~500 ly from the home sector to the Sol zone.
 - **Broken devices** (1.585.0): a device the game refuses as "non-operational ... Requires repair" gets no automated
   job until its capacity rises (jobs you start by hand still go), with one notice; its system's repair patrol goes at
   priority 0 instead of 7. The list is kept in `broken`.
+- **Ghost attachments** (1.588.0): a device that names its own location while hanging on a carrier that is itself
+  stowed elsewhere, or one its carrier doesn't list, gets no automated job once that has lasted 10 minutes (one notice;
+  kv `ghosts`). Diagnostics › Ghost attachments lists them with *Detach* and *Read again*.
 - **Wasted commands** (1.587.0): before a job's first stow into a carrier the carrier is read once, and stows for
   devices already in its hold are done without sending. A command the game refuses the same way three times in a day is
   held from automated jobs for 6 h (doubling, at most a day; refusals that can clear on their own never count);

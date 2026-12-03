@@ -43,6 +43,20 @@
   {% if feedback_sent %}<details class="small" style="margin-top:6px"><summary>Sent ({{ feedback_sent | length }})</summary>
     <table class="small">{% for f in feedback_sent %}<tr><td>{{ f.at | ago }}</td><td>{{ f.type }}</td><td>{{ f.body }}</td></tr>{% endfor %}</table></details>{% endif %}
 </div>
+<details class="card" id="ghosts-card"{% if ghosts %} open{% endif %}>
+  <summary><h2 style="display:inline">Ghost attachments <span class="muted small">({{ ghosts | length }})</span></h2></summary>
+  <p class="muted small">Devices whose carrier record can't be right: one that names its own location while hanging on a
+    carrier that is itself stowed elsewhere, or one its carrier doesn't list. After 10 minutes no automated job takes them.
+    <em>Detach</em> asks the carrier to let go; <em>Read again</em> reads them from the game.</p>
+  {% if ghosts %}<table class="small"><tr><th>Device</th><th>What's wrong</th><th></th></tr>
+  {% for code, g in ghosts %}<tr><td><a href="/devices/{{ code }}">{{ code }}</a> <span class="muted">{{ (g.type or '') | replace('_', ' ') }}</span></td>
+    <td>{{ g.why }}</td>
+    <td id="gh-{{ code }}"><button class="small ghost" hx-post="/diagnostics/ghosts/{{ code }}" hx-vals='{"action": "detach"}' hx-target="#gh-{{ code }}"
+      hx-confirm="Ask {{ g.host }} to detach {{ code }}?">Detach</button>
+      <button class="small ghost" hx-post="/diagnostics/ghosts/{{ code }}" hx-vals='{"action": "read"}' hx-target="#gh-{{ code }}">Read again</button></td></tr>{% endfor %}
+  </table>{% else %}<p class="muted small">None.</p>{% endif %}
+</details>
+
 <details class="card" id="refusals-card"{% if refusals | selectattr("held") | list %} open{% endif %}>
   <summary><h2 style="display:inline">Refusals <span class="muted small">({{ refusals | selectattr("held") | list | length }} held)</span></h2></summary>
   <p class="muted small">Commands the game refused the same way 3 times in a day are held from automated jobs for 6 h
