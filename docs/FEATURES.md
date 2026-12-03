@@ -172,6 +172,10 @@ shows from your surveys (explored, star size, scan tags and hazards) is refreshe
 take that long to appear.
 *Only systems with* filters the map down to systems with chosen features (stations, megastructures, scan tags, hubs,
 your relays / wards / beacons / devices, fleet homes, trade posts); the rest drop off.
+*contracts* and *trades* (Icons) badge each system with an open contract (a sheet, upper right above the star) or an
+approved shop trade (two arrows, upper left), colored by the worst state there: red held (the shop said it's closed),
+amber waiting (the last logistics pass couldn't serve it, with its reason), blue on its way, green approved, gray not
+approved. The star's info lists each one. *Only systems with › contract or trade* keeps just those systems.
 *markers* marks a pasted list of systems: for now (green rings, gone on reload) or saved on the server with a shape,
 color and note; either kind shows at any distance and wins the hover.
 

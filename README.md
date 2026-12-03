@@ -99,6 +99,10 @@ megastructures, scan tags (hazardous, resource rich, anomaly and any other tag s
 beacons or devices, fleet homes and trade posts. Any one feature is enough unless *match all* is ticked; the choice is
 remembered in the browser.
 
+Open contracts (a sheet, upper right above the star) and approved shop trades (two arrows, upper left) are colored
+by the worst state there: red held, amber waiting for logistics, blue on its way, green approved, gray not approved;
+the star's info says why.
+
 *markers* takes a pasted list of systems (designations, names, or body and spot codes; one per line or separated by
 commas). *mark for now* rings each in bright green until the page reloads; *save markers* keeps a chosen shape (circle,
 ring, square, diamond, triangle, star, cross, flag, pin), color and note on each, on the server, until removed (the

@@ -1,0 +1,47 @@
+"""Galaxy map: contracts and approved trades by system (mapdeals, part=deals)."""
+from datetime import datetime, timedelta, timezone
+
+from corelib import *  # noqa: F401,F403
+
+
+def _contract(client, des, loc, i):
+    w = client.app.state.worker
+    disc = {"category": "resource_trade", "criteria": [{"devices": [], "name": "default", "resources": {"carbon": 100}}],
+            "designation": des, "event_type": "atmospheric_harvest", "location": loc, "tier": 1, "title": f"Job {des}"}
+    client.portal.call(w.handle_event, {"id": f"55555555555{i:02d}-0", "event": "event.discovered", "category": "event",
+                                        "location": loc, "star": loc.split("-")[0], "payload": disc,
+                                        "created_at": "2026-12-01T10:00:00+00:00"})
+
+
+def test_map_deals_states(client):
+    from rsweb import mapdeals
+    db = client.app.state.db
+    _contract(client, "SOL-3-EVT-001", "SOL-3", 1)          # approved, logistics can't serve it
+    _contract(client, "SOL-4-EVT-002", "SOL-4", 2)          # approved, a job is on it
+    _contract(client, "ALPHA-2-EVT-003", "ALPHA-2", 3)      # not approved
+    client.portal.call(db.kv_set, "contract_approvals", {"contract:SOL-3-EVT-001": "x", "contract:SOL-4-EVT-002": "x"})
+    later = (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat()
+    client.portal.call(db.kv_set, "shops_known", {"C0FFEE01": {
+        "controller_code": "C0FFEE01", "location": "ZED-OORT", "shop_name": "Rock Droppers", "seen_at": "2026-11-14T10:00:00+00:00",
+        "trades": [{"name": "Lens deal", "trade_code": "t1", "current_stock": 3},
+                   {"name": "Held deal", "trade_code": "t2", "current_stock": 3},
+                   {"name": "Not mine", "trade_code": "t3", "current_stock": 3}]}})
+    client.portal.call(db.kv_set, "trade_approvals", {"trades": {"C0FFEE01:t1": "x", "C0FFEE01:t2": "x"},
+                                                      "held": {"C0FFEE01:t2": {"why": "Trade controller is not active", "until": later}}})
+    client.portal.call(db.kv_set, "logistics_state", {
+        "requests": [{"id": "contract:SOL-3-EVT-001"}, {"id": "contract:SOL-4-EVT-002"}, {"id": "trade:C0FFEE01:t1"}],
+        "unmet": [{"req": "contract:SOL-3-EVT-001", "why": "no logistics cargo device free"},
+                  {"req": "contract:SOL-4-EVT-002", "why": "a logistics job is on its way to fulfill it"}],
+        "runs": [{"req": "return:X", "more": [{"req": "trade:C0FFEE01:t1"}], "label": "a run"}]})
+    out = client.portal.call(mapdeals.deals, db, [])
+    sol = {x["key"]: x for x in out["SOL"]}
+    assert sol["SOL-3-EVT-001"]["state"] == "waiting" and "cargo" in sol["SOL-3-EVT-001"]["why"]
+    assert sol["SOL-4-EVT-002"]["state"] == "moving"
+    assert out["SOL"][0]["key"] == "SOL-3-EVT-001"            # worst first
+    assert out["ALPHA"][0]["state"] == "open"
+    zed = {x["key"]: x for x in out["ZED"]}
+    assert set(zed) == {"C0FFEE01:t1", "C0FFEE01:t2"}           # only approved trades
+    assert zed["C0FFEE01:t1"]["state"] == "moving" and zed["C0FFEE01:t2"]["state"] == "held"
+    assert "Rock Droppers" in zed["C0FFEE01:t1"]["label"] and zed["C0FFEE01:t2"]["location"] == "ZED-OORT"
+    r = client.get("/api/map.json?part=deals", headers=H)
+    assert r.status_code == 200 and set(r.json()) == {"deals"} and "SOL" in r.json()["deals"]

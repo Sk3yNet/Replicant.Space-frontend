@@ -317,7 +317,7 @@ async def map_markers_save(request: Request, user: str = Depends(current_user)):
     return JSONResponse({"shapes": list(mapmarks.SHAPES), "markers": markers, "msg": msg})
 
 
-MAP_FRESH = {"overlay": 20.0, "core": 120.0, "all": 60.0}   # seconds a map answer is served again before a rebuild
+MAP_FRESH = {"overlay": 20.0, "core": 120.0, "all": 60.0, "deals": 120.0}   # seconds a map answer is served again before a rebuild
 
 
 def map_fresh_for(part: str, build_s: float) -> float:

@@ -1646,11 +1646,15 @@ async def map_scan_summary(db) -> tuple[set, dict, dict, dict]:
 async def map_payload(request: Request, part: str = "all") -> dict:
     """The galaxy map's data (the Galaxy page and the desktop wallpaper), in two parts so the map can draw the stars
     first: part="core" — the stars (only the fields the map uses), where your devices are, replicants; part="overlay"
-    — per-star drones and mining, ships in transit, fleets, supply lines; "all" — both. The core comes in two goes when asked
+    — per-star drones and mining, ships in transit, fleets, supply lines; "all" — both; "deals" — open contracts and
+    approved trades by system (mapdeals). The core comes in two goes when asked
     (`scope`): "mine" — the systems with your devices, replicants, fleet homes, scans or observatory finds, so the map
     can draw them first; "rest" — every other star in the catalog."""
     db = request.app.state.db
     st = await load_state(request)
+    if part == "deals":   # contracts and approved trades, by system (mapdeals; fetched on its own, slower to change)
+        from . import mapdeals
+        return {"deals": {} if sim_view(request) else await mapdeals.deals(db, st["devices"])}
     if sim_view(request):
         from .sim_world import world
         cat = {"stars": (await world(request.app, sim_view(request)))["stars"]}

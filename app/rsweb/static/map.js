@@ -39,7 +39,11 @@ if (!OPTS.dataUrl) {
 // the star (a dotted ring, corner brackets); the others are badges at a fixed spot around it, so you learn where to
 // look: replicant above, devices left, hub upper left, a new find below (the right is the name's). dx/dy: the badge's offset on screen, in ly.
 const MARKS = { devices: 0x6cb6ff, scanned: 0x4fd18b, hub: 0xf0b64f, otherhub: 0xff7a6b, replicant: 0xff5fa2, found: 0xfff27a, prospected: 0x7fe3ff,
-                rich: 0xffa726, anomaly: 0xe040fb, station: 0xdfe7ff };
+                rich: 0xffa726, anomaly: 0xe040fb, station: 0xdfe7ff, contract: 0x66bb6a, trade: 0x66bb6a };
+// contracts and approved trades (part=deals): the badge takes the color of the worst state at the system
+const DEAL_STATES = ["held", "waiting", "moving", "approved", "open"];
+const DEAL_COLOR = { held: 0xff6b5e, waiting: 0xffb74d, moving: 0x4fc3f7, approved: 0x66bb6a, open: 0x9aa4b2 };
+const DEAL_WORD = { held: "held", waiting: "waiting", moving: "on its way", approved: "approved", open: "not approved" };
 const BADGE = 0.9, BADGE_AT = 1.7;
 const MARK_SHAPE = {
   scanned:    { size: 2.2 },
@@ -52,6 +56,8 @@ const MARK_SHAPE = {
   rich:       { size: BADGE, dx: -BADGE_AT * .75, dy: -BADGE_AT * .75 },   // the scan's system tags (resource_rich, anomaly)
   anomaly:    { size: BADGE, dx: BADGE_AT * .75, dy: BADGE_AT * .75 },
   station:    { size: BADGE, dx: BADGE_AT * .75, dy: -BADGE_AT * .75 },   // a colony space station (GET /overview)
+  contract:   { size: BADGE, dx: BADGE_AT * .75, dy: BADGE_AT * 1.6 },    // an open contract (upper right, above the anomaly)
+  trade:      { size: BADGE, dx: -BADGE_AT * .75, dy: BADGE_AT * 1.6 },   // an approved shop trade (upper left, above the hub)
 };
 // Markers are sized in light-years. A simulation's virtual galaxy packs its stars far tighter than the real one, so
 // there every marker shrinks with the stars' spacing (ringScale, set when the stars are drawn).
@@ -213,6 +219,18 @@ const MARK_TEX = {
     g.lineWidth = 6; g.beginPath(); g.arc(32, 32, 24, 0, Math.PI * 2); g.stroke();
     g.lineWidth = 4; g.beginPath(); g.moveTo(8, 32); g.lineTo(56, 32); g.moveTo(32, 8); g.lineTo(32, 56); g.stroke();
     g.beginPath(); g.arc(32, 32, 7, 0, Math.PI * 2); g.fill();
+  }),
+  contract: shapeTex(g => {    // a sheet with a folded corner: a contract
+    g.beginPath(); g.moveTo(14, 6); g.lineTo(40, 6); g.lineTo(52, 18); g.lineTo(52, 58); g.lineTo(14, 58); g.closePath(); g.fill();
+    g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(40, 6); g.lineTo(40, 18); g.lineTo(52, 18); g.moveTo(21, 30); g.lineTo(45, 30); g.moveTo(21, 40); g.lineTo(45, 40); g.moveTo(21, 50); g.lineTo(37, 50); g.stroke();
+  }),
+  trade: shapeTex(g => {       // two arrows, opposite ways: a trade
+    g.lineWidth = 6;
+    g.beginPath(); g.moveTo(8, 22); g.lineTo(50, 22); g.stroke();
+    g.beginPath(); g.moveTo(58, 22); g.lineTo(44, 10); g.lineTo(44, 34); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(56, 44); g.lineTo(14, 44); g.stroke();
+    g.beginPath(); g.moveTo(6, 44); g.lineTo(20, 32); g.lineTo(20, 56); g.closePath(); g.fill();
   }),
   scanned: shapeTex(g => {     // a dotted ring: a scan sweep
     g.lineWidth = 3; g.setLineDash([5, 5]);
@@ -498,6 +516,7 @@ const FEATURES = {
   devices: s => s.devices > 0,
   home: (s, f) => f.homes.has(s.designation),
   trade: (s, f) => f.trade.has(s.designation),
+  deal: s => (s.deals || []).some(x => x.state !== "open"),   // an approved contract or trade
 };
 function syncTagBoxes() {   // one box per extra scan tag seen in the catalog, restored from the saved options
   const box = $("map-only-tags"); if (!box) return;
@@ -589,6 +608,10 @@ function build() {
     if (tags.includes("resource_rich")) marks.push("rich");
     if (tags.includes("anomaly")) marks.push("anomaly");
     if (s.station) marks.push("station");
+    const dealColor = {};   // contract / trade: the worst state's color
+    for (const x of s.deals || []) {
+      if (!dealColor[x.kind]) { marks.push(x.kind); dealColor[x.kind] = DEAL_COLOR[x.state] ?? MARKS[x.kind]; }
+    }
     if (s.my_ward) {   // your own working ward: the same shield as other players' wards, in your color
       const sh = mineGroup.sprite({ map: shieldTex, color: 0x6cb6ff });
       sh.scale.set(1.4 * ringScale, 1.4 * ringScale, 1); sh.position.copy(v).add(new THREE.Vector3(0, 0, 2.2 * ringScale)); sh.userData.mark = "ward";
@@ -611,7 +634,7 @@ function build() {
     }
     for (const kind of marks) {
       const m = MARK_SHAPE[kind], badge = m.dx !== undefined;
-      const sp = mineGroup.sprite({ map: MARK_TEX[kind], color: MARKS[kind] });
+      const sp = mineGroup.sprite({ map: MARK_TEX[kind], color: dealColor[kind] ?? MARKS[kind] });
       sp.position.copy(v);
       if (badge) sp.center.set(0.5 - m.dx / m.size, 0.5 - m.dy / m.size);   // offset on screen, whatever the view angle
       Object.assign(sp.userData, { mark: kind, size: m.size * ringScale, op: badge ? .95 : .6 });
@@ -1021,6 +1044,14 @@ function focus(s) {
   camera.position.copy(v.clone().add(new THREE.Vector3(0, -25, 18)));
 }
 
+function dealRows(s, kind, head, href) {
+  const xs = (s.deals || []).filter(x => x.kind === kind);
+  if (!xs.length) return "";
+  const css = st => "#" + DEAL_COLOR[st].toString(16).padStart(6, "0");
+  return `<dt>${head}</dt><dd>${xs.map(x => `<span style="color:${css(x.state)}">●</span> ${esc(x.label)} <span class="muted">· ${esc(x.location)}</span>` +
+    ` · <b>${esc(DEAL_WORD[x.state] || x.state)}</b>${x.why ? `<br><span class="muted">${esc(x.why)}</span>` : ""}`).join("<br>")}` +
+    ` <a class="small" href="${href}">→</a></dd>`;
+}
 function show(s) {
   const from = repStar();
   const dist = from ? pos(from).distanceTo(pos(s)).toFixed(2) : null;
@@ -1043,6 +1074,7 @@ function show(s) {
       <dt>Your devices</dt><dd>${s.devices || 0}</dd>
       ${(s.drones || []).length ? `<dt>Drones</dt><dd>${s.drones.map(g => `${g.n} ${esc(g.kind)} <span class="muted">(${g.working} working${g.idle ? `, ${g.idle} idle` : ""}${g.moving ? `, ${g.moving} moving` : ""})</span>`).join("<br>")}</dd>` : ""}
       ${Object.keys(s.mining || {}).length ? `<dt>Mining now</dt><dd>${Object.entries(s.mining).map(([r, n]) => `${n} on ${esc(r)}`).join(", ")}</dd>` : ""}
+      ${dealRows(s, "contract", "Contracts", "/game-events")}${dealRows(s, "trade", "Trades", "/game-events#traders-table")}
       ${(s.infra || []).length ? `<dt>Infrastructure</dt><dd>${esc(s.infra.join(", "))}</dd>` : ""}
       ${s.has_hub ? "<dt>Hub</dt><dd>yes</dd>" : ""}
       ${othersBy[s.designation] ? `<dt>Other players</dt><dd>${othersBy[s.designation].owners.map(w => `${esc(w.name)}: ${Object.entries(w.types).map(([t, n]) => `${n > 1 ? n + "× " : ""}${esc(t.replace(/_/g, " "))}`).join(", ")}`).join("<br>") || ""}${othersBy[s.designation].ward && !othersBy[s.designation].n ? "warded by another player" : ""}${othersBy[s.designation].scanned_at ? ` <span class="muted">· scanned ${fmt((Date.now() - Date.parse(othersBy[s.designation].scanned_at)) / 1000)} ago</span>` : ""}</dd>` : ""}
@@ -1428,6 +1460,17 @@ function infoText(d, loadingOverlay) {
     (mv ? `<p class="small"><b>In transit between stars</b></p><ul class="small">${mv}</ul>` : "") +
     `<p class="muted small">Drag to orbit, scroll to zoom, click a star for details.</p>`;
 }
+let dealsAt = 0, dealsBy = {};
+const putDeals = s => { if (dealsBy[s.designation]) s.deals = dealsBy[s.designation]; else delete s.deals; };
+function applyDeals(d) {
+  dealsAt = Date.now(); dealsBy = d.deals || {};
+  data.stars.forEach(putDeals);
+  build();
+}
+function fetchDeals() {
+  if (OPTS.sim) return Promise.resolve();
+  return fetchPart("deals").then(applyDeals).catch(() => {});
+}
 function applyOverlay(o, first) {
   const per = o.per_star || {};
   const hz = o.hazards || {};
@@ -1449,7 +1492,7 @@ let focused = false;
 function addRest(r) {
   catalogDone = true;
   const fresh = (r.stars || []).filter(s => !byName[s.designation]);
-  fresh.forEach(s => { byName[s.designation] = s; data.stars.push(s); });
+  fresh.forEach(s => { byName[s.designation] = s; putDeals(s); data.stars.push(s); });
   if (!data.stars.length) {
     info.innerHTML = `<p class="muted">No star catalog cached yet. It syncs every 30 minutes, or use “refresh catalog”.</p>`;
     return;
@@ -1467,7 +1510,7 @@ function load(first) {
                    others: data.others, traffic: data.traffic, trail: data.trail };   // until the new overlay lands
     data = { ...keep, ...d };
     if (!first) catalogDone = true;   // a refresh brings the whole catalog
-    d.stars.forEach(s => byName[s.designation] = s);
+    d.stars.forEach(s => { byName[s.designation] = s; putDeals(s); });
     if ($("star-list")) $("star-list").innerHTML = d.stars.map(s => `<option value="${esc(s.designation)}">`).join("");
     build();
     if (first) {
@@ -1480,7 +1523,7 @@ function load(first) {
       if (!animating) { animating = true; animate(); }   // once: a retried first load must not start a second loop
     }
     fetchPins();
-    const overlay = fetchPart("overlay").then(o => applyOverlay(o, first));
+    const overlay = fetchPart("overlay").then(o => applyOverlay(o, first)).then(fetchDeals);
     if (!first) return overlay;
     const rest = fetchPart("core", "rest").then(addRest);
     return Promise.all([overlay, rest]);
@@ -1509,6 +1552,7 @@ let liveTimer = null, liveLast = 0;
 function liveRefresh() {
   liveTimer = null; liveLast = Date.now();
   fetchPart("overlay").then(o => applyOverlay(o, false)).catch(() => {});
+  if (Date.now() - dealsAt > 120000) fetchDeals();   // contracts and trades change slowly: every 2 minutes at most
 }
 document.addEventListener("htmx:sseMessage", e => {
   if (e.detail.type !== "state" || !LIVE.test(String(e.detail.data || "")) || liveTimer || !data.stars.length) return;
