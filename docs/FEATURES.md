@@ -1173,6 +1173,9 @@ E.g. ~500 ly from the home sector to the Sol zone.
   devices already in its hold are done without sending. A command the game refuses the same way three times in a day is
   held from automated jobs for 6 h (doubling, at most a day; refusals that can clear on their own never count);
   Diagnostics › Refusals lists them with *Release*. Occupied replicant matrices are never handed to a fleet's owner.
+  Since 1.589.0 a run of detaches reads the carrier once and skips devices it already let go of, a trip retried after
+  "already in motion" whose device stands idle at the destination isn't sent again, refusals while travelling or
+  scanning are retried every 5 minutes, and information beacons out of comms range wait for coverage.
 - **Tag changes for lost devices** (1.586.0): a tag change the game answers "Device not found" (a device a contract used
   up) is skipped quietly and doesn't stop the job; contract leftovers the game no longer lists aren't released at all.
 - **Attach on a stale location** (1.585.0): an attach or stow the game refuses "not at the same location" reads both

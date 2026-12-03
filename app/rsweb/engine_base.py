@@ -258,7 +258,10 @@ TRIP_GRACE_S = 1800          # past a trip's ETA, a wait (or a refused step) kee
 NO_ETA_EXTRA_S = 3600        # still moving and no ETA known: this much longer, once
 BUSY_RE = re.compile(r"while (the )?(replicant|device|carrier|vessel)? ?is (still )?(travel|cruis|surg|in motion)|"
                      r"already in motion|is (currently )?(travel|surg|cruis)|"
-                     r"not in a star system|in transit", re.I)   # mid-trip between systems (seen live 2026-10-11, Surveyor 3's gather)
+                     r"not in a star system|in transit|"
+                     # live 2026-12-02: "Cannot scan while travelling", "Cannot search while scanning", "Cannot stow
+                     # into a travelling host": over once the trip or scan ends
+                     r"(scan|search) while (travel|scann)|into a travelling host", re.I)   # mid-trip between systems (seen live 2026-10-11, Surveyor 3's gather)
 # "No conductive remaining at any active site" (live 2026-10-23, Delta Force): the belt's open sites lack that resource.
 # Nothing to fix by hand: the step is skipped quietly and doesn't count toward stopping the job.
 GONE_OBJECT_RE = re.compile(r"no system object at this location", re.I)   # a pin to a STAR-OBJ-n that is gone

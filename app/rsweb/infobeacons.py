@@ -281,6 +281,10 @@ def target_step(d: dict | None, t: dict) -> str:
         return "gone"
     if not at_dest(d, t.get("dest") or ""):
         return "wait"
+    if d.get("in_control_range") is False:
+        # no relay or replicant reaches it yet (live 2026-12-02: 60AA162F's deploy at TRYNLLYR-2-L4 refused "Device is
+        # out of comms range" six times in 2 h): wait for coverage instead of spending a try every 11 min
+        return "wait"
     cmds = d.get("available_commands") or []
     if "deploy" in cmds and not t.get("deployed"):   # the game may still offer deploy on a deployed beacon (live 2026-11-30)
         return "deploy"

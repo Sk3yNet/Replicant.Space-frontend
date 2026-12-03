@@ -192,6 +192,8 @@ class JobsMixin:
         device (the carrier read once per job), or an automated command the game keeps refusing the same way."""
         body = st.get("body") or {}
         now = _now()
+        if await self._landed_already(st, job) or await self._detached_already(st, job):
+            return True
         if body.get("command") == "stow" and body.get("target") and st.get("method") == "POST":
             tgt = str(body["target"])
             seen = job.setdefault("peeked", {})
@@ -222,6 +224,53 @@ class JobsMixin:
         if st.get("critical"):
             job["status"] = "failed"
             await self.log(job["rule"], f"stopped: {job['title']} — '{st['desc']}' {st['error']}")
+        return True
+
+    async def _landed_already(self, st: dict, job: dict) -> bool:
+        """A trip retried after "already in motion" whose device now stands idle at the destination: done, not sent
+        (live 2026-12-02: seven XANDUNYR-3-L4 trips refused in motion at 22:35 were sent again at 22:39 and all answered
+        "Already at destination")."""
+        body, path = st.get("body") or {}, str(st.get("path") or "")
+        if not st.get("busy") or body.get("command") != "travel" or not path.startswith("/devices/"):
+            return False
+        dest = str(body.get("destination") or "").upper()
+        code = path.split("/")[2]
+        d = next((x for x in await self.devices() if x.get("device_code") == code), None) or {}
+        if not dest or d.get("location_stale") or str(d.get("location") or "").upper() != dest:
+            return False
+        if str(d.get("status") or "").lower().startswith(("travel", "cruis", "surg", "moving", "recalling", "returning")):
+            return False
+        st["status"], st["note"], st["wait"] = "done", f"already at {dest} (device list, before sending again)", []
+        job.setdefault("trips", {})[code] = dest
+        job["idx"] += 1
+        return True
+
+    async def _detached_already(self, st: dict, job: dict) -> bool:
+        """A detach of a device the carrier no longer tows: done, not sent. Carriers let go of their cargo on arrival,
+        so a drop of eight answered "Target device is not attached to this carrier" eight times (live 2026-12-02,
+        1654373C, C3ED264F, A789CFB7). The carrier is read once per run of detach steps in a row."""
+        body, path = st.get("body") or {}, str(st.get("path") or "")
+        if body.get("command") != "detach" or not body.get("device") or not path.startswith("/devices/") \
+                or st.get("method") != "POST":
+            return False
+        car = path.split("/")[2]
+        seen = job.setdefault("peek_detach", {})
+        p = seen.get(car)
+        if not p or p.get("idx") != job["idx"] - 1:   # a step of another kind since: read the carrier again
+            try:
+                rec = await self.api.request("GET", f"/devices/{car}", background=True) or {}
+            except ApiError:
+                rec = {}
+            towed = None
+            if "attached_devices" in rec:
+                towed = sorted(str(x.get("device_code") if isinstance(x, dict) else x)
+                               for x in rec.get("attached_devices") or [])
+            p = seen[car] = {"towed": towed}
+        p["idx"] = job["idx"]
+        if p.get("towed") is None or str(body["device"]) in set(p["towed"]):
+            return False
+        st["status"], st["note"], st["wait"] = "done", f"{body['device']} already let go (read {car} before sending)", []
+        job["idx"] += 1
         return True
 
     async def _note_refusal(self, st: dict, job: dict, err: str) -> None:
@@ -787,6 +836,7 @@ class JobsMixin:
                     when = max(eta + timedelta(seconds=60), _now() + timedelta(seconds=60)) if eta \
                         else _now() + timedelta(seconds=BUSY_RETRY_S)
                     st["status"], st["retry_at"] = "retrying", when.isoformat(timespec="seconds")
+                    st["busy"] = True   # a trip's retry first looks whether it has landed (_landed_already)
                     job["status"] = "waiting"
                     await self._update(job)
                     if eta and st.get("logged_eta") != eta.isoformat(timespec="minutes"):
