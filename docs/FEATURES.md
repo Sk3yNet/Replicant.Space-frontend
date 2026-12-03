@@ -185,8 +185,14 @@ color and note; either kind shows at any distance and wins the hover.
 - **Live**: ships in transit, fleets (dashed routes run toward the destination, still under reduced motion), supply
   lines, mining sparkles and prospecting cones (each observatory scan: a wave running out to its reach) redraw as
   events arrive.
-- **Tools**: relay/hub range, search, distances, route preview; right-click (on touch: long-press) two stars to measure
-  (a third clears).
+- **Tools**: relay/hub range, search, distances, route preview; right-click (on touch: long-press) a star for its actions
+  and to measure ("measure from here", then right-click a second star).
+- **Star actions** (right-click): manual tasks and overrides of what automations would pick. *Survey next*: a survey
+  fleet on a run goes there after the system it's in, an idle auto-scout fleet takes it on its next run (before its
+  own pick), an idle fleet without auto-scout leaves now if its loadout is complete. *Next home when dry* (mining fleets
+  with auto relocate): when its home runs dry it moves here instead of its own pick (if nobody holds it by then);
+  a move already planned switches here. *Make home now*: as Fleets › Make home. *Connect with relays*: adds a relay
+  target. *Send … here*: the replicant picked in the toolbar travels there (after a Confirm).
 - **Layers**: every layer and each kind of marker has its own checkbox, grouped by how it draws (view, clouds and
   glows, rings and waves, lines, icons). Your choices are remembered in this browser.
 - **Panels**: *layers*, *legend* and *info* fold away to leave room for the map; selecting a star opens *info* again.

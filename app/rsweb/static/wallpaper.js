@@ -113,7 +113,7 @@ async function showSystem(code, note = "") {
 
 async function galaxy() {
   $("map").hidden = false;
-  window.MAP_OPTS = { dataUrl: new URL("api/map.json", base).href, headers, labels, rotate, refreshMinutes: refreshMin,
+  window.MAP_OPTS = { dataUrl: new URL("api/map.json", base).href, headers, noActions: true, labels, rotate, refreshMinutes: refreshMin,
                       focus: star || null, onError: problem, cover, fleets, supply, production, moving: true, follow,
                       layers: shown && Object.fromEntries(LAYERS.map(id => ["opt-" + id, shown.has(id)])) };
   await import(new URL(`static/map.js?v=${encodeURIComponent(version)}`, base).href);

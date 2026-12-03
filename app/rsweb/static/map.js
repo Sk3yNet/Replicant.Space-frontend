@@ -1267,7 +1267,7 @@ renderer.domElement.addEventListener("pointermove", ev => {
 });
 let downAt = null, pressTimer = null, pressed = false;
 Object.assign(renderer.domElement.style, { webkitTouchCallout: "none", userSelect: "none", webkitUserSelect: "none" });   // iOS: no callout on hold
-// touch screens have no right button: a long press (half a second, holding still) measures instead
+// touch screens have no right button: a long press (half a second, holding still) does what a right-click does
 renderer.domElement.addEventListener("pointerdown", ev => {
   downAt = [ev.clientX, ev.clientY]; pressed = false; clearTimeout(pressTimer);
   if (ev.pointerType === "touch" && ev.isPrimary) {
@@ -1285,27 +1285,44 @@ function measureMark(s) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color: 0x4fd18b, transparent: true, depthWrite: false }));
   sp.scale.set(3, 3, 1); sp.position.copy(pos(s)); measureGroup.add(sp);
 }
-function rightClick(ev) {
-  if (measure.length >= 2) {            // third right-click: clear
-    measure = []; measureGroup.clear();
-    info.innerHTML = `<p class="muted">Measurement cleared. Right-click (or long-press) a star to start another.</p>`;
-    return;
-  }
-  const s = pick(ev); if (!s) return;
-  if (measure.length === 1 && measure[0] === s) return;
-  measure.push(s); measureMark(s);
-  if (measure.length === 1) {
-    openInfo();
-    info.innerHTML = `<h2>Measure</h2><p>From <b>${esc(s.designation)}</b> — right-click (or long-press) a second star.</p>`;
-    return;
-  }
-  const [a, b] = measure;
-  measureGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pos(a), pos(b)]),
-                                  new THREE.LineBasicMaterial({ color: 0x4fd18b })));
-  openInfo();
-  info.innerHTML = `<h2>Measure</h2><p>${esc(a.designation)} ↔ ${esc(b.designation)}: <b>${pos(a).distanceTo(pos(b)).toFixed(2)} ly</b></p>
-    <p class="muted small">Right-click (or long-press) again to clear.</p>`;
+// right-click (on touch: long-press) a star: what you can do there (Joe 2026-12-03: manual tasks and overrides of
+// what automations would pick, /map/actions) and the measuring tool: with one star set, the next completes the line
+function actionsHtml(s) {
+  if (OPTS.sim || OPTS.noActions) return "";
+  const rep = fromSel?.value || "";
+  return `<div hx-get="/map/actions?star=${encodeURIComponent(s.designation)}&rep=${encodeURIComponent(rep)}" hx-trigger="load"><p class="muted small">Loading actions…</p></div>`;
 }
+function measureButtons(s) {
+  return `<div class="row" style="gap:6px;flex-wrap:wrap;margin:4px 0">` +
+    `<button class="small ghost" type="button" data-measure="${esc(s.designation)}">measure from here</button>` +
+    (measure.length ? `<button class="small ghost" type="button" data-measure-clear="1">clear measurement</button>` : "") + `</div>`;
+}
+function clearMeasure() { measure = []; measureGroup.clear(); }
+function rightClick(ev) {
+  const s = pick(ev);
+  if (!s) { if (measure.length) { clearMeasure(); info.innerHTML = `<p class="muted">Measurement cleared.</p>`; } return; }
+  openInfo();
+  let head = "";
+  if (measure.length === 1 && measure[0] !== s) {   // the second star: finish the measurement
+    measure.push(s); measureMark(s);
+    const [a, b] = measure;
+    measureGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pos(a), pos(b)]),
+                                    new THREE.LineBasicMaterial({ color: 0x4fd18b })));
+    head = `<h2>Measure</h2><p>${esc(a.designation)} ↔ ${esc(b.designation)}: <b>${pos(a).distanceTo(pos(b)).toFixed(2)} ly</b></p>`;
+  } else {
+    head = `<div class="row between"><h2>${esc(s.designation)}</h2><a class="small" href="/systems/${esc(s.designation)}">open system →</a></div>`;
+  }
+  info.innerHTML = head + measureButtons(s) + actionsHtml(s);
+  if (window.htmx) htmx.process(info);
+}
+info.addEventListener("click", ev => {
+  const t = ev.target;
+  if (t.dataset?.measure) {
+    const s = byName[t.dataset.measure]; if (!s) return;
+    clearMeasure(); measure.push(s); measureMark(s);
+    t.textContent = "now right-click another star"; t.disabled = true;
+  } else if (t.dataset?.measureClear) { clearMeasure(); t.remove(); }
+});
 renderer.domElement.addEventListener("pointerup", ev => {
   clearTimeout(pressTimer); pressTimer = null;
   if (pressed) { pressed = false; return; }   // the long press already measured: not a tap too

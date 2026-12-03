@@ -157,7 +157,8 @@ names its system before any star nearby.
 | <img src="docs/icons/drone-survey.svg" width="22"> | light blue dot circling counterclockwise, with a beam | a survey drone tracking a site, beam on the site |
 
 Markers, sparkles and names shrink and fade with distance from the view's center (gone by 30 ly); right-click (on
-touch: long-press) two stars to measure. The icons are drawn by `tools/make_legend_icons.py` from the map's own shapes.
+touch: long-press) a star for actions there (survey it next, make it a mining fleet's next or current home, connect it
+with relays, send a replicant) and to measure (with one star set, right-clicking another measures). The icons are drawn by `tools/make_legend_icons.py` from the map's own shapes.
 
 ## Automation
 

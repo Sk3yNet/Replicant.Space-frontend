@@ -359,3 +359,137 @@ async def map_refresh(request: Request, user: str = Depends(current_user)):
 
 
 __all__ = [n for n in dir() if not n.startswith("__")]   # everything, underscore helpers too
+
+
+# --- star actions (right-click a star on the galaxy map, Joe 2026-12-03) -------------------------------------------
+# Manual tasks and overrides of what automations would pick: a survey fleet's next system, a mining fleet's next home
+# (when its home runs dry, or now), relays to connect the system, a replicant's trip there.
+def _act_msg(text: str, ok: bool = True) -> HTMLResponse:
+    return HTMLResponse(f'<span class="small {"lv-done" if ok else "lv-alert"}">{html.escape(text)}</span>')
+
+
+@router.get("/map/actions", response_class=HTMLResponse)
+async def map_star_actions(request: Request, star: str, rep: str = "", user: str = Depends(current_user)):
+    from . import relayroll as rr
+    star = star.strip().upper()
+    items = await request.app.state.worker.automations.fleets()
+    st = await load_state(request)
+    esc = html.escape
+    row = lambda body: f'<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0">{body}</div>'  # noqa: E731
+    form = lambda action, body, confirm="": (  # noqa: E731
+        f'<form hx-post="/map/actions" hx-target="#act-out" style="display:contents"'
+        + (f' hx-confirm="{esc(confirm)}"' if confirm else "") + f'><input type="hidden" name="star" value="{esc(star)}">'
+        f'<input type="hidden" name="action" value="{action}">{body}</form>')
+
+    def pick(fleets: list[dict]) -> str:
+        return '<select name="fleet">' + "".join(
+            f'<option value="{esc(f["id"])}">{esc(f.get("name") or f["id"])} ({esc(f.get("home") or "no home")}'
+            f'{", on a mission" if (f.get("mission") or {}).get("status") in ("running", "stalled") else ""})</option>'
+            for f in fleets) + "</select>"
+    out = [f'<h3 style="margin:8px 0 2px">Actions at {esc(star)}</h3>']
+    explore = [f for f in items if f.get("role") == "explore"]
+    if explore:
+        out.append(row(form("survey", pick(explore) + '<button class="small">survey next</button>')))
+    mining = [f for f in items if f.get("role") == "mining" and f.get("home") != star]
+    if mining:
+        out.append(row(form("mine_next", pick([f for f in mining if f.get("auto_relocate")]) +
+                            '<button class="small" title="When its home runs dry it moves here instead of the system it would pick">next home when dry</button>')
+                       if any(f.get("auto_relocate") for f in mining) else ""))
+        out.append(row(form("home", pick(mining) + '<button class="small">make home now</button>',
+                            f"Make {star} the fleet's home now? A stationed fleet moves there.")))
+    targets = await request.app.state.db.kv_get(rr.TARGETS_KV, {}) or {}
+    if star in targets:
+        out.append(row(f'<span class="small muted">Relay target since {esc(str(targets[star].get("at"))[:10])}: '
+                       f'{esc(str(targets[star].get("status") or ""))}</span>'))
+    else:
+        out.append(row(form("relays", '<button class="small" title="Orders the fewest relays that link it to a hub network (Map › Relays › targets)">connect with relays</button>',
+                            f"Order relays to connect {star} to a hub network?")))
+    r = st["replicants"].get(rep) if rep else None
+    if r:
+        name = r.get("name") or rep
+        out.append(row(f'<button class="small" hx-post="/replicants/{esc(rep)}/travel" hx-vals=\'{esc(json.dumps({"destination": star}))}\' '
+                       f'hx-target="#act-out" hx-confirm="{esc(f"Send {name} to {star}?")}">send {esc(name)} here</button>'))
+    out.append('<div id="act-out"></div><p class="muted small">Survey next: a fleet on a run goes there after the system it is in; '
+               'an idle auto-scout fleet takes it on its next run; an idle fleet without auto-scout leaves now. '
+               'Next home when dry: replaces the system auto relocate would pick.</p>')
+    return HTMLResponse("".join(out))
+
+
+@router.post("/map/actions", response_class=HTMLResponse)
+async def map_star_action(request: Request, action: str = Form(...), star: str = Form(...), fleet: str = Form(""),
+                          user: str = Depends(current_user)):
+    from . import fleets as fl
+    from . import relaynet
+    from . import relayroll as rr
+    from .db import now_iso
+    star = star.strip().upper()
+    eng = request.app.state.worker.automations
+    db = request.app.state.db
+    pos = await relaynet.star_pos(db)
+    if star not in pos:
+        return _act_msg(f"{star} is not in the star catalog.", False)
+    async with eng.lock:
+        if action == "relays":
+            targets = await db.kv_get(rr.TARGETS_KV, {}) or {}
+            targets.setdefault(star, {"at": now_iso(), "by": user, "status": "planning"})
+            await db.kv_set(rr.TARGETS_KV, targets)
+            await eng.log("wards", f"relay target {star} added on the map (by {user})")
+            await eng.relay_target_pass(only=star)
+            st = ((await db.kv_get(rr.TARGETS_KV, {}) or {}).get(star) or {}).get("status") or "planning"
+            return _act_msg(f"Relay target {star} added ({st}). Map › Relays lists its chain.")
+        items = await eng.fleets()
+        f = next((x for x in items if x.get("id") == fleet), None)
+        if not f:
+            return _act_msg("Pick a fleet.", False)
+        name = f.get("name") or f["id"]
+        m = f.get("mission") or {}
+        busy = m.get("status") in ("running", "stalled")
+        if action == "survey":
+            if f.get("role") != "explore":
+                return _act_msg(f"{name} isn't a survey fleet.", False)
+            if busy:
+                tg = m.setdefault("targets", [])
+                at = min(len(tg), int(m.get("idx") or 0) + 1)
+                if star in tg[at:]:
+                    tg.remove(star)
+                tg.insert(at, star)
+                m.pop("scout_ended", None)
+                eng._mlog(m, f"{star} next: picked on the map by {user}")
+                msg = f"{name} surveys {star} after the system it is in."
+            elif f.get("auto_scout"):
+                f["scout_pick"] = [star] + [s for s in f.get("scout_pick") or [] if s != star]
+                msg = f"{name} scouts {star} on its next run (auto-scout starts it when the fleet is ready)."
+            else:
+                ready = fl.readiness(f, await eng.devices())
+                if not ready["ready"]:
+                    return _act_msg(f"{name} isn't ready: {fl.readiness_text(ready)}.", False)
+                m = {"status": "running", "phase": None, "idx": 0, "targets": [star], "started_at": now_iso(), "log": [], "opts": {}}
+                eng._mlog(m, f"started on the map by {user}: survey {star}")
+                f["mission"] = m
+                msg = f"{name} leaves to survey {star}."
+            await eng.save_fleets(items)
+            await eng.log("fleets", f"{name}: {msg} (map, {user})")
+            return _act_msg(msg)
+        if f.get("role") != "mining":
+            return _act_msg(f"{name} isn't a mining fleet.", False)
+        if action == "mine_next":
+            if not f.get("auto_relocate"):
+                return _act_msg(f"{name} doesn't relocate on its own: use make home now.", False)
+            f["pick_home"] = star
+            if f.get("next_home"):   # a move it already planned: this one instead, same grace period
+                f["next_home"] = star
+            msg = f"{name} moves to {star} when {f.get('home')} runs dry" + (" (replaces its planned move)." if f.get("next_home") else ".")
+        elif action == "home":
+            old = f.get("home")
+            f["home"], f["station_star"] = star, star
+            if f.get("stay_near"):
+                f["stay_near"]["star"] = star
+            for k in ("next_home", "next_home_at", "pick_home", "depleted_since"):
+                f.pop(k, None)
+            how = await eng.start_relocation(f, old, star) if old and f.get("station") else "home changed"
+            msg = f"{name}: new home {star} (was {old or 'none'}): {how}"
+        else:
+            return _act_msg("Unknown action.", False)
+        await eng.save_fleets(items)
+        await eng.log("fleets", f"{msg} (map, {user})")
+        return _act_msg(msg)

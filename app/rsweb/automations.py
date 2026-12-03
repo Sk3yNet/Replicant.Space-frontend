@@ -1085,8 +1085,19 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
             left_dry = await self.db.kv_get(pa.DRY_KV, {}) or {}
             left_dry = {k: v for k, v in left_dry.items() if _ts(v) and (now - _ts(v)).total_seconds() < pa.LEFT_DRY_HOURS * 3600}
-            star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, await self.commandable(devices, steady=True),
-                                   far=far_from(starts), dry_now=set(left_dry) | set(nothing), near=near)
+            star, note = None, []
+            pick = f.pop("pick_home", None)   # picked on the galaxy map (right-click a star): wins if it's still free
+            if pick:
+                changed = True
+                block = pa.taken(f, items).get(pick) or ("beyond the sector range" if far_from(starts)(pick) else None) \
+                    or ("warded by another player" if pick in inp["warded"] else None)
+                if block:
+                    await self.log("fleets", f"{f['name']}: {pick}, picked on the map, isn't free ({block}): choosing again", "warning")
+                else:
+                    star, note = pick, ["picked on the map"]
+            if not star:
+                star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, await self.commandable(devices, steady=True),
+                                       far=far_from(starts), dry_now=set(left_dry) | set(nothing), near=near)
             if star:
                 left_dry[home] = now_iso()   # no fleet picks it again for a while (Miner_3 went back and forth)
                 await self.db.kv_set(pa.DRY_KV, left_dry)
@@ -1705,6 +1716,12 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         xyz_all = await self.star_lookup("xyz")
         xyz_of = {**xyz_all, **{k: v for k, v in ((k, pa.xyz(p)) for k, p in extra.items()) if v}} if extra else xyz_all
         home = f.get("home") or ""
+        picks = [s_ for s_ in f.get("scout_pick") or [] if s_ not in exclude]
+        if picks:   # picked on the galaxy map (right-click a star): next, before anything the fleet would choose
+            f["scout_pick"] = picks[1:]
+            if not f["scout_pick"]:
+                f.pop("scout_pick")
+            return picks[0], ""
         if not xyz_of.get(home):
             return None, f"{home or 'its home'} has no position in the star catalog"
         scans = {r["star"]: r["data"] for r in await self.db.fetchall("SELECT star, data FROM systems")}

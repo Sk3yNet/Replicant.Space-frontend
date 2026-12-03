@@ -63,3 +63,27 @@ def test_carrier_loads_and_idle_carriers():
     assert movers[1]["load"]["riders"] == 1                  # R2 flies in the group itself; R1 rides in the hold
     assert "load" not in movers[2]
     assert transit.idle_carriers(devs, {"lg"}) == {"SOL": {"cargo_freighter": 1, "transport_drone": 1}}
+
+
+def test_star_actions_survey_and_mining_overrides(client):
+    eng = client.app.state.worker.automations
+    items = [{"id": "s1", "name": "Surveyor", "role": "explore", "home": "SOL", "auto_scout": True, "wants": {}},
+             {"id": "s2", "name": "Busy", "role": "explore", "home": "SOL", "wants": {},
+              "mission": {"status": "running", "idx": 0, "targets": ["ALPHA", "BETA"], "log": []}},
+             {"id": "m1", "name": "Miner", "role": "mining", "home": "SOL", "auto_relocate": True, "station": True, "wants": {}}]
+    client.portal.call(eng.save_fleets, items)
+    page = client.get("/map/actions?star=SOL", headers=H).text
+    assert "survey next" in page and "connect with relays" in page
+    star = next(s for s in client.portal.call(client.app.state.db.kv_get, "stars", {})["stars"] if s["designation"] != "SOL")["designation"]
+    r = client.post("/map/actions", data={"action": "survey", "star": star, "fleet": "s1"}, headers=HX).text
+    assert "next run" in r
+    r = client.post("/map/actions", data={"action": "survey", "star": star, "fleet": "s2"}, headers=HX).text
+    assert "after the system" in r
+    r = client.post("/map/actions", data={"action": "mine_next", "star": star, "fleet": "m1"}, headers=HX).text
+    assert "runs dry" in r
+    f = {x["id"]: x for x in client.portal.call(eng.fleets)}
+    assert f["s1"]["scout_pick"] == [star] and f["s2"]["mission"]["targets"] == ["ALPHA", star, "BETA"]
+    assert f["m1"]["pick_home"] == star
+    nxt, _ = client.portal.call(eng.scout_next, f["s1"], list(f.values()), [])
+    assert nxt == star and "scout_pick" not in f["s1"]
+    assert "not in the star catalog" in client.post("/map/actions", data={"action": "relays", "star": "NOPE", "fleet": ""}, headers=HX).text
