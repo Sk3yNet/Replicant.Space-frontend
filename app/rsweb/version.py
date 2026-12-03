@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.597.2"
+VERSION = "1.598.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.598.0", "2026-12-03", "Shop: a stockpile kept at Riker's shop (SOL-3-1), so buying there only takes a replicant sent over. Each resource's target is its floor (editable, 500 of each by default, rares 0) or what 3 of each of today's listings cost, whichever is more; logistics tops it up like hub upkeep, keeps it reserved and never returns or consolidates it. Card above Other traders, with an on/off switch."),
     ("1.597.2", "2026-12-03", "Impact warning notices name the body the object strikes, not the game's envelope location (often another system: FALQUORYX-1-L4 for a strike on KELMONENT-1), say the warned devices are at risk, and show the impact time in the app's time zone (e.g. Dec 3, 2:33 PM EST) instead of raw ISO. Object detected notices show the ETA the same way."),
     ("1.597.1", "2026-12-03", "The fleet card's Merge box now shows when a single fleet is opened (Fleet details › one fleet listed only that fleet, so there was nothing to merge into). TWAFFY-OBJ-1 confirmed as the TWAFFY end of the gate (Joe)."),
     ("1.597.0", "2026-12-03", "The DELTA–TWAFFY wormhole goes both ways (Kepler, Dec 3): automated trips now take the gate in either direction, and every planner (logistics reach and carrier choice, hub balance, supply range, print sharing) measures distance through it, plus 300 ly so carriers in the request's own region come first. Delta work is no longer cut off by the sector range. Old sector-range refusals on gate legs are measured again. New Merge button on a fleet card moves its members into another fleet of the same role and adds up the loadouts (Joe: one logistics fleet)."),

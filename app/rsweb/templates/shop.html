@@ -122,6 +122,24 @@
   — ideally in a system with an FTL relay so it's listed — and it shows up here.</p></div>
 {% endfor %}
 
+{% set sp = stockpile %}<div class="card" id="shop-stockpile">
+  <h2 style="margin:0 0 4px">Stockpile at Riker's shop <span class="small muted">{{ sp.location }} · {{ 'kept topped up by logistics' if sp.cfg.on else 'off' }}</span></h2>
+  <p class="small muted" style="margin:0 0 6px">Resources kept at Riker's shop so buying only takes a replicant sent there. Each resource's target is
+    its floor or what {{ sp.cfg.units }} of each of today's listings cost, whichever is more{% if sp.known %} (listing read {{ sp.read_at | ago if sp.read_at else 'never' }}){% else %}; his listing hasn't been read yet{% endif %}.
+    The pile is reserved: logistics never takes from it for anything else, and approved trades there pay from it.</p>
+  <form hx-post="/shop/stockpile" hx-target="next .sp-r">
+    <table class="small"><tr><th>Resource</th><th>Floor</th><th>Listings</th><th>Target</th><th>Here</th></tr>
+    {% for r in sp.rows %}<tr><td>{{ r.resource }}</td>
+      <td>{% if r.resource in resources %}<input name="floor_{{ r.resource }}" type="number" min="0" step="1" value="{{ r.floor }}" style="width:7em">{% else %}–{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(r.listings) if r.listings else '–' }}</td><td class="num"><b>{{ '{:,}'.format(r.target) if r.target else '–' }}</b></td>
+      <td class="num{% if r.target and r.here < r.target %} warn{% endif %}">{{ '{:,}'.format(r.here) }}</td></tr>{% endfor %}
+    </table>
+    <div class="row" style="margin-top:6px"><label class="small"><input type="checkbox" name="on" value="1" {{ 'checked' if sp.cfg.on }}> Keep it topped up</label>
+      <label class="small">Cover <input name="units" type="number" min="0" max="50" value="{{ sp.cfg.units }}" style="width:4em"> of each listing</label>
+      <button class="small">Save</button><span class="sp-r"></span></div>
+  </form>
+</div>
+
 <div class="card">
   <div class="row between"><h2 style="margin:0">Other traders</h2>
     <button class="small ghost" hx-post="/fleets/traders" hx-target="next .tr-r" hx-indicator="this">Refresh traders</button><span class="tr-r"></span></div>

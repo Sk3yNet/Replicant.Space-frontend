@@ -200,7 +200,7 @@ async def _read_trades(request: Request, code: str) -> None:
 
 @router.get("/shop", response_class=HTMLResponse)
 async def shop_page(request: Request, user: str = Depends(current_user)):
-    from . import shop as sh
+    from . import shop as sh, shopstock as ss
     traders = await sh.known_traders(request.app.state.db)
     st = await load_state(request)
     types = sorted({d.get("device_type") for d in st["devices"] if d.get("device_type")})
@@ -260,7 +260,26 @@ async def shop_page(request: Request, user: str = Depends(current_user)):
                       listing_wanted=await request.app.state.db.kv_get(sh.LISTING_KV, {}) or {},
                       trade_ok=await request.app.state.db.kv_get("trade_approvals", {}) or {},
                       resources=sh.RESOURCES, describe=sh.describe_side, trade_side=sh.describe_side, device_types=types,
-                      mine=set(st["replicants"]))
+                      mine=set(st["replicants"]),
+                      stockpile=ss.view(ss.settings(await request.app.state.db.kv_get(ss.KV, {})), traders,
+                                        {i.get("location"): i.get("items") or {} for i in st["inventory"]}))
+
+
+@router.post("/shop/stockpile", response_class=HTMLResponse)
+async def shop_stockpile(request: Request, user: str = Depends(current_user)):
+    """The stockpile kept at Riker's shop (shopstock.py): on/off, a floor per resource and the listing units."""
+    from . import shopstock as ss
+    db = request.app.state.db
+    form = await request.form()
+    cfg = ss.settings({"on": form.get("on") == "1", "units": form.get("units"),
+                       "floor": {r: form.get(f"floor_{r}") for r in ss.RESOURCES}})
+    await db.kv_set(ss.KV, cfg)
+    if not cfg["on"]:
+        return HTMLResponse('<div class="result ok">Saved: the stockpile is off. What is there stays until logistics '
+                            'returns it.</div>')
+    floor = ", ".join(f"{q:,} {r}" for r, q in cfg["floor"].items()) or "none"
+    return HTMLResponse(f'<div class="result ok">Saved: floor {html.escape(floor)}; plus {cfg["units"]} of each '
+                        f'listing. Logistics tops it up on its next pass. Reload to see the new targets.</div>')
 
 
 @router.post("/shop/rollcall", response_class=HTMLResponse)

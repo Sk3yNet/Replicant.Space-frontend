@@ -941,6 +941,10 @@ Account and per-replicant reputation, known species. **Bulk profile import**: pa
   first) or every N hours. The active relay at the trade post posts it (`message` command on the relay: no location
   shown) unless you pick another relay or a replicant (BobNet shows a replicant's star). A shop's own Announcement
   goes out from a replicant's location, so leave it empty.
+- *Stockpile at Riker's shop* (above Other traders, 1.598.0): resources kept at his shop's location (SOL-3-1) so that
+  buying only takes a replicant sent there. Each resource's target is its floor (editable, 500 of each by default, rares
+  0) or what N of each of today's listings cost (default 3), whichever is more. Logistics tops the pile up like hub
+  upkeep (upkeep lane): it is reserved, never returned or consolidated, and approved trades there pay from it.
 - *Sold* (below the roll call): how many of each device your trade AMIs sold, with the last sale and the resources
   received, counted from every saved seller-side `trade.completed` event (so sales from before 1.550.0 count too).
 - A trade post keeps one listing per device type: a second listing of a type (left over from the 1.529.0 consolidation)

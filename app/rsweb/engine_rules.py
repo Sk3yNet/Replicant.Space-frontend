@@ -268,6 +268,8 @@ class MiningRulesMixin:
         bps = {b["device_type"]: b for b in normalize_blueprints(await self.db.kv_get("blueprints", []))}
         protected = {e.get("location") for e in (await gev.load(self.db)).values() if e.get("status") == "open" and e.get("location")}
         protected |= {d.get("location") for d in devices if d.get("device_type") == "system_hub" and d.get("location")}   # its upkeep
+        from . import shop as sh_, shopstock as ss   # the stockpile kept at Riker's shop
+        protected |= {r["location"] for r in ss.rows(ss.settings(await self.db.kv_get(ss.KV, {})), await sh_.known_traders(self.db))}
         handed = set(await self.db.kv_get("logistics_ami", {}) or {})   # given a delivery by the logistics service: busy
         return co.plan(devices, inv, bps, self.busy_devices(await self.jobs()) | handed, protected, float(cfg.get("min_amount") or 100))
 
