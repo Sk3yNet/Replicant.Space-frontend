@@ -210,12 +210,10 @@ def _body_order(loc: str) -> tuple:
 
 
 def _dist(a: str, b: str, pos: dict[str, Any]) -> float:
-    if a == b:
-        return 0.0
-    pa, pb = pos.get(a) or {}, pos.get(b) or {}
-    if not pa or not pb:
-        return 1e9
-    return math.dist([float(pa.get(k) or 0) for k in "xyz"], [float(pb.get(k) or 0) for k in "xyz"])
+    """Light years between two systems as planners count them: through a wormhole gate when shorter, plus a penalty
+    so same-region carriers come first (wormhole.route_ly, 2026-12-03); 1e9 for a star off the catalog."""
+    from .wormhole import route_ly
+    return route_ly(a, b, pos)
 
 
 def in_reach(a: str, b: str, pos: dict[str, Any], reach: float) -> bool:

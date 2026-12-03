@@ -1086,9 +1086,12 @@ yield quota. The built-in *Mining Rush: spread out* order uses them.
 **Sector range**: any automated trip longer than a day at the game's surge pace (or of unknown length: the game's
 preview measures stars the catalog lacks) is never sent (Joe 2026-11-14; it waited for a Confirm before). Its job stops
 with a warning and the leg is remembered for a week (6 h when its length was unknown), so no planner starts that trip
-again. Trips you start yourself go as they are. A trip leaving the Delta sector is measured through the DELTA wormhole gate
-(DELTA-OBJ-2, one way to TWAFFY, 2026-11-17): the job runner and the travel previews put the gate in `via` when the
-game's preview says it's faster.
+again. Trips you start yourself go as they are. A trip between the Delta sector and the rest is measured through the
+wormhole gate (DELTA-OBJ-2 to TWAFFY since 2026-11-17, and TWAFFY-OBJ-1 back to DELTA since 2026-12-03): the job runner
+and the travel previews put the gate in `via` when the game's preview says it's faster, for automated trips too. Every
+planner (logistics reach and carrier choice, hub balance, supply range, print sharing) counts a gate route as its length
+plus 300 ly, so carriers in a request's own region come first. A fleet's card can **Merge** it into another fleet of
+the same role: members move over, the loadouts add up, and the merged fleet is deleted.
 
 **Performance** (Diagnostics): pages slowest on average, the slowest requests with their queries, game API calls,
 engine lock waits and saved values decoded; engine stage timings and lock holds; **Saved values written** (MB per key

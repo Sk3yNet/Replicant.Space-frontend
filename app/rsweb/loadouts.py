@@ -249,12 +249,8 @@ def template(cfg: dict, tid: str | None) -> dict | None:
 
 
 def _dist(a: str, b: str, pos: dict[str, dict]) -> float:
-    if a == b:
-        return 0.0
-    pa, pb = pos.get(a), pos.get(b)
-    if not pa or not pb:
-        return 1e9
-    return math.dist([pa.get(k, 0) for k in "xyz"], [pb.get(k, 0) for k in "xyz"])
+    from .wormhole import route_ly   # through a wormhole gate when shorter (2026-12-03)
+    return route_ly(a, b, pos)
 
 
 def _idle(d: dict) -> bool:

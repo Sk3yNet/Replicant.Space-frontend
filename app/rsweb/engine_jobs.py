@@ -1042,7 +1042,7 @@ class JobsMixin:
 
     async def trip_via(self, device: str, dest: str, hand: bool = False) -> list[str]:
         """The waypoints the job runner would give `device`'s trip to `dest` (surge hops, a hub, the off-ramp). Nothing
-        is logged. Only a trip sent by hand (hand=True: a replicant's travel form) may take a wormhole gate."""
+        is logged."""
         return (await self.trip_plan(device, dest, hand))[0]
 
     async def trip_plan(self, device: str, dest: str, hand: bool = False) -> tuple[list[str], str | None]:
@@ -1339,7 +1339,7 @@ class JobsMixin:
         return False
 
     async def _gate_via(self, st: dict, job: dict) -> None:
-        """A device's trip that a wormhole gate shortens (wormhole.py: DELTA-OBJ-2 → TWAFFY, one way, owner 2026-11-17)
+        """A device's trip that a wormhole gate shortens (wormhole.py: DELTA-OBJ-2 ⇄ TWAFFY, both ways since 2026-12-03)
         goes through it: the gate location becomes the trip's `via` (its star first when the trip starts in another
         system) when the game's preview says that's faster than its own route. Set once, before the trip is first sent;
         previews that fail leave it alone."""
@@ -1347,11 +1347,8 @@ class JobsMixin:
         from . import wormhole
         body = st.get("body") or {}
         path = str(st.get("path") or "")
-        # one way: only a trip a person orders takes the gate (owner 2026-11-19: a new season rescan sent Delta
-        # Logistics' 6AA05D44 through it to CENIX, about 10 days from home). Automated trips go the long way, which the
-        # sector range then refuses.
-        if not (job.get("hand") or st.get("allow_gate") or (job.get("meta") or {}).get("by")):
-            return
+        # every trip may take it since the way back opened (2026-12-03, Kepler: "Bidirectional corridor established");
+        # while it was one way only trips a person ordered did (owner 2026-11-19)
         if (st.get("gate_checked") or "via" in body or body.get("dry_run") or (job.get("meta") or {}).get("sim")):
             return
         code = await self._trip_device(st)
@@ -1634,6 +1631,8 @@ class JobsMixin:
         if not far:
             return None
         reps = await self.db.kv_get("replicants", {}) or {}
+        from . import wormhole
+        pos = await self.star_lookup("pos")
         week = _now() - timedelta(days=7)
         seen: dict[str, str] = {}
         for st in trips:
@@ -1649,8 +1648,8 @@ class JobsMixin:
             if not here or not there or here == there:
                 continue
             e = far.get(f"{here}>{there}")
-            if e is None:
-                continue
+            if e is None or wormhole.stale_far(f"{here}>{there}", e, pos):
+                continue   # a refusal from before the gate that now shortens the leg opened: measured again
             e = e if isinstance(e, dict) else {"at": e, "h": 0}
             at = _ts(e.get("at"))
             if at and at > (week if e.get("h") is not None else _now() - timedelta(hours=6)):

@@ -877,13 +877,8 @@ def beyond_reach(a: str, b: str, pos: dict, reach: float) -> bool:
 
 
 def _dist(a: str, b: str, pos: dict) -> float:
-    import math
-    if a == b:
-        return 0.0
-    pa, pb = pos.get(a) or {}, pos.get(b) or {}
-    if not pa or not pb:
-        return 1e9
-    return math.dist([pa.get(k, 0) for k in "xyz"], [pb.get(k, 0) for k in "xyz"])
+    from .wormhole import route_ly   # through a wormhole gate when shorter (2026-12-03)
+    return route_ly(a, b, pos)
 
 
 def gather_plan(fleet: dict, devices: list[dict], stars: dict, busy: set[str], reach: float = 0.0) -> dict:
@@ -1699,10 +1694,7 @@ def resolve_supply(fleets: list[dict], pos: dict[str, dict]) -> None:
     import math
 
     def dist(a: str, b: str) -> float:
-        pa, pb = pos.get(a) or {}, pos.get(b) or {}
-        if not pa or not pb:
-            return 1e9
-        return math.dist([float(pa.get(k) or 0) for k in "xyz"], [float(pb.get(k) or 0) for k in "xyz"])
+        return _dist(a, b, pos)
     dests = destinations(fleets)
     for f in fleets:
         if f.get("materials") != "supply":

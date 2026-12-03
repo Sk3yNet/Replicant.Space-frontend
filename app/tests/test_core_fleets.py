@@ -1387,6 +1387,32 @@ def test_deleting_a_fleet_untags_its_devices(client):
     assert bodies == {"/devices/G1": [f"fleet:{fid}"], "/devices/G2": [f"to:{fid}"]}
 
 
+def test_merging_a_fleet_moves_its_members_and_loadout(client):
+    """Joe 2026-12-03: the TWAFFY gate goes both ways, so the two logistics fleets become one."""
+    db, eng = client.app.state.db, client.app.state.worker.automations
+    for n in ("Main", "Side"):
+        client.post("/fleets", data={"name": n, "role": "logistics", "home": "SOL"}, headers=HX)
+    fs = {f["name"]: f for f in client.portal.call(eng.fleets)}
+    main, side = fs["Main"]["id"], fs["Side"]["id"]
+    items = client.portal.call(eng.fleets)
+    for f in items:
+        f["wants"] = {"surge_plate": 2} if f["id"] in (main, side) else f.get("wants")
+    client.portal.call(eng.save_fleets, items)
+    devs = client.portal.call(db.kv_get, "devices")
+    devs += [{"device_code": "M1", "device_type": "surge_plate", "location": "SOL-3", "status": "idle", "tags": [f"fleet:{side}"]},
+             {"device_code": "M2", "device_type": "surge_plate", "location": "SOL-3", "status": "idle", "tags": [f"to:{side}"]}]
+    client.portal.call(db.kv_set, "devices", devs)
+    client.post(f"/fleets/{side}/edit", data={"merge_into": main}, headers=HX)   # Save with a target picked: no merge
+    assert any(f["id"] == side for f in client.portal.call(eng.fleets))
+    client.post(f"/fleets/{side}/edit", data={"merge": "1", "merge_into": main}, headers=HX)
+    fs = {f["id"]: f for f in client.portal.call(eng.fleets)}
+    assert side not in fs and fs[main]["wants"]["surge_plate"] == 4
+    job = next(j for j in client.portal.call(eng.jobs) if "merged" in j["title"])
+    cfg = {s["path"]: s["body"]["configuration"] for s in job["steps"]}
+    assert cfg == {"/devices/M1": {"remove_tags": [f"fleet:{side}"], "add_tags": [f"fleet:{main}"]},
+                   "/devices/M2": {"remove_tags": [f"to:{side}"]}}
+
+
 
 @pytest.mark.parametrize("obs_type", ["galactic_observatory", "parallax_array"])
 def test_prospector_fleet_tours_one_prospect_per_star(client, monkeypatch, obs_type):

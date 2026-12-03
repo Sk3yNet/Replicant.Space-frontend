@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.596.0"
+VERSION = "1.597.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.597.0", "2026-12-03", "The DELTA–TWAFFY wormhole goes both ways (Kepler, Dec 3): automated trips now take the gate in either direction, and every planner (logistics reach and carrier choice, hub balance, supply range, print sharing) measures distance through it, plus 300 ly so carriers in the request's own region come first. Delta work is no longer cut off by the sector range. Old sector-range refusals on gate legs are measured again. New Merge button on a fleet card moves its members into another fleet of the same role and adds up the loadouts (Joe: one logistics fleet). The TWAFFY end is assumed at TWAFFY-OBJ-1; the game's preview decides."),
     ("1.596.0", "2026-12-03", "Fewer needless notifications (Joe). An automated job stopped by the game's own fault (Internal server error, bad gateway) arrives already read: its rule plans it again, and these were 169 of 311 warnings in a day. The game's \"Event completed: …\" messages raise no notice of their own (the contract's event already has one). A fleet's \"move still missing\" warning comes only when a member has nothing bringing it, not while they're all in a job, moving or riding a logistics carrier. Devices that can't be evacuated from one place for one reason share one error instead of one each."),
     ("1.595.0", "2026-12-03", "Notification pile-up (Joe): an automated job's \"finished\" notice now arrives already read (listed under all, no toast); 469 of the last 500 unread notices were these, about 130 an hour. Jobs you start yourself (command chains) still arrive unread. Errors, warnings and failures are unchanged."),
     ("1.594.0", "2026-12-03", "Galaxy map: right-click (or long-press) a star for actions there (Joe: manual tasks and overrides of what automations pick). Survey next: a survey fleet on a run goes there after the system it's in, an idle auto-scout fleet takes it first on its next run, an idle fleet without auto-scout leaves now. Next home when dry: a mining fleet with auto relocate moves there instead of its own pick (a planned move switches there). Make home now, connect with relays (a relay target), and send the toolbar's replicant there (after a Confirm). Measuring: measure from here, then right-click a second star."),

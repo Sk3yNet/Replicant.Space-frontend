@@ -518,18 +518,32 @@ async def fleets_edit(request: Request, fid: str, user: str = Depends(current_us
     f = next((x for x in items if x["id"] == fid), None)
     if not f:
         return HTMLResponse("", status_code=404)
-    if form.get("delete") == "1":
+    into = form.get("merge") == "1" and next((x for x in items if x["id"] == form.get("merge_into") and x["id"] != fid and x.get("role") == f.get("role")), None)
+    if form.get("delete") == "1" or into:
         items = [x for x in items if x["id"] != fid]
-        # its devices drop the fleet's tag (and any to:<fleet> sending one to it): they're fleetless, free to be used again
+        if into:   # the loadout adds up, so no merged member is let go as surplus
+            w = into.setdefault("wants", {})
+            for t, n in (f.get("wants") or {}).items():
+                w[t] = int(w.get(t) or 0) + int(n or 0)
+        # its devices drop the fleet's tag (and any to:<fleet> sending one to it): they're fleetless, free to be used
+        # again; merged (Joe 2026-12-03: the two logistics fleets once the TWAFFY gate went two-way) they join `into`
         tag, to_fleet = fl.fleet_tag(fid), "to:" + re.sub(r"[^a-z0-9\-_:.]", "", fid.lower())[:29]
-        steps = [auto.step(f"{d['device_code']} leaves {f['name']} (fleet deleted)", f"/devices/{d['device_code']}",
-                           {"configuration": {"remove_tags": [t for t in (tag, to_fleet) if t in (d.get("tags") or [])]}},
-                           method="PATCH")
-                 for d in (await load_state(request))["devices"] if {tag, to_fleet} & set(d.get("tags") or [])]
+        steps = []
+        for d in (await load_state(request))["devices"]:
+            had = {tag, to_fleet} & set(d.get("tags") or [])
+            if not had:
+                continue
+            cfg = {"remove_tags": sorted(had)}
+            if into and tag in had and fl.fleet_tag(into["id"]) not in (d.get("tags") or []):
+                cfg["add_tags"] = [fl.fleet_tag(into["id"])]
+            steps.append(auto.step(f"{d['device_code']} " + (f"moves to {into['name']} (fleets merged)" if into
+                                                             else f"leaves {f['name']} (fleet deleted)"),
+                                   f"/devices/{d['device_code']}", {"configuration": cfg}, method="PATCH"))
         if steps:
             async with eng.lock:
-                await eng.create_job("fleets", f"fleet {f['name']} deleted: {len(steps)} device(s) untagged", None, steps,
-                                     {"devices": []}, force=True)
+                await eng.create_job("fleets", (f"fleet {f['name']} merged into {into['name']}: {len(steps)} device(s) moved"
+                                                if into else f"fleet {f['name']} deleted: {len(steps)} device(s) untagged"),
+                                     None, steps, {"devices": []}, force=True)
     else:
         new_name = (form.get("name") or f["name"]).strip()
         if new_name != f["name"]:
