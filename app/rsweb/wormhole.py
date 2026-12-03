@@ -18,8 +18,7 @@ from typing import Any
 
 from .pathing import xyz
 
-# (gate star, gate location, the star it leads to). The TWAFFY end's location is a guess (TWAFFY-OBJ-1, unverified
-# live 2026-12-03): the game's preview decides, so a wrong one only means the gate isn't used from that side.
+# (gate star, gate location, the star it leads to). The TWAFFY end is TWAFFY-OBJ-1 (Joe 2026-12-03).
 GATES: tuple[tuple[str, str, str], ...] = (("DELTA", "DELTA-OBJ-2", "TWAFFY"), ("TWAFFY", "TWAFFY-OBJ-1", "DELTA"))
 # when each gate opened: sector-range refusals before this were measured without it
 OPENED = {"DELTA-OBJ-2": "2026-11-17T07:08:42+00:00", "TWAFFY-OBJ-1": "2026-12-03T08:25:26+00:00"}

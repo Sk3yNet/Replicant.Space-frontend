@@ -1402,6 +1402,8 @@ def test_merging_a_fleet_moves_its_members_and_loadout(client):
     devs += [{"device_code": "M1", "device_type": "surge_plate", "location": "SOL-3", "status": "idle", "tags": [f"fleet:{side}"]},
              {"device_code": "M2", "device_type": "surge_plate", "location": "SOL-3", "status": "idle", "tags": [f"to:{side}"]}]
     client.portal.call(db.kv_set, "devices", devs)
+    page = client.get(f"/fleets/details?fleet={side}", headers=HX).text   # one fleet opened: its card still offers the others
+    assert 'name="merge_into"' in page and f'value="{main}"' in page
     client.post(f"/fleets/{side}/edit", data={"merge_into": main}, headers=HX)   # Save with a target picked: no merge
     assert any(f["id"] == side for f in client.portal.call(eng.fleets))
     client.post(f"/fleets/{side}/edit", data={"merge": "1", "merge_into": main}, headers=HX)

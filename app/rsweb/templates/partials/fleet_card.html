@@ -93,7 +93,7 @@
           {% elif r.rows | selectattr('short') | list %}<button type="button" class="small" hx-post="/fleets/{{ f.id }}/fill" hx-target="#fp-{{ f.id }}" title="Take idle spares of the missing types, nearest first">Fill from spares</button>
             <button type="button" class="small" hx-post="/fleets/{{ f.id }}/print" hx-target="#fp-{{ f.id }}" title="Take idle spares first, then print what they can't cover">Print what's missing</button>{% endif %}
           <button class="small ghost" name="delete" value="1" hx-confirm="Delete fleet {{ f.name }}? Its devices lose the fleet's tag and become fleetless.">Delete</button>
-          {% set mates = (fleets or []) | selectattr('role', 'equalto', f.role) | rejectattr('id', 'equalto', f.id) | list %}
+          {% set mates = (index or fleets or []) | selectattr('role', 'equalto', f.role) | rejectattr('id', 'equalto', f.id) | list %}
           {% if mates %}<select name="merge_into" title="Merge: every member joins the chosen fleet and this fleet is deleted"><option value="">merge into…</option>{% for x in mates %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select>
           <button class="small ghost" name="merge" value="1" hx-confirm="Merge fleet {{ f.name }} into the chosen fleet? Its members join that fleet and this fleet is deleted.">Merge</button>{% endif %}
         </div>
