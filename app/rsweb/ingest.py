@@ -773,6 +773,12 @@ class Worker:
             # 1.473.0: the event says where it is now: put that on the cached device (unconfirmed until the next
             # device list) instead of one game read per arrival (up to 3 a minute with fleets on the move)
             self._spawn(self.note_arrival(ev))
+        if ev.get("event") in ("device.attached", "device.detached") and isinstance(ev.get("payload"), dict):
+            # the carrier picked something up or let it go: on the cached list now, not at the next device list
+            # (live 2026-12-02: 1654373C detached its nine riders at FOMARNON at 23:15, the list still showed them
+            # aboard, and the fleet pass sent the same nine detaches at 23:17 and 23:19)
+            self._spawn(self.note_tow(ev.get("device_code"), ev["payload"].get("target_code"),
+                                      ev["event"] == "device.attached", ev.get("location")))
         if not watch:
             return
         for c in [c for c, t in watch.items() if t < now]:
@@ -805,6 +811,34 @@ class Worker:
                 if str(d.get("status") or "").lower().startswith(self.MOVING):
                     ch["status"] = "idle"
                 await self.db.kv_patch_rows("devices", [ch])
+                hit = True
+        if hit:
+            self.hub.publish("state", "devices")
+
+    async def note_tow(self, carrier: str | None, cargo: str | None, on: bool, loc: str | None = None) -> None:
+        """An attach (on) or detach that went through, put on the cached list for both devices, marked _unconfirmed
+        like a command's answer: the cargo hangs on the carrier with no location of its own, or stands loose where the
+        carrier is; the carrier's attached_devices gains or loses it."""
+        if not carrier or not cargo:
+            return
+        mark = {"at": now_iso(), "t": time.time(), "what": "attached" if on else "detached"}
+        hit = False
+        async with self.devices_lock:
+            car = await self.db.kv_row("devices", carrier)
+            item = await self.db.kv_row("devices", cargo)
+            rows = []
+            if item is not None:
+                here = loc or (car or {}).get("location") or item.get("location")
+                rows.append({"device_code": cargo, "attached_to_device_code": carrier if on else None,
+                             "location": None if on else here, "_unconfirmed": mark})
+            if car is not None:
+                towed = [x for x in car.get("attached_devices") or []
+                         if (x.get("device_code") if isinstance(x, dict) else x) != cargo]
+                if on:
+                    towed.append({"device_code": cargo, "device_type": (item or {}).get("device_type")})
+                rows.append({"device_code": carrier, "attached_devices": towed, "_unconfirmed": mark})
+            if rows:
+                await self.db.kv_patch_rows("devices", rows)
                 hit = True
         if hit:
             self.hub.publish("state", "devices")

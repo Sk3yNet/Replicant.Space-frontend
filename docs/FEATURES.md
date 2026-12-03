@@ -1176,6 +1176,8 @@ E.g. ~500 ly from the home sector to the Sol zone.
   Since 1.589.0 a run of detaches reads the carrier once and skips devices it already let go of, a trip retried after
   "already in motion" whose device stands idle at the destination isn't sent again, refusals while travelling or
   scanning are retried every 5 minutes, and information beacons out of comms range wait for coverage.
+  Since 1.590.0 attaches and detaches go on the cached device list as they happen (job answers and the game's
+  device.attached / device.detached events), so the next pass never plans from riders a carrier already let go.
 - **Tag changes for lost devices** (1.586.0): a tag change the game answers "Device not found" (a device a contract used
   up) is skipped quietly and doesn't stop the job; contract leftovers the game no longer lists aren't released at all.
 - **Attach on a stale location** (1.585.0): an attach or stow the game refuses "not at the same location" reads both

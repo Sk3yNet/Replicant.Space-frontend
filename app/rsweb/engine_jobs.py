@@ -577,6 +577,12 @@ class JobsMixin:
                 await self.note_entry_point(st["scan_star"], resp.get("entry_point"))
             if ok and job["rule"] == "chain" and self.worker:   # a chain you started: its devices refreshed right away
                 self.worker.after_order(st["path"], st["body"], resp)
+            elif (ok and self.worker and st.get("method") == "POST" and str(st.get("path") or "").startswith("/devices/")
+                  and (st.get("body") or {}).get("command") in ("attach", "detach") and (st.get("body") or {}).get("device")
+                  and not (job.get("meta") or {}).get("sim")):
+                # on the cached list now, so the next pass doesn't plan from a carrier that still shows its old riders
+                await self.worker.note_tow(st["path"].split("/")[2], str(st["body"]["device"]),
+                                           st["body"]["command"] == "attach")
             if ok and isinstance(resp, dict):
                 # long trips: wait at least until the game's own ETA (+30 min) before giving up — this step, and the
                 # job's later waits for the same device (travel answers: arrives_at, or a route's time_seconds)

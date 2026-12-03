@@ -56,3 +56,19 @@ def test_detaches_of_devices_the_carrier_already_let_go_are_not_sent(client):
     assert len(gets) == 1
     assert [x[2] for x in sent if x[1] == "/devices/CAR00001"] == ["RG000003"]
     assert all("already let go" in s.get("note", "") for s in job["steps"][:2])
+
+
+def test_a_detach_is_on_the_cached_list_before_the_next_device_sync(client):
+    db = client.app.state.db
+    w = client.app.state.worker
+    rows = [{"device_code": "CAR00009", "location": "FOMARNON-8-L4", "attached_devices": [{"device_code": "SV000009"}]},
+            {"device_code": "SV000009", "location": None, "attached_to_device_code": "CAR00009"}]
+    client.portal.call(db.kv_patch_rows, "devices", rows)
+    client.portal.call(w.note_tow, "CAR00009", "SV000009", False, "FOMARNON-8-L4")
+    by = {d["device_code"]: d for d in client.portal.call(db.kv_get, "devices", [])}
+    assert by["SV000009"]["attached_to_device_code"] is None and by["SV000009"]["location"] == "FOMARNON-8-L4"
+    assert by["CAR00009"]["attached_devices"] == []
+    client.portal.call(w.note_tow, "CAR00009", "SV000009", True)
+    by = {d["device_code"]: d for d in client.portal.call(db.kv_get, "devices", [])}
+    assert by["SV000009"]["attached_to_device_code"] == "CAR00009" and by["SV000009"]["location"] is None
+    assert [x["device_code"] for x in by["CAR00009"]["attached_devices"]] == ["SV000009"]

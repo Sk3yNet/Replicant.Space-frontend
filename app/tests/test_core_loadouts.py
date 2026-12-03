@@ -1087,6 +1087,9 @@ def test_attach_already_attached(client):
         for on, carrier in (("CAR00001", "CAR00001"), ("CAR00001", "CAR00002"), ("CAR00003", "CAR00002"), (None, "CAR00002")):
             cached = client.portal.call(db.kv_get, "devices")
             next(d for d in cached if d["device_code"] == "OBS0000A")["attached_to_device_code"] = on
+            for d in cached:   # the last round's attach went on the cached list (1.590.0): start each round clean
+                if d["device_code"].startswith("CAR0000"):
+                    d.pop("attached_devices", None)
             client.portal.call(db.kv_set, "devices", cached)
             sent.clear()
             job = client.portal.call(eng.create_job, "fleets", "attach test", carrier,
