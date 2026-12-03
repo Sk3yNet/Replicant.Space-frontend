@@ -488,8 +488,11 @@ class JobsMixin:
                 job["finished_at"] = now_iso()
                 skipped = sum(1 for s in job["steps"] if s["status"] == "skipped")
                 await self._update(job)
+                # an automated job's "finished" is routine: born read (Joe 2026-12-03, 469 of 500 unread notices in 3.5 h
+                # were these); one you started yourself (a command chain, meta "by") still shows as unread
+                mine = job.get("rule") == "chain" or bool((job.get("meta") or {}).get("by"))
                 await self.log(job["rule"], f"finished: {job['title']}" + (f" ({skipped} step(s) skipped)" if skipped else ""),
-                               notify=True)
+                               notify=True, read=not mine)
                 if (job.get("meta") or {}).get("sim"):   # a run's clock runs fast: its next step now, not next tick
                     self.sim_kick()
                 return

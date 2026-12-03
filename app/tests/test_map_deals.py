@@ -87,3 +87,13 @@ def test_star_actions_survey_and_mining_overrides(client):
     nxt, _ = client.portal.call(eng.scout_next, f["s1"], list(f.values()), [])
     assert nxt == star and "scout_pick" not in f["s1"]
     assert "not in the star catalog" in client.post("/map/actions", data={"action": "relays", "star": "NOPE", "fleet": ""}, headers=HX).text
+
+
+def test_automated_job_finished_notice_is_born_read(client):
+    eng = client.app.state.worker.automations
+    db = client.app.state.db
+    from rsweb.automations import step
+    client.portal.call(eng.create_job, "loadouts", "auto thing", None, [step("look", "/devices", None, method="GET")], {}, True)
+    client.portal.call(eng.create_job, "chain", "my chain", None, [step("look", "/devices", None, method="GET")], {"by": "joe"}, True)
+    rows = {r["title"]: r["read"] for r in client.portal.call(db.fetchall, "SELECT title, read FROM notifications WHERE title LIKE '%finished:%'")}
+    assert rows.get("Automation: finished: auto thing") == 1 and rows.get("Automation: finished: my chain") == 0

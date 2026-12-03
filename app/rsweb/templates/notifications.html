@@ -15,7 +15,7 @@
   </div>
   <form class="row small" hx-post="/notifications/auto-read" hx-target="#notif-auto-res" hx-trigger="change" style="gap:8px;margin-bottom:8px">
     <span class="muted">Mark routine (info) notices read after</span>
-    <input type="number" name="hours" min="0" max="720" step="1" value="{{ read_hours | int }}" style="width:70px"> <span class="muted">h (0 = never; errors, warnings and mentions stay)</span>
+    <input type="number" name="hours" min="0" max="720" step="1" value="{{ read_hours | int }}" style="width:70px"> <span class="muted">h (0 = never; errors, warnings and mentions stay). Automated jobs' "finished" notices arrive read (under all); jobs you start yourself stay unread.</span>
     <span id="notif-auto-res"></span></form>
   <table id="notif-table">
     {% for n in rows %}

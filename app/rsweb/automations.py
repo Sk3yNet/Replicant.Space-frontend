@@ -95,7 +95,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         return {"evacuate": "/defence", "station_jobs": "/jobs", "simulation": "/simulations", "trail": "/trail",
                 "repeats": "/console", "logistics": "/fleets/logistics", "belt_viability": "/systems"}.get(rule, "/automations")
 
-    async def log(self, rule: str, text: str, level: str = "info", notify: bool = False, job: dict | None = None) -> None:
+    async def log(self, rule: str, text: str, level: str = "info", notify: bool = False, job: dict | None = None,
+                  read: bool = False) -> None:
         entries = await self.db.kv_get("automation_log", []) or []
         from .version import RUN_ID, VERSION
         entries.append({"at": now_iso(), "rule": rule, "level": level, "text": text, "v": VERSION, "run": RUN_ID})
@@ -106,9 +107,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             title = f"Automation: {text}"
             nlevel = severity({"level": level, "text": text})   # error / warning / info, like the log
             cur = await self.db.execute(
-                "INSERT INTO notifications(event_id, level, title, body, link, created_at) VALUES(?,?,?,?,?,?)",
-                (None, nlevel, title, None, link, now_iso()))
-            self.hub.publish("notify", {"id": cur.lastrowid, "level": nlevel, "title": title, "link": link})
+                "INSERT INTO notifications(event_id, level, title, body, link, created_at, read) VALUES(?,?,?,?,?,?,?)",
+                (None, nlevel, title, None, link, now_iso(), 1 if read else 0))
+            if not read:   # born read (routine): listed under all, no toast
+                self.hub.publish("notify", {"id": cur.lastrowid, "level": nlevel, "title": title, "link": link})
 
     # --- lifecycle ------------------------------------------------------------------------
     def start(self) -> None:

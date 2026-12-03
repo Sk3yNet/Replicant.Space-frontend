@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.594.0"
+VERSION = "1.595.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.595.0", "2026-12-03", "Notification pile-up (Joe): an automated job's \"finished\" notice now arrives already read (listed under all, no toast); 469 of the last 500 unread notices were these, about 130 an hour. Jobs you start yourself (command chains) still arrive unread. Errors, warnings and failures are unchanged."),
     ("1.594.0", "2026-12-03", "Galaxy map: right-click (or long-press) a star for actions there (Joe: manual tasks and overrides of what automations pick). Survey next: a survey fleet on a run goes there after the system it's in, an idle auto-scout fleet takes it first on its next run, an idle fleet without auto-scout leaves now. Next home when dry: a mining fleet with auto relocate moves there instead of its own pick (a planned move switches there). Make home now, connect with relays (a relay target), and send the toolbar's replicant there (after a Confirm). Measuring: measure from here, then right-click a second star."),
     ("1.593.0", "2026-12-03", "Galaxy map: carrier loads (Joe). Ships in transit that carry resources or devices are colored by load (green full, amber part-loaded, gray empty) and their label says what's aboard (500/500 silicates, 2 aboard); Lines › carrier loads turns it off (all violet again). Idle logistics carriers get a teal pallet badge (lower right, below the star) and the star's info counts them by type."),
     ("1.592.0", "2026-12-03", "Galaxy map: contracts and approved shop trades (Joe). A sheet badge (upper right, above the star) marks open contracts and two arrows (upper left) approved trades, colored by the worst state there: red held (the shop said it's closed), amber waiting (the last logistics pass couldn't serve it), blue on its way, green approved, gray not approved. The star's info lists each with its reason and a link to Contracts. Layers: Icons › contracts / trades, and Only systems with › contract or trade."),
