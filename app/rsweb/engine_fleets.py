@@ -587,7 +587,9 @@ class FleetsMixin:
             if des in trade_runs or (e and e.get("status") == "open" and (wanted(des) or des in running)):
                 continue
             tag = cs.contract_tag(des)
-            left = [d for d in devices if tag in (d.get("tags") or []) and d.get("device_code") not in busy]
+            # devices the game stopped listing (kept a while as unlisted) were used up by the contract: not released
+            left = [d for d in devices if tag in (d.get("tags") or []) and d.get("device_code") not in busy
+                    and not d.get("unlisted")]
             steps = [st for d in left for st in cs.release_steps(d, des)]
             if steps:
                 job = await self.create_job("contracts", f"contract {des}: {len(left)} leftover device(s) back to spare",

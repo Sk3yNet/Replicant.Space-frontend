@@ -48,5 +48,29 @@
     </form>
     <div id="profile-import-result"></div>
   </div>
+  <div class="card" id="new-replicant">
+    <h2>New replicant</h2>
+    <p class="muted small">Copies a replicant into an empty matrix at the same spot, in one go: the matrix is stowed into the
+      cradle first (if you pick one), then replicated; the carrier joins a fleet (losing its spare tag) and the new
+      replicant gets its profile. Commands go one by one; the first that fails stops the rest. Leave pronouns unset.</p>
+    {% if not newrep.empties %}<p class="muted small">No empty matrix right now (print a replicant matrix first).</p>{% endif %}
+    <form hx-post="/replicants/new" hx-target="#new-replicant-result" class="small" style="display:grid;gap:6px">
+      <label>Copy <select name="source"><option value="">replicant…</option>{% for x in newrep.sources %}
+        <option value="{{ x.code }}">{{ x.name }} · {{ x.code }} · {{ x.at or '?' }}</option>{% endfor %}</select></label>
+      <label>Into <select name="empty"><option value="">empty matrix…</option>{% for x in newrep.empties %}
+        <option value="{{ x.code }}">{{ x.code }} · {{ x.at or '?' }}{% if x["in"] %} (in {{ x["in"] }}){% endif %}</option>{% endfor %}</select></label>
+      <label>Cradle <select name="cradle"><option value="">none (already in one)</option>{% for x in newrep.cradles %}
+        <option value="{{ x.code }}">{{ x.code }} {{ (x.type or '') | replace('_', ' ') }} · {{ x.at or '?' }}{% if x.host %} (on {{ x.host }}){% endif %}</option>{% endfor %}</select></label>
+      <label>Fleet for the carrier <select name="fleet"><option value="">leave as is</option>{% for fid, fname in fleet_opts %}
+        <option value="{{ fid }}">{{ fname }}</option>{% endfor %}</select></label>
+      <label>Name <input name="name" maxlength="60" placeholder="SK3Y-First_Last" style="width:100%"></label>
+      <label>Description <textarea name="description" rows="2" maxlength="500" style="width:100%"></textarea></label>
+      <label>Plan <textarea name="plan" rows="2" maxlength="500" style="width:100%"></textarea></label>
+      <label>Project <textarea name="project" rows="3" maxlength="2000" style="width:100%"></textarea></label>
+      <label style="text-transform:none"><input type="checkbox" name="npc" value="1"> NPC (BobNet posts marked as NPC chatter)</label>
+      <div><button class="small" hx-confirm="Replicate now? This sends the commands to the game.">Replicate</button></div>
+    </form>
+    <div id="new-replicant-result"></div>
+  </div>
 </div>
 {% endblock %}

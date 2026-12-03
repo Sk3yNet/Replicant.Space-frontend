@@ -1355,8 +1355,17 @@ class OpsRules:
                                "set its deploy location again on the Info beacons page to retry", "alert", notify=True)
                 continue
             if step == "describe":
-                ok, _resp, err = await self.send("PATCH", f"/devices/{code}", ib.settings_body(t["text"]),
+                body = ib.settings_body(t["text"])
+                n = ib.request_bytes(body)
+                big = ib.too_big(n, await ib.sizes(self.db))
+                if big:
+                    t["stuck"] = big
+                    changed = True
+                    await self.log("info_beacons", f"information beacon {code} at {t.get('dest')}: {big}", "alert", notify=True)
+                    continue
+                ok, _resp, err = await self.send("PATCH", f"/devices/{code}", body,
                                                  f"info beacons: description of {code} at {t.get('dest')}")
+                await ib.learn_size(self.db, n, bool(ok), 413 if "too large" in str(err or "").lower() else None)
                 t["described"] = bool(ok)
             else:
                 ok, _resp, err = await self.send("POST", f"/devices/{code}", {"command": step},

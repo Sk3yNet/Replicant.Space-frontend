@@ -65,6 +65,46 @@ def comments(dev: dict | None) -> list[dict]:
     return out
 
 
+# The game's request size limit (idea 7, Joe 2026-12-02): live 2026-12-01 a 1,986-character description (The Mole)
+# answered "413 Request Entity Too Large" though it's under MAX_TEXT, while logs up to a 2,049-byte request went
+# through. The limit seems to be on the request, not the characters, so the app counts the request's bytes (as sent:
+# compact JSON, UTF-8), learns the largest accepted and smallest refused size, and warns before sending one too big.
+SIZE_KV = "info_beacon_sizes"          # {ok: largest accepted request, refused: smallest refused (413), at}
+SIZE_SEED = {"refused": 2091}          # The Mole, 2026-12-01
+
+
+def request_bytes(body: Any) -> int:
+    return len(json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+async def sizes(db) -> dict:
+    return {**SIZE_SEED, **(await db.kv_get(SIZE_KV, {}) or {})}
+
+
+async def learn_size(db, n: int, ok: bool, status: int | None = None) -> None:
+    """Note an answer to a description PATCH of `n` bytes: accepted, or refused as too large (413)."""
+    cur = await db.kv_get(SIZE_KV, {}) or {}
+    if ok and n > int(cur.get("ok") or 0):
+        cur["ok"] = n
+    elif not ok and status == 413 and n < int(cur.get("refused") or SIZE_SEED["refused"] + 1):
+        cur["refused"] = n
+    else:
+        return
+    cur["at"] = datetime.now(timezone.utc).isoformat(timespec="minutes")
+    await db.kv_set(SIZE_KV, cur)
+
+
+def too_big(n: int, s: dict) -> str | None:
+    """Why a request of n bytes would be refused, or None. Only refused sizes count: never more than the largest
+    one that went through."""
+    ref = int(s.get("refused") or 0)
+    if ref and n >= ref and n > int(s.get("ok") or 0):
+        return (f"This text makes a {n:,}-byte request; the game refused one of {ref:,} bytes as too large (413). "
+                f"Trim about {n - max(int(s.get('ok') or 0), ref - 1) :,} bytes (non-ASCII characters such as · — ▸ "
+                f"count 2–3 bytes, a line break 2).")
+    return None
+
+
 def settings_body(desc: str | None = None, allow: bool | None = None) -> dict:
     """The PATCH body; raises ValueError when the description is over the game's limit."""
     s: dict[str, Any] = {}

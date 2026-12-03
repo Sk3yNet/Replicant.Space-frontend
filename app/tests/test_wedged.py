@@ -126,3 +126,15 @@ def test_an_attach_refused_not_here_goes_to_the_device_or_holds_it(client):
     assert "T2 rides PL" in out
     assert client.portal.call(e.create_job, "loadouts", "again", "CA", [st2], {}) is None
     assert client.portal.call(e.create_job, "manual", "hand", "CA", [st2], {"by": "you"}) is not None
+
+
+def test_tag_changes_for_devices_the_game_lost_are_skipped_quietly(client):
+    # live 2026-12-02: contract leftovers "back to spare" stopped on "Device not found" (the contract used them up)
+    from rsweb import automations as au
+    e = eng(client)
+    steps = [au.step(f"Z{i} back to spare", f"/devices/ZZZZ000{i}", {"configuration": {"add_tags": ["spare"]}},
+                     method="PATCH") for i in range(4)]
+    job = client.portal.call(e.create_job, "contracts", "leftovers", None, steps, {})
+    job = next(j for j in client.portal.call(e.jobs) if j["id"] == job["id"])
+    assert job["status"] == "done", [s.get("error") for s in job["steps"]]
+    assert all(s["status"] == "skipped" and s.get("quiet") for s in job["steps"])

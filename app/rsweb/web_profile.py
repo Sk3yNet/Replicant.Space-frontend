@@ -249,6 +249,60 @@ def _unwrap(body, key: str):
     return body
 
 
+@router.post("/replicants/new", response_class=HTMLResponse)
+async def replicant_new(request: Request, user: str = Depends(current_user)):
+    """New replicant by hand (replicate.py): stow the empty matrix into the cradle, replicate, tag the carrier for its
+    fleet, write the profile. Each step is one command, sent in turn; the first that fails stops the rest."""
+    from . import fleets as fl
+    from . import replicate as rp
+    form = dict(await request.form())
+    st = await load_state(request)
+    plan, bad = rp.check(form, st["devices"], st["replicants"])
+    if bad:
+        return HTMLResponse(f'<div class="result err">{html.escape("; ".join(bad))}.</div>')
+    outs = []
+
+    async def go(method, path, body, label):
+        out = await call_action(request, user, method, path, body, label)
+        outs.append(out)
+        return out
+    emp, cra = plan["empty"], plan["cradle"]
+    if cra and emp.get("in") != cra["code"]:
+        if not (await go("POST", f"/devices/{emp['code']}", {"command": "stow", "target": cra["code"]},
+                         f"new replicant: stow {emp['code']} into {cra['code']}"))["ok"]:
+            return _new_result(outs)
+    out = await go("POST", f"/devices/{plan['source']['code']}", {"command": "replicate", "target": emp["code"]},
+                   f"new replicant: replicate {plan['source']['name']} into {emp['code']}")
+    if not out["ok"]:
+        return _new_result(outs)
+    resp = out.get("response") or {}
+    new = resp.get("new_replicant_code")
+    host = resp.get("host_device_code") or (cra or {}).get("code") or plan["host"]   # the device the matrix sits in
+    if plan["fleet"] and host:
+        d = next((x for x in st["devices"] if x.get("device_code") == host), {})
+        body = {"configuration": {"add_tags": [fl.fleet_tag(plan["fleet"])]}}
+        if "spare" in (d.get("tags") or []) or not d:
+            body["configuration"]["remove_tags"] = ["spare"]
+        await go("PATCH", f"/devices/{host}", body, f"new replicant: {host} joins fleet {plan['fleet']}")
+    if new and plan["profile"]:
+        out = await go("PATCH", f"/replicants/{new}", plan["profile"], f"new replicant {new}: profile ({', '.join(plan['profile'])})")
+        if out["ok"]:
+            db = request.app.state.db
+            reps = await db.kv_get("replicants", {}) or {}
+            reps.setdefault(new, {"replicant_code": new}).update(plan["profile"])
+            await db.kv_set("replicants", reps)
+    return _new_result(outs, new, resp.get("new_replicant_name"))
+
+
+def _new_result(outs: list[dict], new: str | None = None, name: str | None = None) -> HTMLResponse:
+    rows = "".join(f'<li class="{"" if o["ok"] else "err"}">{html.escape(o["label"])}: '
+                   f'{"done" if o["ok"] else html.escape(str(o.get("error") or o.get("status")))}</li>' for o in outs)
+    head = (f'<p>New replicant <a href="/replicants/{html.escape(new)}">{html.escape(name or new)}</a> ({html.escape(new)}).</p>'
+            if new else "")
+    ok = all(o["ok"] for o in outs)
+    return HTMLResponse(f'<div class="result{"" if ok else " err"}">{head}<ul class="small">{rows}</ul></div>')
+
+
 @router.get("/reputation", response_class=HTMLResponse)
 async def reputation_page(request: Request, refresh: int = 0, user: str = Depends(current_user)):
     """Account reputation, each replicant's, and the species you know — cached; ?refresh=1 asks the game again."""
@@ -266,5 +320,8 @@ async def reputation_page(request: Request, refresh: int = 0, user: str = Depend
                  "species": _unwrap(species, "species"), "species_err": e2, "replicants": per}
         await db.kv_set("reputation", cache)
     names = {c: r.get("name") or c for c, r in st["replicants"].items()}
+    from . import replicate as rp
+    fleets = sorted((f["id"], f.get("name") or f["id"]) for f in await request.app.state.worker.automations.fleets())
     return await page(request, user, "reputation.html", "reputation", c=cache, names=names,
-                      clan_tag=await db.kv_get("clan_tag", "") or "")
+                      clan_tag=await db.kv_get("clan_tag", "") or "", newrep=rp.options(st["devices"], st["replicants"]),
+                      fleet_opts=fleets)

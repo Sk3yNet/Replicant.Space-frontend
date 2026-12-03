@@ -48,7 +48,7 @@ async def card_ctx(request: Request, code: str, dev: dict | None = None) -> dict
              for h in [d.get("hosting_replicant") or {}] if h.get("replicant_code") and h["replicant_code"] not in here]
     return {"ib_code": code, "ib_dev": dev, "ib_mine": mine is not None, "ib_loc": loc, "ib_here": here,
             "ib_desc": ib.description(dev), "ib_comments": ib.comments(dev), "ib_comments_on": ib.comments_on(dev),
-            "ib_active": ib.active(dev), "ib_max": ib.MAX_TEXT, "ib_max_comments": ib.MAX_COMMENTS,
+            "ib_active": ib.active(dev), "ib_max": ib.MAX_TEXT, "ib_sizes": await ib.sizes(request.app.state.db), "ib_max_comments": ib.MAX_COMMENTS,
             "ib_deployed": bool(loc) and not (dev.get("stowed_in_device_code") or dev.get("attached_to_device_code"))
             and str(dev.get("status") or "") not in ("stowed", "compacted"),
             "ib_cmds": dev.get("available_commands") or (mine or {}).get("available_commands") or []}
@@ -189,8 +189,14 @@ async def info_beacon_settings(request: Request, code: str, description: str = F
         body = ib.settings_body(description, comments == "1")
     except ValueError as e:
         return await card(request, code, err=str(e))
-    return await card(request, code, await call_action(request, user, "PATCH", f"/devices/{code}", body,
-                                                       f"information beacon {code}: description"))
+    db = request.app.state.db
+    n = ib.request_bytes(body)
+    big = ib.too_big(n, await ib.sizes(db))
+    if big:
+        return await card(request, code, err=big)
+    out = await call_action(request, user, "PATCH", f"/devices/{code}", body, f"information beacon {code}: description")
+    await ib.learn_size(db, n, bool(out.get("ok")), out.get("status"))
+    return await card(request, code, out)
 
 
 @router.post("/info-beacons/{code}/switch", response_class=HTMLResponse)

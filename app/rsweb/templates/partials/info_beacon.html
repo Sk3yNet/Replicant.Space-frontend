@@ -9,8 +9,19 @@
   {% if ib_mine %}
   <form hx-post="/info-beacons/{{ ib_code }}/settings" hx-target="#ib-{{ ib_code }}" hx-swap="outerHTML">
     <label class="small" style="text-transform:none">Description <span class="muted">· shown in system scans of {{ (ib_loc or '?').split('-')[0] }}</span></label>
-    <textarea name="description" rows="6" maxlength="{{ ib_max }}" style="width:100%"
-      oninput="this.nextElementSibling.textContent=this.value.length+' / {{ ib_max }}'">{{ ib_desc }}</textarea><span class="muted small">{{ ib_desc | length }} / {{ ib_max }}</span>
+    <textarea name="description" rows="6" maxlength="{{ ib_max }}" style="width:100%" data-refused="{{ ib_sizes.refused or 0 }}" data-ok="{{ ib_sizes.ok or 0 }}"
+      oninput="ibCount(this)">{{ ib_desc }}</textarea><span class="muted small" data-ib-count></span>
+    <script>
+    window.ibCount = window.ibCount || function (t) {   // characters, and the request's bytes as the game gets them
+      const n = new TextEncoder().encode(JSON.stringify({configuration: {settings: {description: t.value.replace(/\r\n/g, "\n"), comments: true}}})).length;
+      const ref = +t.dataset.refused, ok = +t.dataset.ok, out = t.nextElementSibling;
+      const big = ref && n >= ref && n > ok;
+      out.textContent = t.value.length + " / {{ ib_max }} characters · " + n.toLocaleString() + "-byte request"
+        + (big ? " — too large: the game refused " + ref.toLocaleString() + " bytes" : (ref ? " (refused at " + ref.toLocaleString() + ")" : ""));
+      out.style.color = big ? "var(--bad, #e66)" : "";
+    };
+    ibCount(document.currentScript.previousElementSibling.previousElementSibling);
+    </script>
     <div class="row" style="margin-top:6px">
       <label class="small" style="text-transform:none"><input type="checkbox" name="comments" value="1"{{ ' checked' if ib_comments_on }}> allow comments</label>
       <button class="small">Save</button></div>

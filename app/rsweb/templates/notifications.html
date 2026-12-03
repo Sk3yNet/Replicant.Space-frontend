@@ -13,6 +13,10 @@
     <label class="muted"><input type="checkbox" data-kind="info" checked> info ({{ kind_counts.info or 0 }})</label>
     <span class="muted">The bell's badge counts unread errors and BobNet mentions.</span>
   </div>
+  <form class="row small" hx-post="/notifications/auto-read" hx-target="#notif-auto-res" hx-trigger="change" style="gap:8px;margin-bottom:8px">
+    <span class="muted">Mark routine (info) notices read after</span>
+    <input type="number" name="hours" min="0" max="720" step="1" value="{{ read_hours | int }}" style="width:70px"> <span class="muted">h (0 = never; errors, warnings and mentions stay)</span>
+    <span id="notif-auto-res"></span></form>
   <table id="notif-table">
     {% for n in rows %}
     <tr id="n{{ n.id }}" data-kind="{{ n.kind }}" class="{{ 'muted' if n.read }}">

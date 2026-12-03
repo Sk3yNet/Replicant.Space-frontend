@@ -353,7 +353,9 @@ Unverified live whether the game shows another player's profile text; an error i
 ### Info beacons
 Activity › Info beacons (game v4.1.0) covers information beacons: devices that broadcast up to 2,000 characters to anyone
 who scans their system. Get one at Bill's Skunkworks for an FTL beacon; decommission one at an autofactory to learn the
-blueprint. Each of yours has a card (also on its device page): the description with a character count, *allow comments*,
+blueprint. Each of yours has a card (also on its device page): the description with a character and request-size count
+(1.586.0: the game refused a 1,986-character log as a 2,091-byte request, so the app learns the smallest refused size
+and stops a text that big before sending it), *allow comments*,
 *Start broadcasting* (it must be deployed), its comments with *Delete*, and a comment box. Other players' beacons come
 from device scans (*Scan for beacons* from any replicant, or any arrival or traffic scan) and can be read and commented on
 from a replicant at the beacon; a device scan reads the ones it finds right away (description and comments, up to 8 per
@@ -918,7 +920,7 @@ is still a component.
 - A Trades section (as on Shop).
 
 ### Reputation
-Account and per-replicant reputation, known species. **Bulk profile import**: paste JSON `{code or current name: {name, description, plan, project, pronouns}}`, preview the changes and problems per replicant, then apply (one profile edit each, changed fields only). **Clan tag**: a tag typed there (letters and digits) is previewed in front of every name as TAG-name and applied the same way; tagged names and a replicant named the tag are skipped (the game has no clan field and allows only letters, digits, hyphens and underscores in names).
+Account and per-replicant reputation, known species. **Bulk profile import**: paste JSON `{code or current name: {name, description, plan, project, pronouns}}`, preview the changes and problems per replicant, then apply (one profile edit each, changed fields only). **New replicant** (1.586.0): copy a replicant into an empty matrix at the same spot in one form: the matrix is stowed into the cradle you pick, replicated, the cradle's carrier joins a fleet (losing its spare tag) and the new replicant gets its name, description, plan, project and NPC flag; the first command that fails stops the rest. **Clan tag**: a tag typed there (letters and digits) is previewed in front of every name as TAG-name and applied the same way; tagged names and a replicant named the tag are skipped (the game has no clan field and allows only letters, digits, hyphens and underscores in names).
 
 ### Shop
 - *BobNet roll call* (top card): one replicant posts every shop of yours with stock in a single message, grouped by
@@ -1060,9 +1062,9 @@ yield quota. The built-in *Mining Rush: spread out* order uses them.
 |---|---|
 | **Automations** | every rule, jobs step by step with Cancel, and the log |
 | **Events** | full local history with filters |
-| **Messages** | game messages (unread first and highlighted, read ones dimmed; *unread only* box; checkboxes mark salvage site discoveries and civilizations' requests for help read as they arrive) and BobNet channels (each post shows the system its poster is in; new lines come first in blue, lines that repeat an earlier one with other stars, locations, codes or numbers follow grayed (another planet or space station makes a line new), and *hide repeats* drops them; the feed searches every saved message and pages back with *Older*; *recent* history includes NPCs and pages back through the relay with *Older*) |
+| **Messages** | game messages (unread first and highlighted, read ones dimmed; *unread only* box; checkboxes mark salvage site discoveries, civilizations' requests for help, or (1.586.0) everything else that doesn't name one of your replicants read as they arrive) and BobNet channels (each post shows the system its poster is in; new lines come first in blue, lines that repeat an earlier one with other stars, locations, codes or numbers follow grayed (another planet or space station makes a line new), and *hide repeats* drops them; the feed searches every saved message and pages back with *Older*; *recent* history includes NPCs and pages back through the relay with *Older*) |
 | **Chatter** | Write a message (pick the replicant and the channel, or type a channel). NPC chatter: your NPC replicants post canned BobNet lines about events they took part in (survey done, belt or site mined out, arrival, salvage, contract), answer each other in conversations and answer other NPCs (Bill, Riker, Dash …); placeholders {from} (the system a post names, such as the one Bill left), {star}, {region}, {poster}, {arrival} (who a post says just arrived), {pilot} (who an announcer's post is about), {score}; a message posted before comes up less often the more it has been posted, and never twice in a row; imported names also match a clan prefixed name. Bulk import with a tick per message, library with Post now / Remove, settings (on/off, general and bots channels, one limiter per channel, how often one of the NPCs may start a post there (24 h by default for the general and bots channels, blank = never); a refused reply is tried by another NPC; chances, daily cap; Own voice only: NPCs that never say a message meant for any NPC), queue and posted log. Only replicants marked NPC post |
-| **Notifications** | alerts and accomplishments, with toasts and a badge; only errors (things no automation will fix, that need you) count on the badge, everything the engine sorts out itself is a warning |
+| **Notifications** | alerts and accomplishments, with toasts and a badge; only errors (things no automation will fix, that need you) count on the badge, everything the engine sorts out itself is a warning; routine (info) notices mark themselves read after 6 hours, set on the page (0 = never), 1.586.0 |
 | **Leaderboards** | every board the game keeps (XP, fleet, trades, distance, reputation, colonies …), top 10 each, your replicants in bold |
 | **Blog** | read and search the game's blog, write a post as one of your replicants, edit or delete your own |
 | **Diagnostics** (menu) | a live snapshot (read-only GETs plus the app's state) with a mining diagnosis, downloadable as JSON; checkboxes pick its sections (request sections share the budget); Performance panel; feedback to the game's developers |
@@ -1164,6 +1166,8 @@ E.g. ~500 ly from the home sector to the Sol zone.
 - **Broken devices** (1.585.0): a device the game refuses as "non-operational ... Requires repair" gets no automated
   job until its capacity rises (jobs you start by hand still go), with one notice; its system's repair patrol goes at
   priority 0 instead of 7. The list is kept in `broken`.
+- **Tag changes for lost devices** (1.586.0): a tag change the game answers "Device not found" (a device a contract used
+  up) is skipped quietly and doesn't stop the job; contract leftovers the game no longer lists aren't released at all.
 - **Attach on a stale location** (1.585.0): an attach or stow the game refuses "not at the same location" reads both
   devices from the game, then waits for one still on its way, sends the carrier to the other device once when it's
   elsewhere in the same system, or keeps a device found riding another carrier out of automated jobs for an hour.

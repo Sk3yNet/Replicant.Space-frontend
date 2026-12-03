@@ -21,6 +21,7 @@
       <span class="muted">Mark read as they arrive:</span>
       <label style="text-transform:none"><input type="checkbox" name="salvage" value="1"{% if auto_read.salvage %} checked{% endif %}> salvage site discoveries</label>
       <label style="text-transform:none"><input type="checkbox" name="civ" value="1"{% if auto_read.civ %} checked{% endif %}> civilizations' requests for help</label>
+      <label style="text-transform:none" title="every game message that doesn't name one of your replicants"><input type="checkbox" name="all" value="1"{% if auto_read.all %} checked{% endif %}> everything else (not naming your replicants)</label>
     </form>
     <div id="msg-list">
     {% for m in msgs %}

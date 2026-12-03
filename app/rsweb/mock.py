@@ -963,6 +963,14 @@ def create_mock(event_interval: float = 4.0) -> FastAPI:
             d["status"] = "idle"
             world.emit("device.deployed", d, deployed_from_device_code=HOST)
             return ok({"device_code": code, "status": "deployed"})
+        if cmd == "replicate":   # live shape 2026-11-30 (Sk3y-47): the empty matrix gets a new replicant
+            tgt = next((x for x in world.devices if x["device_code"] == body.get("target")), None)
+            if not tgt or tgt.get("replicant_code"):
+                return ok({"error": "Target must be an empty replicant matrix"}, 400)
+            new = f"RN{len(world.devices):06d}"[:8]
+            tgt["replicant_code"] = new
+            return ok({"host_device_code": tgt.get("stowed_in_device_code"), "matrix_code": tgt["device_code"],
+                       "new_replicant_code": new, "new_replicant_name": "Sk3y-99", "status": "replicated"})
         if cmd == "stow":
             tgt = next((x for x in world.devices if x["device_code"] == body.get("target")), None)
             if tgt and tgt["location"] != d["location"]:

@@ -41,8 +41,23 @@ async def notifications(request: Request, show: str = "unread", user: str = Depe
     where = "WHERE read=0" if show == "unread" else ""
     rows = [{**r, "kind": notify.kind(r["level"])}
             for r in await request.app.state.db.fetchall(f"SELECT * FROM notifications {where} ORDER BY id DESC LIMIT 300")]
+    from .ingest import notif_read_hours
     return await page(request, user, "notifications.html", "notifications", rows=rows, show=show,
-                      kind_counts=Counter(r["kind"] for r in rows))
+                      kind_counts=Counter(r["kind"] for r in rows), read_hours=await notif_read_hours(request.app.state.db))
+
+
+@router.post("/notifications/auto-read", response_class=HTMLResponse)
+async def notifications_auto_read(request: Request, hours: str = Form("6"), user: str = Depends(current_user)):
+    """Routine notices (info, done) mark themselves read after `hours` (0 = never); applied at once too."""
+    from .ingest import NOTIF_READ_KV, auto_read_notices
+    try:
+        h = max(0.0, min(720.0, float(hours or 0)))
+    except ValueError:
+        return HTMLResponse('<span class="err">Hours must be a number.</span>')
+    db = request.app.state.db
+    await db.kv_set(NOTIF_READ_KV, {"hours": h})
+    n = await auto_read_notices(db)
+    return HTMLResponse(f'<span class="muted">Saved{f" · {n} marked read" if n else ""}.</span>')
 
 
 @router.post("/notifications/read", response_class=HTMLResponse)
@@ -182,11 +197,12 @@ async def mentions_ack(request: Request, event_id: str = Form(""), user: str = D
 
 
 @router.post("/messages/auto-read", response_class=HTMLResponse)
-async def messages_auto_read(request: Request, salvage: str = Form(""), civ: str = Form(""), user: str = Depends(current_user)):
+async def messages_auto_read(request: Request, salvage: str = Form(""), civ: str = Form(""), all: str = Form(""),
+                             user: str = Depends(current_user)):
     """Messages page checkboxes: which kinds of game message are marked read as they arrive. Unread ones already here
     are marked read at once."""
     from .ingest import AUTO_READ_KV
-    await request.app.state.db.kv_set(AUTO_READ_KV, {"salvage": bool(salvage), "civ": bool(civ)})
+    await request.app.state.db.kv_set(AUTO_READ_KV, {"salvage": bool(salvage), "civ": bool(civ), "all": bool(all)})
     try:
         await request.app.state.worker.sync_messages()
     except ApiError as e:

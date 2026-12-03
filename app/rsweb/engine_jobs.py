@@ -754,7 +754,12 @@ class JobsMixin:
                         job["idx"] += 1
                     await self._update(job)
                     continue
-                quiet = bool(QUIET_SKIP_RE.search(err or ""))
+                # a tag change for a device the game no longer has (live 2026-12-02: four contract leftovers "back to
+                # spare" stopped on "Device not found": the contract had used them up): nothing left to retag
+                gone_tag = st.get("method") == "PATCH" and "device not found" in (err or "").lower()
+                if gone_tag:
+                    st["quiet"] = True
+                quiet = bool(QUIET_SKIP_RE.search(err or "")) or gone_tag
                 sg = SALVAGE_GONE_RE.search(err or "")
                 if sg and job["rule"] == "salvage_when_depleted" and job.get("meta", {}).get("salvage"):
                     from .salvage import body_of
@@ -774,7 +779,7 @@ class JobsMixin:
                                "info" if quiet else "alert")
                 job["idx"] += 1
                 done_steps = [x for x in job["steps"][:job["idx"]] if x["method"] != "WAIT" and not x.get("extra_unit")
-                              and not QUIET_SKIP_RE.search(str(x.get("error") or ""))]
+                              and not QUIET_SKIP_RE.search(str(x.get("error") or "")) and not x.get("quiet")]
                 last3, last6 = done_steps[-3:], done_steps[-6:]
                 if ((len(last3) == 3 and all(x["status"] == "skipped" and x.get("error") == err for x in last3))
                         or (len(last6) == 6 and all(x["status"] == "skipped" for x in last6))):

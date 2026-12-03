@@ -124,7 +124,11 @@ def salvage_message(m: dict) -> bool:
 # A civilization asking for help (owner 2026-10-30: auto-read option): the game titles them "Broadcast intercepted: …".
 CIV_HELP_MSG = re.compile(r"broadcast intercepted:", re.I)
 AUTO_READ_KV = "message_auto_read"
-AUTO_READ_DEFAULT = {"salvage": True, "civ": False}   # salvage was always marked read (since 1.100.0)
+AUTO_READ_DEFAULT = {"salvage": True, "civ": False, "all": False}   # salvage was always marked read (since 1.100.0)
+# notification triage (Joe 2026-12-02, 862 unread): routine notices (info, done) mark themselves read after this many
+# hours; 0 = never. Errors, warnings and BobNet mentions stay until read.
+NOTIF_READ_KV, NOTIF_READ_DEFAULT_H = "notif_auto_read", 6
+NOTIF_READ_EVERY_S = 600
 
 
 def civ_help_message(m: dict) -> bool:
@@ -133,12 +137,42 @@ def civ_help_message(m: dict) -> bool:
 
 
 async def auto_read_cfg(db) -> dict:
-    return {**AUTO_READ_DEFAULT, **(await db.kv_get(AUTO_READ_KV, {}) or {})}
+    cfg = {**AUTO_READ_DEFAULT, **(await db.kv_get(AUTO_READ_KV, {}) or {})}
+    if cfg.get("all"):
+        cfg["_names"] = await notify.my_names(db)
+    return cfg
 
 
 def auto_read(m: dict, cfg: dict) -> bool:
-    """Marked read as it arrives (Messages page checkboxes): salvage discoveries, civilizations' requests for help."""
-    return (cfg.get("salvage") and salvage_message(m)) or bool(cfg.get("civ") and civ_help_message(m))
+    """Marked read as it arrives (Messages page checkboxes): salvage discoveries, civilizations' requests for help, or
+    (`all`, 1.586.0) every game message that doesn't name one of your replicants."""
+    if cfg.get("salvage") and salvage_message(m):
+        return True
+    if cfg.get("civ") and civ_help_message(m):
+        return True
+    if cfg.get("all"):
+        text = " ".join(str(m.get(k) or "") for k in ("title", "body", "message", "text", "subject"))
+        return not notify.mentions(text, cfg.get("_names") or [])
+    return False
+
+
+async def notif_read_hours(db) -> float:
+    v = (await db.kv_get(NOTIF_READ_KV, {}) or {}).get("hours")
+    try:
+        return float(NOTIF_READ_DEFAULT_H if v is None else v)
+    except (TypeError, ValueError):
+        return float(NOTIF_READ_DEFAULT_H)
+
+
+async def auto_read_notices(db, now: datetime | None = None) -> int:
+    """Mark routine notices (info, done) older than the set hours read. Returns how many."""
+    h = await notif_read_hours(db)
+    if h <= 0:
+        return 0
+    cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(hours=h))
+    cur = await db.execute("UPDATE notifications SET read=1 WHERE read=0 AND level IN ('info','done') AND created_at < ?",
+                           (cutoff,))
+    return int(getattr(cur, "rowcount", 0) or 0)
 
 
 def message_id(m: dict):
@@ -871,6 +905,14 @@ class Worker:
     async def prune_timers(self) -> None:
         cutoff = _iso(datetime.now(timezone.utc) - timedelta(minutes=10))
         await self.db.execute("DELETE FROM timers WHERE ends_at < ?", (cutoff,))
+        t = time.monotonic()
+        if t - getattr(self, "_notif_read_at", -NOTIF_READ_EVERY_S) >= NOTIF_READ_EVERY_S:
+            self._notif_read_at = t
+            try:
+                if await auto_read_notices(self.db):
+                    self.hub.publish("state", "notifications")
+            except Exception:
+                log.exception("auto-reading notices failed")
         # the action log and the bell: history.prune_logs, once a day in batches (these two full-table deletes ran on
         # every replicant sync and read the whole 1.3 GB database on a slow disk, 2026-11-22)
         from . import history

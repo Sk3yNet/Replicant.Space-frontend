@@ -227,7 +227,7 @@ def test_messages_page_auto_read_checkboxes(client):
     page = client.get("/messages", headers=H).text
     assert 'name="salvage" value="1" checked' in page and 'name="civ" value="1">' in page
     client.post("/messages/auto-read", data={"civ": "1"}, headers=HX)
-    assert client.portal.call(client.app.state.db.kv_get, "message_auto_read") == {"salvage": False, "civ": True}
+    assert client.portal.call(client.app.state.db.kv_get, "message_auto_read") == {"salvage": False, "civ": True, "all": False}
     assert 'name="civ" value="1" checked' in client.get("/messages", headers=H).text
 
 

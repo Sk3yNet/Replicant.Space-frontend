@@ -290,3 +290,23 @@ def test_no_kuiper_belt_moves_the_pin_and_the_log_to_the_oort_cloud(client):
     assert t["dest"] == "SOL-OORT" and t["text"].startswith("SHIP'S LOG · UNNAMED STAR, OORT CLOUD") and "tries" not in t
     d = next(x for x in client.portal.call(db.kv_get, "devices", []) if x["device_code"] == "IB0000K1")
     assert "at:sol-oort" in d["tags"] and "at:sol-kuiper" not in d["tags"] and "to:sol" in d["tags"]
+
+
+def test_request_size_is_counted_and_a_known_too_large_text_is_stopped(client):
+    # live 2026-12-01: a 1,986-character log answered 413 (a 2,091-byte request)
+    db = client.app.state.db
+    s = client.portal.call(ib.sizes, db)
+    assert s["refused"] == 2091
+    body = ib.settings_body("· " * 1000, True)
+    n = ib.request_bytes(body)
+    assert n > 3000 and ib.too_big(n, s) and not ib.too_big(2000, s)
+    client.portal.call(ib.learn_size, db, 2049, True)
+    client.portal.call(ib.learn_size, db, 2080, False, 413)
+    s = client.portal.call(ib.sizes, db)
+    assert s["ok"] == 2049 and s["refused"] == 2080
+    assert not ib.too_big(2079, s) and ib.too_big(2080, s)
+    _beacon(client)
+    r = client.post("/info-beacons/IB44C2E1/settings", data={"description": "é" * 1990, "comments": "1"}, headers=HX).text
+    assert "too large (413)" in r
+    r = client.post("/info-beacons/IB44C2E1/settings", data={"description": "short", "comments": "1"}, headers=HX).text
+    assert "too large (413)" not in r and "description" in r
