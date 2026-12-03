@@ -25,11 +25,9 @@ services:
     networks: [edge]
 
   nginx:
-    build:
-      context: ./nginx
-      args:
-        NGINX_CONF: multi.conf
-    pull_policy: build
+    # Built by GitHub Actions (.github/workflows/images.yml) and pulled from GHCR; turn on
+    # "Re-pull image" in the stack's GitOps settings so new builds are picked up.
+    image: ghcr.io/sk3ynet/replicant-web-nginx:latest
     depends_on: [oauth2-proxy, app]
     restart: unless-stopped
     networks: [edge]
@@ -67,8 +65,9 @@ services:
     networks: [edge]
 
   app:
-    build: ./app
-    pull_policy: build
+    # Built by GitHub Actions (.github/workflows/images.yml) and pulled from GHCR; turn on
+    # "Re-pull image" in the stack's GitOps settings so new builds are picked up.
+    image: ghcr.io/sk3ynet/replicant-web-app:latest
     command: ["python", "-m", "rsweb.tenants"]
     environment:
       # Empty = the first address in ALLOWED_EMAIL.
