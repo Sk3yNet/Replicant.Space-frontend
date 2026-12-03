@@ -115,3 +115,49 @@ def galaxy_movers(groups: list[dict], positions: dict[str, dict]) -> list[dict]:
         out.append({"label": g["label"], "codes": g["codes"], "origin": star_of(g["origin"]),
                     "destination": g["destination"], "t0": int(g["t0"] * 1000), "t1": int(g["t1"] * 1000), "segs": segs})
     return out
+
+
+def carrier_loads(movers: list[dict], devices: list[dict]) -> None:
+    """Adds "load" to each galaxy mover that carries anything (Joe 2026-12-03, map carrier colors): resources aboard
+    against its holds ({used, cap, cargo: {resource: n}}) and the devices riding it (stowed in or attached to a member
+    that isn't itself in the group). A mover with no hold and no riders gets none."""
+    by_code = {d.get("device_code"): d for d in devices}
+    riders: dict[str, int] = {}
+    for d in devices:
+        host = d.get("stowed_in_device_code") or d.get("attached_to_device_code")
+        if host:
+            riders[host] = riders.get(host, 0) + 1
+    for m in movers:
+        codes = set(m.get("codes") or [])
+        used = cap = 0.0
+        cargo: dict[str, float] = {}
+        ride = 0
+        for c in codes:
+            d = by_code.get(c) or {}
+            cap += float(d.get("cargo_capacity") or 0)
+            used += float(d.get("cargo_used") or 0)
+            for x in d.get("cargo") or []:
+                if isinstance(x, dict) and x.get("resource_type"):
+                    cargo[x["resource_type"]] = cargo.get(x["resource_type"], 0.0) + float(x.get("quantity") or 0)
+            ride += riders.get(c, 0)
+        ride -= sum(1 for c in codes if (by_code.get(c) or {}).get("stowed_in_device_code") in codes
+                    or (by_code.get(c) or {}).get("attached_to_device_code") in codes)
+        if cap > 0 or ride > 0:
+            m["load"] = {"used": round(used), "cap": round(cap), "cargo": {k: round(v) for k, v in cargo.items()}, "riders": max(0, ride)}
+
+
+def idle_carriers(devices: list[dict], logistics_fleets: set[str]) -> dict[str, dict[str, int]]:
+    """{star: {device type: n}}: logistics fleet members with a hold sitting idle (not moving, not stowed or towed)."""
+    out: dict[str, dict[str, int]] = {}
+    for d in devices:
+        if str(d.get("status") or "") != "idle" or d.get("stowed_in_device_code") or d.get("attached_to_device_code"):
+            continue
+        if "transport" not in (d.get("features") or []) and not float(d.get("cargo_capacity") or 0):
+            continue
+        if not any(t.startswith("fleet:") and t[6:] in logistics_fleets for t in d.get("tags") or []):
+            continue
+        s = star_of(d.get("location"))
+        if s:
+            t = d.get("device_type") or "device"
+            out.setdefault(s, {})[t] = out.setdefault(s, {}).get(t, 0) + 1
+    return out

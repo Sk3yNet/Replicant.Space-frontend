@@ -1782,7 +1782,12 @@ async def map_payload(request: Request, part: str = "all") -> dict:
         out["trail"] = oth.map_trail(await db.kv_get("trail", {}) or {}, positions)
         out["relay_net"] = await relay_overlay(request, st, positions)
         out["hazards"] = {} if sim_view(request) else await map_hazards(request.app.state.worker.automations)
-        out.update({"per_star": per_star, "moving": transit.galaxy_movers(transit.trips(st["devices"]), positions),
+        movers = transit.galaxy_movers(transit.trips(st["devices"]), positions)
+        transit.carrier_loads(movers, st["devices"])   # what each carrier has aboard: the map colors it by load
+        idle = transit.idle_carriers(st["devices"], {f.get("id") for f in items if f.get("role") == "logistics"})
+        for s_, n_ in idle.items():   # idle logistics carriers by system (the map's pallet badge)
+            per_star.setdefault(s_, {"drones": [], "mining": {}})["idle_carriers"] = n_
+        out.update({"per_star": per_star, "moving": movers,
                     "fleets": [f for f in fleets if f["members"]], "supply": fl.supply_links(items, st["devices"])})
         if part == "all":   # the old shape too: drones / mining on each star
             for s in out.get("stars") or []:

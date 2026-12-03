@@ -45,3 +45,21 @@ def test_map_deals_states(client):
     assert "Rock Droppers" in zed["C0FFEE01:t1"]["label"] and zed["C0FFEE01:t2"]["location"] == "ZED-OORT"
     r = client.get("/api/map.json?part=deals", headers=H)
     assert r.status_code == 200 and set(r.json()) == {"deals"} and "SOL" in r.json()["deals"]
+
+
+def test_carrier_loads_and_idle_carriers():
+    from rsweb import transit
+    devs = [{"device_code": "F1", "cargo_capacity": 500, "cargo_used": 500, "cargo": [{"resource_type": "silicates", "quantity": 500}]},
+            {"device_code": "H1", "cargo_capacity": 0},
+            {"device_code": "R1", "stowed_in_device_code": "H1"}, {"device_code": "R2", "attached_to_device_code": "H1"},
+            {"device_code": "P1"},
+            {"device_code": "I1", "status": "idle", "location": "SOL-3-L4", "device_type": "cargo_freighter", "features": ["transport"], "tags": ["fleet:lg"]},
+            {"device_code": "I2", "status": "idle", "location": "SOL-BELT-1", "device_type": "transport_drone", "features": ["transport"], "tags": ["fleet:lg"]},
+            {"device_code": "I3", "status": "idle", "location": "SOL-3-L4", "device_type": "cargo_freighter", "features": ["transport"], "tags": ["fleet:mine"]},
+            {"device_code": "I4", "status": "travelling", "location": "SOL-3-L4", "device_type": "cargo_freighter", "features": ["transport"], "tags": ["fleet:lg"]}]
+    movers = [{"codes": ["F1"]}, {"codes": ["H1", "R2"]}, {"codes": ["P1"]}]
+    transit.carrier_loads(movers, devs)
+    assert movers[0]["load"] == {"used": 500, "cap": 500, "cargo": {"silicates": 500}, "riders": 0}
+    assert movers[1]["load"]["riders"] == 1                  # R2 flies in the group itself; R1 rides in the hold
+    assert "load" not in movers[2]
+    assert transit.idle_carriers(devs, {"lg"}) == {"SOL": {"cargo_freighter": 1, "transport_drone": 1}}

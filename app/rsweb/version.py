@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.592.0"
+VERSION = "1.593.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.593.0", "2026-12-03", "Galaxy map: carrier loads (Joe). Ships in transit that carry resources or devices are colored by load (green full, amber part-loaded, gray empty) and their label says what's aboard (500/500 silicates, 2 aboard); Lines › carrier loads turns it off (all violet again). Idle logistics carriers get a teal pallet badge (lower right, below the star) and the star's info counts them by type."),
     ("1.592.0", "2026-12-03", "Galaxy map: contracts and approved shop trades (Joe). A sheet badge (upper right, above the star) marks open contracts and two arrows (upper left) approved trades, colored by the worst state there: red held (the shop said it's closed), amber waiting (the last logistics pass couldn't serve it), blue on its way, green approved, gray not approved. The star's info lists each with its reason and a link to Contracts. Layers: Icons › contracts / trades, and Only systems with › contract or trade."),
     ("1.591.0", "2026-12-03", "The device list stays current between full reads (Joe). Answers to automated commands go on it (a stow names the hold, a deploy the spot, a directive the directive), and so do the game's events: stowed, deployed, departed, mining started and stopped, compacted, unfurled, and drones adopted or released by a controller. Nothing extra is read from the game. Each full read now records how many devices it still changed, and in which fields (kv device_sync_drift), to judge whether the list can be read less often."),
     ("1.590.0", "2026-12-03", "Attaches and detaches go on the cached device list as they happen (the job's own answer, and the game's device.attached / device.detached events), not at the next device list three minutes later. Carrier 1654373C let its nine riders go at FOMARNON at 23:15 on 12-02; the list still showed them aboard, so the fleet pass planned the same detaches again at 23:17 and 23:19, and C3ED264F's nine went the same way. The refusals Joe asked about came from that stale list, not from the game letting cargo go by itself."),

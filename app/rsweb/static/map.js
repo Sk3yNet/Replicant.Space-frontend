@@ -39,7 +39,8 @@ if (!OPTS.dataUrl) {
 // the star (a dotted ring, corner brackets); the others are badges at a fixed spot around it, so you learn where to
 // look: replicant above, devices left, hub upper left, a new find below (the right is the name's). dx/dy: the badge's offset on screen, in ly.
 const MARKS = { devices: 0x6cb6ff, scanned: 0x4fd18b, hub: 0xf0b64f, otherhub: 0xff7a6b, replicant: 0xff5fa2, found: 0xfff27a, prospected: 0x7fe3ff,
-                rich: 0xffa726, anomaly: 0xe040fb, station: 0xdfe7ff, contract: 0x66bb6a, trade: 0x66bb6a };
+                rich: 0xffa726, anomaly: 0xe040fb, station: 0xdfe7ff, contract: 0x66bb6a, trade: 0x66bb6a,
+                idle: 0x80cbc4 };
 // contracts and approved trades (part=deals): the badge takes the color of the worst state at the system
 const DEAL_STATES = ["held", "waiting", "moving", "approved", "open"];
 const DEAL_COLOR = { held: 0xff6b5e, waiting: 0xffb74d, moving: 0x4fc3f7, approved: 0x66bb6a, open: 0x9aa4b2 };
@@ -58,6 +59,7 @@ const MARK_SHAPE = {
   station:    { size: BADGE, dx: BADGE_AT * .75, dy: -BADGE_AT * .75 },   // a colony space station (GET /overview)
   contract:   { size: BADGE, dx: BADGE_AT * .75, dy: BADGE_AT * 1.6 },    // an open contract (upper right, above the anomaly)
   trade:      { size: BADGE, dx: -BADGE_AT * .75, dy: BADGE_AT * 1.6 },   // an approved shop trade (upper left, above the hub)
+  idle:       { size: BADGE, dx: BADGE_AT * .75, dy: -BADGE_AT * 1.6 },   // idle logistics carriers (lower right, below the station)
 };
 // Markers are sized in light-years. A simulation's virtual galaxy packs its stars far tighter than the real one, so
 // there every marker shrinks with the stars' spacing (ringScale, set when the stars are drawn).
@@ -231,6 +233,10 @@ const MARK_TEX = {
     g.beginPath(); g.moveTo(58, 22); g.lineTo(44, 10); g.lineTo(44, 34); g.closePath(); g.fill();
     g.beginPath(); g.moveTo(56, 44); g.lineTo(14, 44); g.stroke();
     g.beginPath(); g.moveTo(6, 44); g.lineTo(20, 32); g.lineTo(20, 56); g.closePath(); g.fill();
+  }),
+  idle: shapeTex(g => {        // a pallet: an empty crate waiting for work
+    g.lineWidth = 6; g.strokeRect(10, 10, 44, 34);
+    g.fillRect(6, 50, 52, 6); g.fillRect(12, 44, 6, 8); g.fillRect(46, 44, 6, 8);
   }),
   scanned: shapeTex(g => {     // a dotted ring: a scan sweep
     g.lineWidth = 3; g.setLineDash([5, 5]);
@@ -608,6 +614,7 @@ function build() {
     if (tags.includes("resource_rich")) marks.push("rich");
     if (tags.includes("anomaly")) marks.push("anomaly");
     if (s.station) marks.push("station");
+    if (s.idle_carriers && Object.keys(s.idle_carriers).length) marks.push("idle");
     const dealColor = {};   // contract / trade: the worst state's color
     for (const x of s.deals || []) {
       if (!dealColor[x.kind]) { marks.push(x.kind); dealColor[x.kind] = DEAL_COLOR[x.state] ?? MARKS[x.kind]; }
@@ -1000,21 +1007,36 @@ function placeTrail(showLabels, w, h) {
 
 // devices in transit between stars: a dashed route and an arrow that moves along it as time passes
 const MOVE = 0xb48cff;
+// carriers in flight colored by what they have aboard (Joe 2026-12-03): full, part-loaded, empty (riders count as load)
+const LOAD_COLOR = { full: 0x66bb6a, part: 0xffb74d, empty: 0x9aa4b2 };
+function loadOf(m) {
+  const l = m.load; if (!l) return null;
+  const f = l.cap > 0 ? l.used / l.cap : 0;
+  return f >= .9 || (!l.cap && l.riders) ? "full" : f >= .1 || l.riders ? "part" : "empty";
+}
+function loadText(m) {
+  const l = m.load; if (!l) return "";
+  const res = Object.entries(l.cargo || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([r]) => r);
+  const hold = l.cap > 0 ? (l.used > 0 ? `${l.used}/${l.cap}${res.length ? " " + res.slice(0, 2).join(", ") : ""}` : "empty") : "";
+  return " · " + [hold, l.riders ? `${l.riders} aboard` : ""].filter(Boolean).join(", ");
+}
 function buildMovers() {
   moveGroup.clear();
   movers.forEach(x => x.el.remove()); movers.length = 0;
+  const byLoad = checked("opt-loads", true);
   for (const m of data.moving || []) {
+    const ld = byLoad ? loadOf(m) : null, MOVE_C = ld ? LOAD_COLOR[ld] : MOVE;
     const pts = [];
     m.segs.forEach((sg, i) => { if (i === 0) pts.push(pos({ position: sg.a })); pts.push(pos({ position: sg.b })); });
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
-      flowingDash({ color: MOVE, dashSize: .6, gapSize: .5, transparent: true, opacity: .75 }));
+      flowingDash({ color: MOVE_C, dashSize: .6, gapSize: .5, transparent: true, opacity: .75 }));
     line.computeLineDistances();
     moveGroup.add(line);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(.45, 1.4, 12), new THREE.MeshBasicMaterial({ color: MOVE }));
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(.45, 1.4, 12), new THREE.MeshBasicMaterial({ color: MOVE_C }));
     moveGroup.add(cone);
     const d = document.createElement("div");
-    Object.assign(d.style, { position: "absolute", color: "#d9c8ff", pointerEvents: "none", fontFamily: "monospace", fontSize: "11px",
-                             whiteSpace: "nowrap" });
+    Object.assign(d.style, { position: "absolute", color: ld ? "#" + new THREE.Color(MOVE_C).lerp(new THREE.Color(0xffffff), .35).getHexString() : "#d9c8ff",
+                             pointerEvents: "none", fontFamily: "monospace", fontSize: "11px", whiteSpace: "nowrap" });
     el.appendChild(d);
     movers.push({ m, cone, el: d, v: new THREE.Vector3() });
   }
@@ -1034,7 +1056,7 @@ function placeMovers(now) {
     const dir = b.clone().sub(a);
     if (dir.lengthSq() > 0) x.cone.quaternion.setFromUnitVectors(UP, dir.normalize());   // the cone points where it's going
     const pct = Math.max(0, Math.min(100, Math.round(100 * (now - x.m.t0) / Math.max(1, x.m.t1 - x.m.t0))));
-    x.el.textContent = `▶ ${x.m.label} → ${x.m.destination} · ${pct}% · ${now < x.m.t1 ? fmt((x.m.t1 - now) / 1000) : "arriving"}`;
+    x.el.textContent = `▶ ${x.m.label}${loadText(x.m)} → ${x.m.destination} · ${pct}% · ${now < x.m.t1 ? fmt((x.m.t1 - now) / 1000) : "arriving"}`;
   }
 }
 
@@ -1074,6 +1096,7 @@ function show(s) {
       <dt>Your devices</dt><dd>${s.devices || 0}</dd>
       ${(s.drones || []).length ? `<dt>Drones</dt><dd>${s.drones.map(g => `${g.n} ${esc(g.kind)} <span class="muted">(${g.working} working${g.idle ? `, ${g.idle} idle` : ""}${g.moving ? `, ${g.moving} moving` : ""})</span>`).join("<br>")}</dd>` : ""}
       ${Object.keys(s.mining || {}).length ? `<dt>Mining now</dt><dd>${Object.entries(s.mining).map(([r, n]) => `${n} on ${esc(r)}`).join(", ")}</dd>` : ""}
+      ${s.idle_carriers ? `<dt>Idle carriers</dt><dd>${Object.entries(s.idle_carriers).map(([t, n]) => `${n} ${esc(t.replace(/_/g, " "))}`).join(", ")} <span class="muted">(logistics, waiting for work)</span> <a class="small" href="/logistics">→</a></dd>` : ""}
       ${dealRows(s, "contract", "Contracts", "/game-events")}${dealRows(s, "trade", "Trades", "/game-events#traders-table")}
       ${(s.infra || []).length ? `<dt>Infrastructure</dt><dd>${esc(s.infra.join(", "))}</dd>` : ""}
       ${s.has_hub ? "<dt>Hub</dt><dd>yes</dd>" : ""}
@@ -1301,6 +1324,7 @@ $("opt-cover")?.addEventListener("change", e => coverGroup.visible = e.target.ch
 [...Object.keys(MARKS), "ward", "survey", "mega", "hazard"].forEach(kind => $("opt-mark-" + kind)?.addEventListener("change", resizeMarks));
 $("opt-regions")?.addEventListener("change", resizeMarks);
 $("opt-relaynet")?.addEventListener("change", e => relayGroup.visible = e.target.checked);
+$("opt-loads")?.addEventListener("change", buildMovers);
 $("btn-top")?.addEventListener("click", () => { camera.position.set(controls.target.x, controls.target.y - 0.01, controls.target.z + 160); });
 $("btn-home")?.addEventListener("click", () => { const s = repStar(); if (s) { focus(s); show(s); } });
 
@@ -1474,7 +1498,7 @@ function fetchDeals() {
 function applyOverlay(o, first) {
   const per = o.per_star || {};
   const hz = o.hazards || {};
-  for (const s of data.stars) Object.assign(s, per[s.designation] || { drones: [], mining: {} }, { hazard: hz[s.designation] || null });
+  for (const s of data.stars) Object.assign(s, { idle_carriers: null }, per[s.designation] || { drones: [], mining: {} }, { hazard: hz[s.designation] || null });
   Object.assign(data, { moving: o.moving || [], fleets: o.fleets || [], supply: o.supply || [], prospects: o.prospects || [],
                         others: o.others || [], traffic: o.traffic || [], trail: o.trail || null,
                         relay_net: o.relay_net || { links: [], nodes: [] } });

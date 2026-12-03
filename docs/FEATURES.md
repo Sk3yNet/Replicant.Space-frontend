@@ -179,6 +179,9 @@ approved. The star's info lists each one. *Only systems with › contract or tra
 *markers* marks a pasted list of systems: for now (green rings, gone on reload) or saved on the server with a shape,
 color and note; either kind shows at any distance and wins the hover.
 
+- **Carrier loads**: ships in transit that carry resources or devices are colored by load (green full, amber
+  part-loaded, gray empty) and their label says what's aboard; idle logistics carriers get a teal pallet badge (lower
+  right) and the star's info counts them by type.
 - **Live**: ships in transit, fleets (dashed routes run toward the destination, still under reduced motion), supply
   lines, mining sparkles and prospecting cones (each observatory scan: a wave running out to its reach) redraw as
   events arrive.
