@@ -206,17 +206,17 @@ Rules run in the app container, so they keep going with the browser closed. The 
    | `RS_API_TOKEN` | your Replicant Space API token |
    | `TZ` | `America/New_York` |
 
-4. **Deploy the stack.** Portainer builds the `app` and `nginx` images from the repo.
+4. **Deploy the stack.** Portainer pulls the `app` and `nginx` images from GHCR, where GitHub Actions (`.github/workflows/images.yml`) publishes them on every push. If the packages are private, add **Registries ▸ Add registry ▸ Custom registry** first: `ghcr.io`, your GitHub username and a classic token with only `read:packages`.
 5. Open `https://<PUBLIC_HOST>`, sign in with Google, and the dashboard fills in within a minute.
 
-**Updating:** push to the repo, then in Portainer open the stack and choose **Pull and redeploy**. The `app` and `nginx` images are never pulled from a registry (`pull_policy: build`); they're rebuilt from the repo on every redeploy. You can also turn on automatic updates / GitOps polling. The SQLite volume `rsweb-data` survives redeploys.
+**Updating:** push to `main`; Actions publishes new images in a few minutes. With GitOps polling and **Re-pull image** on, Portainer picks them up on its next poll; otherwise open the stack and choose **Pull and redeploy**. The SQLite volume `rsweb-data` survives redeploys.
 
 **Rotating the game token:** use account recovery on replicant.space, paste the new token into the stack's `RS_API_TOKEN`, and choose **Update the stack**.
 
 <details><summary>Notes and alternatives</summary>
 
 - A one-shot `auth-config` container writes `ALLOWED_EMAIL` into oauth2-proxy's allow-list on every deploy, then exits (it shows as *exited (0)* in Portainer — that's expected). Several addresses can be comma-separated.
-- If you'd rather use Portainer's **Web editor** (no Git), it can't build images. Build and push them somewhere first (e.g. GHCR with the included GitHub Actions workflow). Then replace `build: ./app` / `build: ./nginx` with `image: ghcr.io/<you>/replicant-web-app:latest` / `…-nginx:latest`.
+- Portainer's **Web editor** (no Git) works too, since the stack only pulls images. `docker-compose.single.yml` still builds on the host.
 - For LAN debugging, uncomment `ports: ["8080:80"]` on nginx. Google sign-in will still send you back to `PUBLIC_HOST`.
 - `ALLOWED_EMAIL` is enforced twice: by oauth2-proxy's allow-list and by the app itself.
 </details>
