@@ -1248,6 +1248,20 @@ def test_replicant_vessel_follows_its_fleet_to_a_new_home(client):
     assert client.portal.call(db.kv_get, "rider_moves") == {}
 
 
+def test_a_busy_logistics_carrier_is_never_sent_recruiting():
+    """Live 2026-12-03: Logistics' DB39148C, mid-run to XANDUNYR, was given a recruiting tour too, which later left Delta
+    the long way."""
+    from rsweb import fleets as fl
+    cv = {"device_code": "CV", "device_type": "cargo_vessel", "location": "FAL-BELT-1", "tags": ["fleet:lg"], "status": "idle",
+          "features": ["surge", "cruise", "attach", "transport"], "stow_capacity": 50, "attach_capacity": 3, "cargo_capacity": 200}
+    sp = {"device_code": "SP", "device_type": "surge_plate", "location": "AEM-2", "tags": ["spare"], "status": "idle", "features": ["surge"]}
+    stars = {k: {"position": {"x": x, "y": 0, "z": 0}, "entry_point": f"{k}-5-L4"} for k, x in (("FAL", 0), ("AEM", 3))}
+    fleet = {"id": "lg", "name": "Logistics", "role": "logistics", "home": "FAL", "wants": {"cargo_vessel": 1, "service_bot": 1}}
+    assert fl.gather_plan(fleet, [cv, sp], stars, {"CV"})["carrier"] is None
+    assert fl.gather_plan(fleet, [{**cv, "status": "travelling"}, sp], stars, set())["carrier"] is None
+    assert fl.gather_plan(fleet, [cv, sp], stars, set())["carrier"]
+
+
 def test_crew_riding_in_another_fleets_vessel_is_collected():
     """Live 2026-10-08: the Surveyors' survey controller and drones were stowed in Trader_1's heaven vessel in AEMEROTH;
     the mission left FALQUORYX without them and surveyed AEMEROTH instead of LYRHYRAN."""

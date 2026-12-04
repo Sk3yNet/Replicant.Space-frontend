@@ -102,3 +102,21 @@ def test_a_trip_into_twaffy_never_names_twaffy_after_the_gate(client):
         assert sent[-1] == {"command": "travel", "destination": "TWAFFY-OBJ-1", "via": ["DELTA-OBJ-2"]}, (start, sent)
     assert hubroute.waypoints(["DELTA-OBJ-2", "TWAFFY-KUIPER"], "TWAFFY-1") == ["DELTA-OBJ-2", "TWAFFY-KUIPER"]
     assert hubroute.stars_between("DELTA-4-L4", ["DELTA-OBJ-2", "TWAFFY-KUIPER"]) == ["DELTA-OBJ-2", "TWAFFY-KUIPER"]
+
+
+def test_a_busy_trip_is_planned_again_where_its_device_landed(client):
+    """Live 2026-12-04: DB39148C's trip to MOEN was planned at FELIUMAR (0.8 h), refused "already in motion" while a
+    logistics run took it into Delta, then sent from ISOLITHOR without the gate: 29,200 ly."""
+    e = eng(client)
+    db = client.app.state.db
+    dev = {"device_code": "V1", "status": "travelling", "location": "FELIUMAR-5-L4"}
+    client.portal.call(db.kv_set, "devices", [dev])
+    st = {"path": "/devices/V1", "body": {"command": "travel", "destination": "MOEN-5-L4", "via": ["X-KUIPER"]},
+          "desc": "V1 → MOEN-5-L4", "exit_via": ["X-KUIPER"], "sector_h": 0.8, "gate_checked": True, "hub_checked": True}
+    assert client.portal.call(e._replan_if_moved, st) is False and st["planned_from"] == "FELIUMAR"
+    st["busy"] = True
+    assert client.portal.call(e._replan_if_moved, st) is None              # still flying: wait
+    client.portal.call(db.kv_set, "devices", [{**dev, "status": "idle", "location": "ISOLITHOR-BELT-1"}])
+    assert client.portal.call(e._replan_if_moved, st) is True
+    assert "via" not in st["body"] and not st.get("sector_h") and not st.get("gate_checked") and st["planned_from"] == "ISOLITHOR"
+    assert client.portal.call(e._replan_if_moved, st) is False

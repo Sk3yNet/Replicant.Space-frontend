@@ -226,6 +226,36 @@ class JobsMixin:
             await self.log(job["rule"], f"stopped: {job['title']} — '{st['desc']}' {st['error']}")
         return True
 
+    PLAN_KEYS = ("sector_h", "sector_leg", "gate_checked", "hub_checked", "exit_checked", "gate_via", "hub_via",
+                 "exit_via", "arrive_via")
+
+    async def _replan_if_moved(self, st: dict) -> bool | None:
+        """A trip's route and sector check are worked out once, from where its device stood. Retried after "already
+        in motion", the device may start somewhere else entirely (live 2026-12-04: cargo vessel DB39148C, planned at
+        FELIUMAR for FELIUMAR → MOEN, 0.8 h, was busy on a logistics run, then sent from ISOLITHOR without the gate:
+        29,200 ly, 17 days). So the plan is made again whenever the device's system changed, and a busy retry waits while
+        the device still flies or its place is stale. True: planned afresh; None: wait; False: nothing changed."""
+        body, path = st.get("body") or {}, str(st.get("path") or "")
+        if body.get("command") != "travel" or not path.startswith("/devices/") or body.get("dry_run"):
+            return False
+        code = await self._trip_device(st)
+        devs = await self.devices()
+        d = next((x for x in devs if x.get("device_code") == code), None) or {}
+        car = next((x for x in devs if x.get("device_code") in (d.get("stowed_in_device_code"), d.get("attached_to_device_code"))
+                    and x.get("device_code")), None) or {}
+        here = star_of(d.get("location") or car.get("location"))
+        if st.get("busy") and (d.get("location_stale") or str(d.get("status") or "").startswith(("travel", "surg", "cruis"))):
+            return None
+        before = st.get("planned_from")
+        st["planned_from"] = here
+        if not here or not before or before == here:
+            return False
+        if any(st.get(k) for k in ("gate_via", "hub_via", "exit_via", "arrive_via")):
+            body.pop("via", None)   # the waypoints were ours: planned again from here
+        for k in self.PLAN_KEYS:
+            st.pop(k, None)
+        return True
+
     async def _landed_already(self, st: dict, job: dict) -> bool:
         """A trip retried after "already in motion" whose device now stands idle at the destination: done, not sent
         (live 2026-12-02: seven XANDUNYR-3-L4 trips refused in motion at 22:35 were sent again at 22:39 and all answered
@@ -533,6 +563,9 @@ class JobsMixin:
                         continue   # a relay run goes on to its next stop
                 if await self._let_off_riders(st, job):
                     continue   # other fleets' members get off first; this trip goes out after them
+                moved = await self._replan_if_moved(st)
+                if moved is None:
+                    return   # its device is still flying somewhere (or its place isn't known yet): next tick
                 why = await self._beyond_sector(st, job)
                 if why:   # beyond the sector range: never sent (owner 2026-11-14), the job stops here
                     await self._block_far(job, st, why)

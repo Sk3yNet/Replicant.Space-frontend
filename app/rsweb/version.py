@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.598.0"
+VERSION = "1.598.1"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.598.1", "2026-12-04", "A trip retried after \"already in motion\" is planned again (route, wormhole gate, sector check) when its device has since moved to another system, and waits while the device is still flying (Joe: cargo vessel DB39148C, planned at FELIUMAR, was sent from ISOLITHOR to MOEN the long way, 29,200 ly). A logistics fleet's fill never sends a carrier that is busy in another job or flying on a recruiting tour."),
     ("1.598.0", "2026-12-03", "Shop: a stockpile kept at Riker's shop (SOL-3-1), so buying there only takes a replicant sent over. Each resource's target is its floor (editable, 500 of each by default, rares 0) or what 3 of each of today's listings cost, whichever is more; logistics tops it up like hub upkeep, keeps it reserved and never returns or consolidates it. Card above Other traders, with an on/off switch."),
     ("1.597.2", "2026-12-03", "Impact warning notices name the body the object strikes, not the game's envelope location (often another system: FALQUORYX-1-L4 for a strike on KELMONENT-1), say the warned devices are at risk, and show the impact time in the app's time zone (e.g. Dec 3, 2:33 PM EST) instead of raw ISO. Object detected notices show the ETA the same way."),
     ("1.597.1", "2026-12-03", "The fleet card's Merge box now shows when a single fleet is opened (Fleet details › one fleet listed only that fleet, so there was nothing to merge into). TWAFFY-OBJ-1 confirmed as the TWAFFY end of the gate (Joe)."),

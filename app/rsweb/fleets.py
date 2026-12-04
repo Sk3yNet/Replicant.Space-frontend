@@ -890,6 +890,11 @@ def gather_plan(fleet: dict, devices: list[dict], stars: dict, busy: set[str], r
     pos = {k: (v or {}).get("position") or {} for k, v in stars.items()}
     r = roster(fleet, devices)
     carriers = r["carriers"]
+    if fleet.get("role") == "logistics":
+        # a logistics fleet's carriers are always at work: only one out of every job and standing still may tour
+        # (live 2026-12-03: DB39148C, mid-run to XANDUNYR, was given a recruiting tour too, then sent off from Delta)
+        carriers = [c for c in carriers if c.get("device_code") not in busy and not c.get("location_stale")
+                    and not str(c.get("status") or "").startswith(("travel", "surg", "cruis"))]
     if not carriers:
         return {"carrier": None, "recruit": [], "tour": [], "problems": []}
     carrier_stars = {star_of(c.get("location")) for c in carriers}
