@@ -749,7 +749,7 @@ class Worker:
 
     # an automated command's answer: where the device now is (stow, deploy) and its directive. The answer's own
     # status word ("deployed", "directive_set") isn't a device status, so only stow and deploy set one
-    ANSWER_FIELDS = ("ami_directive", "ami_directive_status", "settings", "configuration")
+    ANSWER_FIELDS = ("ami_directive", "ami_directive_status", "settings", "configuration", "cargo", "cargo_used")
 
     async def note_answer(self, path: str, body: Any, resp: Any) -> None:
         """1.591.0 (Joe: keep the list current between reads): the answer to an automated command on the cached list,
@@ -808,7 +808,8 @@ class Worker:
             # aboard, and the fleet pass sent the same nine detaches at 23:17 and 23:19)
             self._spawn(self.note_tow(ev.get("device_code"), ev["payload"].get("target_code"),
                                       ev["event"] == "device.attached", ev.get("location")))
-        elif ev.get("event") in self.STATE_EVENTS and (ev["event"] in ("mining.stopped", "device.unfurled")
+        elif ev.get("event") in self.STATE_EVENTS and (ev["event"] in ("mining.stopped", "device.unfurled", "transport.collected",
+                                                                         "transport.delivered")
                                                         or any(self.event_changes(ev, None).values())):
             self._spawn(self.note_event(ev))
         if not watch:
@@ -853,7 +854,8 @@ class Worker:
                    "attached_devices", "controller_device_code")
     # events whose payload says what the device is doing now (1.591.0, Joe: keep the list current between reads)
     STATE_EVENTS = ("device.stowed", "device.deployed", "travel.departed", "mining.started", "mining.stopped",
-                    "device.compacted", "device.unfurled", "ami.adopted", "ami.released")
+                    "device.compacted", "device.unfurled", "ami.adopted", "ami.released", "transport.collected",
+                    "transport.delivered")
 
     @staticmethod
     def event_changes(ev: dict, d: dict | None) -> dict[str, dict]:
@@ -876,6 +878,26 @@ class Worker:
             return {code: {"status": f"mining ({p['resource_type']})"}}
         if e == "mining.stopped" and status.startswith("mining"):
             return {code: {"status": "idle"}}
+        if e in ("transport.collected", "transport.delivered") and isinstance(p.get("cargo_after"), (int, float)):
+            # 1.599.0: the hold as it is now. Before, a deposit left the cached list showing a full hold until the next
+            # device list, and the logistics pass in between sent the "full" freighter to deliver far piles it never
+            # loaded (live 2026-12-04: about a dozen freighters flew empty for 3–5 h each)
+            from .shapes import as_amounts
+            after = float(p["cargo_after"])
+            have = as_amounts((d or {}).get("cargo") or [])
+            if d is not None and abs(sum(have.values()) - after) < 0.5:
+                return {}   # already shows it (the command's own answer came first)
+            sign = 1 if e == "transport.collected" else -1
+            new = dict(have)
+            for x, q in as_amounts(p.get("resources") or {}).items():
+                new[x] = new.get(x, 0.0) + sign * q
+            new = {x: q for x, q in new.items() if q >= 0.5}
+            if abs(sum(new.values()) - after) >= 0.5:
+                if after >= 0.5:
+                    return {}   # can't tell what's aboard: the next device list says
+                new = {}
+            return {code: {"cargo": [{"resource_type": x, "quantity": q} for x, q in sorted(new.items())],
+                           "cargo_used": after}}
         if e == "device.compacted":
             return {code: {"status": "compacted"}}
         if e == "device.unfurled" and status.startswith(("compact", "unfurl")):

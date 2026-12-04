@@ -1776,3 +1776,18 @@ def test_a_non_operational_device_makes_its_repair_patrol_urgent():
     r = next(x for x in p["requests"] if x["id"] == "repair:Z")
     assert r["tier"] == 0 and r["to"] == "Z-3" and "Y2 non-operational" in r["label"]
     assert any(x["req"] == "repair:Z" for x in p["runs"])
+
+
+def test_a_hold_loaded_elsewhere_doesnt_return_a_far_pile():
+    """Live 2026-12-04: freighters listed full at a hub (they had just deposited there) were sent to "return" far piles
+    with no pickup leg and flew empty for hours. A return counts a hold only at the pile's own system."""
+    devs = world()
+    devs[2]["print_queue"], devs[2]["status"], devs[2]["printing"] = [], "idle", None
+    devs[0].update(cargo_capacity=500, cargo=[{"resource_type": "volatiles", "quantity": 500}], cargo_used=500)
+    p = run_plan(devs, {"B-BELT": {"volatiles": 80}})
+    assert not any(x["req"] == "return:B-BELT" for x in p["runs"])
+    # at the pile itself the load does count (e.g. loaded there on a trip that failed)
+    devs[0]["location"] = "B-BELT"
+    p = run_plan(devs, {"B-BELT": {"volatiles": 80}})
+    run = next(x for x in p["runs"] if x["req"] == "return:B-BELT")
+    assert cargo(run) == ["F1"]

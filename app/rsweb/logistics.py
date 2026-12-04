@@ -1161,12 +1161,19 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                                                  d["device_code"]), default=None)
             seats = attach_free(ride) if ride else 0
             group, taken, waits = [], {}, False
+
+            def held_here(d: dict, fstar: str = fstar) -> dict[str, float]:
+                # a return moves one pile: a hold loaded somewhere else doesn't empty it (live 2026-12-04: freighters
+                # that had just deposited at a hub, still listed full, flew empty for hours "returning" far piles)
+                if r["kind"] == "return" and star_of(d.get("location")) != fstar:
+                    return {}
+                return held(d)
             while need:
                 left = sum(min(q, sum(spare[l].get(x, 0.0) for l in piles if star_of(l) == fstar)) for x, q in need.items())
                 if left < 1:
                     break
                 cands = [d for c, d in free.items() if c not in used and c != (ride or {}).get("device_code")
-                         and (room(d) >= 1 or any(held(d).get(x, 0.0) >= 1 for x in need))
+                         and (room(d) >= 1 or any(held_here(d).get(x, 0.0) >= 1 for x in need))
                          and (can_surge(d) or (star_of(d.get("location")) == fstar and fstar in commandable
                                                and (same or (ride and seats >= 1)))
                               or (ride and seats >= 1 and star_of(d.get("location")) != fstar))
@@ -1182,7 +1189,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                 # the pile (a hauler doesn't nibble at a 500-unit pile a freighter takes in one go: Joe 2026-11-20), then
                 # nearest (by relay hop), then the smallest that takes the rest in one go, else the biggest
                 def aboard(d: dict) -> float:
-                    return sum(min(q, held(d).get(x, 0.0)) for x, q in need.items())
+                    return sum(min(q, held_here(d).get(x, 0.0)) for x, q in need.items())
 
                 def small(d: dict) -> bool:
                     return room(d) < SMALL_SHARE * left and aboard(d) < 1
@@ -1220,7 +1227,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                         waits = True   # the reason is given: no "no cargo devices" below
                         break
                 cap, legs, carry = room(cargo), [], {}
-                for x, h in held(cargo).items():   # what it already carries counts first: nothing to pick up for that
+                for x, h in held_here(cargo).items():   # what it already carries counts first: nothing to pick up for that
                     q = math.floor(min(need.get(x, 0.0), h))
                     if q >= 1:
                         need[x] -= q

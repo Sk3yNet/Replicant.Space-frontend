@@ -111,3 +111,31 @@ def test_events_and_automated_answers_go_on_the_cached_list(client):
                        {"device_code": "SC000001", "status": "deployed", "deployed_from": "VS000001",
                         "location": "TANIUBOR-3-L4"})
     assert by()["SC000001"]["status"] == "idle" and by()["SC000001"]["location"] == "TANIUBOR-3-L4"
+
+
+def test_transport_events_and_deposit_answers_update_the_cached_hold(client):
+    """Live 2026-12-04: a freighter that had just deposited still showed a full hold, and the next logistics pass sent
+    it empty to "deliver" far piles. The hold now follows the transport events and the deposit's answer."""
+    db = client.app.state.db
+    w = client.app.state.worker
+    client.portal.call(db.kv_patch_rows, "devices", [
+        {"device_code": "FR000001", "status": "idle", "location": "FALQUORYX-BELT-1",
+         "cargo": [{"resource_type": "volatiles", "quantity": 500}], "cargo_used": 500},
+        {"device_code": "FR000002", "status": "idle", "location": "KELMONENT-3-L4", "cargo": [], "cargo_used": 0}])
+
+    def by():
+        return {d["device_code"]: d for d in client.portal.call(db.kv_get, "devices", [])}
+    client.portal.call(w.note_event, {"event": "transport.delivered", "device_code": "FR000001",
+                                      "payload": {"cargo_after": 0, "resources": {"volatiles": 500}, "total": 500}})
+    assert by()["FR000001"]["cargo"] == [] and by()["FR000001"]["cargo_used"] == 0
+    client.portal.call(w.note_event, {"event": "transport.collected", "device_code": "FR000002",
+                                      "payload": {"cargo_after": 300, "resources": {"carbon": 300.0}, "total": 300}})
+    assert by()["FR000002"]["cargo"] == [{"resource_type": "carbon", "quantity": 300.0}]
+    # the same collect seen again (answer first, then the event) doesn't count twice
+    client.portal.call(w.note_event, {"event": "transport.collected", "device_code": "FR000002",
+                                      "payload": {"cargo_after": 300, "resources": {"carbon": 300.0}, "total": 300}})
+    assert by()["FR000002"]["cargo_used"] == 300 and len(by()["FR000002"]["cargo"]) == 1
+    # an automated deposit's answer empties the hold too
+    client.portal.call(w.note_answer, "/devices/FR000002", {"command": "deposit_resources"},
+                       {"device_code": "FR000002", "status": "idle", "cargo": [], "cargo_used": 0})
+    assert by()["FR000002"]["cargo"] == [] and by()["FR000002"]["cargo_used"] == 0
