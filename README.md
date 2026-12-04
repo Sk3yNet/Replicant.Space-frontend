@@ -209,7 +209,7 @@ Rules run in the app container, so they keep going with the browser closed. The 
 4. **Deploy the stack.** Portainer pulls the `app` and `nginx` images from GHCR, where GitHub Actions (`.github/workflows/images.yml`) publishes them on every push. If the packages are private, add **Registries ▸ Add registry ▸ Custom registry** first: `ghcr.io`, your GitHub username and a classic token with only `read:packages`.
 5. Open `https://<PUBLIC_HOST>`, sign in with Google, and the dashboard fills in within a minute.
 
-**Updating:** push to `main`; Actions publishes new images in a few minutes. With GitOps polling and **Re-pull image** on, Portainer picks them up on its next poll; otherwise open the stack and choose **Pull and redeploy**. The SQLite volume `rsweb-data` survives redeploys.
+**Updating:** push to `main`; Actions publishes new images in a few minutes. With GitOps polling on, Portainer pulls them on its next poll (`pull_policy: always`); otherwise open the stack and choose **Pull and redeploy**. The SQLite volume `rsweb-data` survives redeploys.
 
 **Rotating the game token:** use account recovery on replicant.space, paste the new token into the stack's `RS_API_TOKEN`, and choose **Update the stack**.
 
