@@ -99,7 +99,8 @@ def describe(g: dict) -> str:
 
 def galaxy_movers(groups: list[dict], positions: dict[str, dict]) -> list[dict]:
     """Trips between stars, for the galaxy map: their legs as segments between star positions with times (ms).
-    A cruise leg keeps the device at its star; legs to or from a star we have no position for are left out."""
+    A cruise leg keeps the device at its star; legs to or from a star we have no position for are left out. A wormhole
+    leg is marked `gate`, and so is the trip (`via_gate`)."""
     out = []
     for g in groups:
         if star_of(g["origin"]) == star_of(g["destination"]):
@@ -109,11 +110,15 @@ def galaxy_movers(groups: list[dict], positions: dict[str, dict]) -> list[dict]:
             a, b = positions.get(star_of(x["from"])), positions.get(star_of(x["to"]))
             if not a or not b:
                 continue
-            segs.append({"a": a, "b": b, "t0": int(x["t0"] * 1000), "t1": int(x["t1"] * 1000)})
+            sg = {"a": a, "b": b, "t0": int(x["t0"] * 1000), "t1": int(x["t1"] * 1000)}
+            if is_jump(x):
+                sg["gate"] = True   # a wormhole transit: the map draws it as two apertures, not a line across the galaxy
+            segs.append(sg)
         if not segs:
             continue
         out.append({"label": g["label"], "codes": g["codes"], "origin": star_of(g["origin"]),
-                    "destination": g["destination"], "t0": int(g["t0"] * 1000), "t1": int(g["t1"] * 1000), "segs": segs})
+                    "destination": g["destination"], "t0": int(g["t0"] * 1000), "t1": int(g["t1"] * 1000), "segs": segs,
+                    "via_gate": any(sg.get("gate") for sg in segs)})
     return out
 
 

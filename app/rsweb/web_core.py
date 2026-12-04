@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
+from .transit import is_jump as _is_jump
 from .api import ApiError
 from .db import now_iso, row_event
 from .ingest import auto_read_cfg, message_unread
@@ -1257,13 +1258,15 @@ def build_system_view(star: str, scan: dict, devices: list[dict], inventory: lis
                 way.add("in")
             else:
                 continue
-            if a and b:
-                segs.append([round(a[0], 1), round(a[1], 1), round(b[0], 1), round(b[1], 1), int(x["t0"] * 1000), int(x["t1"] * 1000)])
+            if a and b:   # [6]: 1 on a wormhole leg (drawn in the gate color)
+                segs.append([round(a[0], 1), round(a[1], 1), round(b[0], 1), round(b[1], 1), int(x["t0"] * 1000), int(x["t1"] * 1000),
+                             1 if _is_jump(x) else 0])
         if segs:
             other = star_of(g["destination"]) if "out" in way else star_of(g["origin"]) if "in" in way else None
             shapes["movers"].append({"label": g["label"], "codes": g["codes"], "destination": g["destination"],
                                      "origin": g["origin"], "segs": segs, "t0": int(g["t0"] * 1000), "t1": int(g["t1"] * 1000),
-                                     "way": "out" if "out" in way else "in" if "in" in way else "local", "other": other})
+                                     "way": "out" if "out" in way else "in" if "in" in way else "local", "other": other,
+                                     "via_gate": any(sg[6] for sg in segs)})
     return shapes
 
 
@@ -1751,6 +1754,12 @@ async def map_payload(request: Request, part: str = "all") -> dict:
             positions = await _rn.star_pos(db)
         items = await request.app.state.worker.automations.fleets()
         fleets = [fl.activity(f, st["devices"], status_class) for f in items]
+        from . import wormhole as _wh
+        for f in fleets:   # a mission headed through a wormhole: the map draws its line as gate apertures
+            at = ((f.get("stars") or []) + [f.get("home")])[0]
+            g = _wh.gate_for(at, f.get("target"), positions) if at and f.get("target") and at != f.get("target") else None
+            if g:
+                f["gate"] = [g[0], g[2]]
         # observatories prospecting now: a cone from the system along the direction (reach / width learned from finds)
         from .observatory import is_observatory, live_prospect, reach_estimate
         runs = await db.kv_get("observatory_runs", {}) or {}

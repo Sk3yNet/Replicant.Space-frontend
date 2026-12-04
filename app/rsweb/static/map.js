@@ -177,6 +177,26 @@ const ringTex = (() => {
   g.beginPath(); g.arc(64, 64, 56, 0, Math.PI * 2); g.stroke();
   return new THREE.CanvasTexture(c);
 })();
+// wormhole aperture: a bright rim round a dark swirl (the trip disappears into it and comes out of its twin)
+const gateTex = (() => {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const fill = g.createRadialGradient(64, 64, 8, 64, 64, 56);
+  fill.addColorStop(0, "rgba(255,255,255,.05)"); fill.addColorStop(.8, "rgba(255,255,255,.35)"); fill.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = fill; g.beginPath(); g.arc(64, 64, 56, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "rgba(255,255,255,1)"; g.lineWidth = 7;
+  g.beginPath(); g.arc(64, 64, 50, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 3;
+  for (let k = 0; k < 3; k++) {   // three spiral arms
+    g.beginPath();
+    for (let t = 0; t <= 1; t += .05) {
+      const a = k * 2 * Math.PI / 3 + t * 2.6, r = 8 + t * 38;
+      g[t ? "lineTo" : "moveTo"](64 + r * Math.cos(a), 64 + r * Math.sin(a));
+    }
+    g.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+})();
 // marker shapes (MARK_SHAPE), drawn white on a 64 px canvas and tinted by the sprite's color
 function shapeTex(draw) {
   const c = document.createElement("canvas"); c.width = c.height = 64;
@@ -702,7 +722,7 @@ function flowingDash(opts) {
 const FLEET = 0x3fd0c9;
 const ROLE_ICON = { mining: "⛏", explore: "◎", trade: "⇄" };
 function buildFleets() {
-  clearGroup(fleetGroup);
+  clearGroup(fleetGroup); gates.fleet.length = 0;
   fleetLabels.forEach(l => l.el.remove()); fleetLabels.length = 0;
   const perStar = {};
   for (const f of data.fleets || []) {
@@ -714,10 +734,15 @@ function buildFleets() {
     const at = here[0] || byName[f.home];
     if (!at) continue;
     const to = f.target && f.target !== at.designation ? byName[f.target] : null;
+    const gate = to && f.gate ? f.gate.map(n => byName[n]) : null;
     if (to) {
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([pos(at), pos(to)]),
-        flowingDash({ color: FLEET, dashSize: .35, gapSize: .7, transparent: true, opacity: .55 }));
-      line.computeLineDistances(); fleetGroup.add(line);
+      const legs = gate && gate[0] && gate[1] ? [[at, gate[0]], [gate[1], to]] : [[at, to]];
+      if (legs.length > 1) gateLeg(fleetGroup, gates.fleet, pos(gate[0]), pos(gate[1]), .7);
+      for (const [p, q] of legs.filter(([p, q]) => p !== q)) {
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([pos(p), pos(q)]),
+          flowingDash({ color: FLEET, dashSize: .35, gapSize: .7, transparent: true, opacity: .55 }));
+        line.computeLineDistances(); fleetGroup.add(line);
+      }
       const tg = fleetSprites.sprite({ map: ringTex, color: FLEET, opacity: .45 });
       tg.scale.set(3.4, 3.4, 1); tg.position.copy(pos(to));
     }
@@ -725,7 +750,7 @@ function buildFleets() {
     const doing = f.phase ? `${f.phase}${f.state === "stalled" ? " (stalled)" : ""}` : f.state;
     const counts = [f.working && `${f.working} working`, f.moving && `${f.moving} moving`, f.idle && `${f.idle} idle`].filter(Boolean).join(", ");
     const d = document.createElement("div");
-    d.innerHTML = `${ROLE_ICON[f.role] || "⚑"} <b>${esc(f.name)}</b> · ${esc(doing)}${to ? ` → ${esc(to.designation)}` : ""}` +
+    d.innerHTML = `${ROLE_ICON[f.role] || "⚑"} <b>${esc(f.name)}</b> · ${esc(doing)}${to ? ` → ${esc(to.designation)}${gate ? " ⊚ via gate" : ""}` : ""}` +
       (counts ? `<span class="fl-more" style="opacity:.65"> · ${counts}</span>` : "");
     if (f.note) d.title = f.note;
     Object.assign(d.style, { position: "absolute", color: f.state === "stalled" ? "#ffb74d" : "#8ee8e3", pointerEvents: "none",
@@ -733,7 +758,7 @@ function buildFleets() {
     el.appendChild(d);
     fleetLabels.push({ el: d, v: pos(at), dy: 8 + n * 14, more: d.querySelector(".fl-more") });
   }
-  fleetSprites.sync();
+  fleetSprites.sync(); placeGates();
 }
 
 // supply lines between systems: an arc bowed above the galactic plane, amber for materials, blue for trade.
@@ -1020,18 +1045,52 @@ function loadText(m) {
   const hold = l.cap > 0 ? (l.used > 0 ? `${l.used}/${l.cap}${res.length ? " " + res.slice(0, 2).join(", ") : ""}` : "empty") : "";
   return " · " + [hold, l.riders ? `${l.riders} aboard` : ""].filter(Boolean).join(", ");
 }
+// a wormhole leg (Joe 2026-12-04): no line across the galaxy, but a short stub from each end into an aperture, so a
+// gate trip can't be mistaken for a long surge. Stub and aperture keep a readable size on screen at any zoom.
+const GATE = 0xff5ad8, GATE_STUB = 4, GATE_STUB_PX = 26, GATE_PX = 22;   // stub: at least 4 ly and 26 px
+const gates = { move: [], fleet: [] };
+function gateLeg(group, list, a, b, opacity = .9) {
+  const dir = b.clone().sub(a); if (dir.lengthSq() === 0) return;
+  dir.normalize();
+  const mat = new THREE.LineBasicMaterial({ color: GATE, transparent: true, opacity });
+  for (const [from, d] of [[a, dir], [b, dir.clone().negate()]]) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, from.clone()]), mat);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: gateTex, color: GATE, transparent: true, opacity,
+                                                           sizeAttenuation: false, depthWrite: false }));
+    sp.renderOrder = 5;
+    group.add(line, sp);
+    list.push({ from, d, line, sp });
+  }
+}
+function placeGates() {
+  const h = el.clientHeight || 1, k = 2 * GATE_PX * HALF_FOV / h, hole = new THREE.Vector3();
+  for (const g of gates.move.concat(gates.fleet)) {
+    const perPx = 2 * camera.position.distanceTo(g.from) * HALF_FOV / h;
+    hole.copy(g.d).multiplyScalar(Math.max(GATE_STUB, GATE_STUB_PX * perPx)).add(g.from);
+    g.sp.position.copy(hole); g.sp.scale.set(k, k, 1);
+    const at = g.line.geometry.attributes.position; at.setXYZ(1, hole.x, hole.y, hole.z); at.needsUpdate = true;
+    g.line.geometry.computeBoundingSphere();
+  }
+}
 function buildMovers() {
-  moveGroup.clear();
+  moveGroup.clear(); gates.move.length = 0;
   movers.forEach(x => x.el.remove()); movers.length = 0;
   const byLoad = checked("opt-loads", true);
   for (const m of data.moving || []) {
     const ld = byLoad ? loadOf(m) : null, MOVE_C = ld ? LOAD_COLOR[ld] : MOVE;
-    const pts = [];
-    m.segs.forEach((sg, i) => { if (i === 0) pts.push(pos({ position: sg.a })); pts.push(pos({ position: sg.b })); });
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
-      flowingDash({ color: MOVE_C, dashSize: .6, gapSize: .5, transparent: true, opacity: .75 }));
-    line.computeLineDistances();
-    moveGroup.add(line);
+    const runs = [[]];   // the route as dashed runs, broken where it goes through a gate
+    for (const sg of m.segs) {
+      const a = pos({ position: sg.a }), b = pos({ position: sg.b }), run = runs[runs.length - 1];
+      if (sg.gate) { gateLeg(moveGroup, gates.move, a, b); runs.push([b]); continue; }
+      if (!run.length) run.push(a);
+      run.push(b);
+    }
+    for (const pts of runs.filter(r => r.length > 1)) {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+        flowingDash({ color: MOVE_C, dashSize: .6, gapSize: .5, transparent: true, opacity: .75 }));
+      line.computeLineDistances();
+      moveGroup.add(line);
+    }
     const cone = new THREE.Mesh(new THREE.ConeGeometry(.45, 1.4, 12), new THREE.MeshBasicMaterial({ color: MOVE_C }));
     moveGroup.add(cone);
     const d = document.createElement("div");
@@ -1040,6 +1099,7 @@ function buildMovers() {
     el.appendChild(d);
     movers.push({ m, cone, el: d, v: new THREE.Vector3() });
   }
+  placeGates();
 }
 const UP = new THREE.Vector3(0, 1, 0);
 function fmt(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), mi = Math.floor(s % 3600 / 60);
@@ -1056,7 +1116,7 @@ function placeMovers(now) {
     const dir = b.clone().sub(a);
     if (dir.lengthSq() > 0) x.cone.quaternion.setFromUnitVectors(UP, dir.normalize());   // the cone points where it's going
     const pct = Math.max(0, Math.min(100, Math.round(100 * (now - x.m.t0) / Math.max(1, x.m.t1 - x.m.t0))));
-    x.el.textContent = `▶ ${x.m.label}${loadText(x.m)} → ${x.m.destination} · ${pct}% · ${now < x.m.t1 ? fmt((x.m.t1 - now) / 1000) : "arriving"}`;
+    x.el.textContent = `▶ ${x.m.label}${loadText(x.m)} → ${x.m.destination}${x.m.via_gate ? " ⊚ via gate" : ""} · ${pct}% · ${now < x.m.t1 ? fmt((x.m.t1 - now) / 1000) : "arriving"}`;
   }
 }
 
@@ -1461,7 +1521,7 @@ function animate(t = 0) {
   }
   if (supplyGroup.visible && supplyLines.some(x => x.dots.length)) supplySprites.sync();
   if (!REDUCED_MOTION.matches) flowDash.value = t / 1000 * .8;   // map units a second
-  placeMovers(Date.now());
+  placeMovers(Date.now()); placeGates();
   if (OPTS.follow) follow();
   placeOthers(Date.now(), showLabels, w, h, camMoved);
   placeTrail(showLabels, w, h);

@@ -2,12 +2,14 @@
   <strong>Route to {{ r.final_destination or destination }}</strong>
   {% if r.final_destination_name %}<span class="muted">({{ r.final_destination_name }})</span>{% endif %}
   <div class="muted small">{% if r.total_distance_ly %}{{ r.total_distance_ly }} ly · {% endif %}{% if r.total_time_seconds is defined and r.total_time_seconds is not none %}{{ (r.total_time_seconds or 0) | round(1) }} s total{% endif %}</div>
+  {% set gl = namespace(n=0) %}{% for l in legs if l and ('wormhole' in (l.type or '') or 'gate' in (l.type or '')) %}{% set gl.n = gl.n + 1 %}{% endfor %}
+  {% if gl.n %}<div class="small gate-leg">⊚ Goes through the wormhole gate.</div>{% endif %}
   {% if hop_first %}<div class="small">{{ hop_first }}</div>
   {% elif via %}<div class="small">Re-routed via {{ via | join(', ') }}{% if saved %}: saves <strong>{{ hm(saved[0]) }}</strong> ({{ (100 * saved[0] / saved[1]) | round | int }} %) on the game's direct route of {{ hm(saved[1]) }}{% endif %}.</div>
   {% elif refused %}<div class="small muted">The planned waypoints were refused ({{ refused }}): the game's own route.</div>{% endif %}
   <table class="small">
     <tr><th>#</th><th>From</th><th>To</th><th>Type</th><th class="num">Distance</th><th class="num">Time</th></tr>
-    {% for l in legs if l %}<tr><td>{{ l.leg or loop.index }}</td><td>{{ l.from_name or l.from }}</td><td>{{ l.to_name or l.to }}</td><td>{{ l.type }}</td>
+    {% for l in legs if l %}<tr><td>{{ l.leg or loop.index }}</td><td>{{ l.from_name or l.from }}</td><td>{{ l.to_name or l.to }}</td><td>{% if 'wormhole' in (l.type or '') or 'gate' in (l.type or '') %}<span class="gate-leg" title="Through the wormhole gate: no transit time">⊚ {{ l.type }}</span>{% else %}{{ l.type }}{% endif %}</td>
       <td class="num">{{ l.distance_ly ~ ' ly' if l.distance_ly is defined else '' }}</td><td class="num">{{ l.time_seconds }}s</td></tr>{% endfor %}
   </table>
   <form class="inline" hx-post="/replicants/{{ code }}/travel" hx-target="closest .result" hx-swap="outerHTML" style="margin-top:8px">

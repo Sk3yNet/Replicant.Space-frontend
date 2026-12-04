@@ -182,6 +182,9 @@ color and note; either kind shows at any distance and wins the hover.
 - **Carrier loads**: ships in transit that carry resources or devices are colored by load (green full, amber
   part-loaded, gray empty) and their label says what's aboard; idle logistics carriers get a teal pallet badge (lower
   right) and the star's info counts them by type.
+- **Wormhole gate legs**: a ship's route or a fleet's mission line through a gate (DELTA ⇄ TWAFFY) ends in a magenta
+  aperture a few ly out at each end instead of crossing the galaxy, and its label says "via gate"; the system view draws
+  the gate leg solid magenta and the travel route preview marks the wormhole leg.
 - **Live**: ships in transit, fleets (dashed routes run toward the destination, still under reduced motion), supply
   lines, mining sparkles and prospecting cones (each observatory scan: a wave running out to its reach) redraw as
   events arrive.

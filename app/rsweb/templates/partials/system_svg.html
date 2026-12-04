@@ -52,10 +52,10 @@
       {% if view.oort %}<text x="{{ view.size - 170 }}" y="20">Oort {{ view.oort.au | round | int }} AU ↗</text>{% endif %}
       <g class="movers">{% for m in view.movers %}{% set s0 = m.segs[0] %}
         <g class="mover mover-{{ m.way }}" data-segs='{{ m.segs | tojson }}' data-t0="{{ m.t0 }}" data-t1="{{ m.t1 }}"
-           data-label="{{ m.label }} → {{ m.destination }}">
-          {% for sg in m.segs %}<line class="mover-path" x1="{{ sg[0] }}" y1="{{ sg[1] }}" x2="{{ sg[2] }}" y2="{{ sg[3] }}"/>{% endfor %}
+           data-label="{{ m.label }} → {{ m.destination }}{% if m.via_gate %} ⊚ via gate{% endif %}">
+          {% for sg in m.segs %}<line class="mover-path{% if sg[6] %} mover-gate{% endif %}" x1="{{ sg[0] }}" y1="{{ sg[1] }}" x2="{{ sg[2] }}" y2="{{ sg[3] }}"/>{% endfor %}
           <path class="mover-arrow" d="M 9 0 L -6 5.5 L -6 -5.5 Z" transform="translate({{ s0[0] }} {{ s0[1] }})"/>
           <text class="mover-label" x="{{ s0[0] + 10 }}" y="{{ s0[1] - 8 }}">{{ m.label }} → {{ m.destination }}</text>
-          <title>{{ m.codes | join(', ') }}: {{ m.origin }} → {{ m.destination }}{% if m.way == 'in' %} (arriving from {{ m.other }}){% elif m.way == 'out' %} (leaving for {{ m.other }}){% endif %}</title>
+          <title>{{ m.codes | join(', ') }}: {{ m.origin }} → {{ m.destination }}{% if m.way == 'in' %} (arriving from {{ m.other }}){% elif m.way == 'out' %} (leaving for {{ m.other }}){% endif %}{% if m.via_gate %}, through the wormhole gate{% endif %}</title>
         </g>{% endfor %}</g>
     </svg>

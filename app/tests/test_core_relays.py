@@ -1763,6 +1763,7 @@ def test_wormhole_leg_takes_no_trip_time():
     """Season 4's first patch (2026-11-17) lists a wormhole transit as a leg of its own, with no transit time: the other
     legs share the trip's time, the jump is instant."""
     from rsweb import transit
+    from rsweb.web import build_system_view
     d = {"device_code": "W1", "travel": {"origin": "DELTA-OBJ-1", "final_destination": "TWAFFY-11-L4",
                                          "departed_at": "1970-01-01T00:00:00Z", "final_arrives_at": "1970-01-01T00:10:00Z",
                                          "route": [{"from": "DELTA-OBJ-1", "to": "DELTA-OBJ-2", "type": "cruise", "time_seconds": 300},
@@ -1770,6 +1771,14 @@ def test_wormhole_leg_takes_no_trip_time():
                                                    {"from": "TWAFFY", "to": "TWAFFY-11-L4", "type": "cruise", "time_seconds": 300}]}}
     legs = transit.trip(d, now=0)["legs"]
     assert [round(x["t1"] - x["t0"]) for x in legs] == [300, 0, 300]
+
+    # the maps mark the gate leg (Joe 2026-12-04: tell a gate trip from a long surge at a glance)
+    pos = {"DELTA": {"x": 10257, "y": 26911, "z": 174}, "TWAFFY": {"x": 160, "y": -187, "z": -120}}
+    m = transit.galaxy_movers(transit.trips([d], now=0), pos)[0]
+    assert m["via_gate"] and [bool(sg.get("gate")) for sg in m["segs"]] == [False, True, False]
+    scan = {"planets": [{"designation": "DELTA-1", "orbital_distance_au": .3}], "objects": [{"designation": "DELTA-OBJ-2"}]}
+    v = build_system_view("DELTA", scan, [], [], [], None, transit.trips([d], now=0), pos)["movers"][0]
+    assert v["via_gate"] and [sg[6] for sg in v["segs"]] == [0, 1]
 
 
 def test_roaming_replicants_dont_cover_for_empty_carriers():

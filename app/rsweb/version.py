@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.599.0"
+VERSION = "1.600.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.600.0", "2026-12-04", "Maps show wormhole gate legs (Joe: tell a gate trip from a long travel at a glance). On the galaxy map a ship's route or a fleet's mission line through a gate no longer crosses the galaxy: a short magenta stub runs from each end into a wormhole aperture, and the label adds \"via gate\". The system view draws the gate leg solid magenta, and the travel route preview marks the wormhole leg and says the trip goes through the gate."),
     ("1.599.0", "2026-12-04", "Logistics: freighters no longer fly empty to deliver piles they never loaded (Joe asked why new carriers didn't shrink the backlog). An automated deposit left the cached device list showing a full hold until the next full read, and the logistics pass in between counted that phantom load toward far stockpile returns: about a dozen of the 47 cargo devices were on 3–5 h empty trips. The hold now follows the deposit's answer and the game's transport.collected / transport.delivered events, and a return counts a hold only at the pile's own system."),
     ("1.598.1", "2026-12-04", "A trip retried after \"already in motion\" is planned again (route, wormhole gate, sector check) when its device has since moved to another system, and waits while the device is still flying (Joe: cargo vessel DB39148C, planned at FELIUMAR, was sent from ISOLITHOR to MOEN the long way, 29,200 ly). A logistics fleet's fill never sends a carrier that is busy in another job or flying on a recruiting tour."),
     ("1.598.0", "2026-12-03", "Shop: a stockpile kept at Riker's shop (SOL-3-1), so buying there only takes a replicant sent over. Each resource's target is its floor (editable, 500 of each by default, rares 0) or what 3 of each of today's listings cost, whichever is more; logistics tops it up like hub upkeep, keeps it reserved and never returns or consolidates it. Card above Other traders, with an on/off switch."),

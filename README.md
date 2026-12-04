@@ -102,7 +102,8 @@ remembered in the browser.
 Open contracts (a sheet, upper right above the star) and approved shop trades (two arrows, upper left) are colored
 by the worst state there: red held, amber waiting for logistics, blue on its way, green approved, gray not approved;
 the star's info says why. Ships in transit carrying resources or devices are colored by load (green full, amber
-part-loaded, gray empty); a teal pallet (lower right) marks idle logistics carriers.
+part-loaded, gray empty); a teal pallet (lower right) marks idle logistics carriers. A leg through a wormhole gate is
+drawn as a short magenta stub into an aperture at each end ("via gate" in the label), not a line across the galaxy.
 
 *markers* takes a pasted list of systems (designations, names, or body and spot codes; one per line or separated by
 commas). *mark for now* rings each in bright green until the page reloads; *save markers* keeps a chosen shape (circle,
