@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.601.0"
+VERSION = "1.602.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.602.0", "2026-12-08", "System map (and the system's place lists) drop Kuiper and Oort objects (STAR-KUIPER-n) once the game stops tracking them, 24 h after a detect run last reported one (Joe: RENGRELOR had nearly a full ring of stale ones). One stays while devices of yours sit there or it is an open rock on the Defense page."),
     ("1.601.0", "2026-12-08", "Season update procedure reviewed (Joe): a new season reset now also clears last season's colony stations and the marks that kept miners and salvagers off a belt for good (no site for a resource, salvage gone, nothing to mine), since belts regenerate. tools/spec_diff.py compares the live game spec with the repo copy and lists removed names the app still uses; CLAUDE.md has a game update and season change checklist, and Features › Season changes describes the reset."),
     ("1.600.0", "2026-12-04", "Maps show wormhole gate legs (Joe: tell a gate trip from a long travel at a glance). On the galaxy map a ship's route or a fleet's mission line through a gate no longer crosses the galaxy: a short magenta stub runs from each end into a wormhole aperture, and the label adds \"via gate\". The system view draws the gate leg solid magenta, and the travel route preview marks the wormhole leg and says the trip goes through the gate."),
     ("1.599.0", "2026-12-04", "Logistics: freighters no longer fly empty to deliver piles they never loaded (Joe asked why new carriers didn't shrink the backlog). An automated deposit left the cached device list showing a full hold until the next full read, and the logistics pass in between counted that phantom load toward far stockpile returns: about a dozen of the 47 cargo devices were on 3–5 h empty trips. The hold now follows the deposit's answer and the game's transport.collected / transport.delivered events, and a return counts a hold only at the pile's own system."),

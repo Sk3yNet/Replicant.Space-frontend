@@ -206,6 +206,8 @@ color and note; either kind shows at any distance and wins the hover.
   others fade in with distance.
 - **Star sizes**: the Galaxy and System maps draw each star by its radius (the scan's `radius_solar`, else the typical
   radius of its spectral class, giants ten times that); the star's details say which.
+- **Kuiper and Oort objects** (STAR-KUIPER-n) show on the System map only while the game tracks them: 24 h after a
+  detect run last reported one, unless devices of yours are there or it is an open rock on the Defense page.
 - **Other players** (coral): their fixed devices from the latest device scans, a shield where someone else's ward or
   hub is, and an arrow for each arrival or departure your beacons logged in the last hour (with the likely other end of
   the trip), all fading with distance from the point the view is centered on. A replicant's vessel scans the devices

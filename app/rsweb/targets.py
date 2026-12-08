@@ -13,6 +13,8 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from datetime import datetime, timedelta, timezone
+
 from .db import now_iso
 from .commands import moon_numbers
 from .shapes import as_amounts
@@ -63,6 +65,18 @@ def _loc_range(star: str) -> tuple[str, str]:
     """Locations in a system as an index-friendly range: "STAR-" ≤ location < "STAR." ('.' follows '-'), the same
     as LIKE 'STAR-%' but able to use ix_events_loc_event."""
     return f"{star}-", f"{star}."
+
+
+KUIPER_HOURS = 24.0   # a detected Kuiper object stays this long (docs; rockchase.KUIPER_HOURS)
+
+
+def _iso(v: str | None) -> str | None:
+    """A timestamp as UTC ISO text ('…+00:00'), comparable as a string with now_iso(); None when unreadable."""
+    try:
+        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 def in_star(code: str, star: str) -> bool:
@@ -120,12 +134,22 @@ async def system_targets(db, star: str) -> dict:
             add(o.get("location") or o.get("designation"),
                 " · ".join(str(x) for x in [o.get("title"), (o.get("megastructure_type") or o.get("object_type") or "").replace("_", " ")] if x))
 
+    # Kuiper / Oort objects (STAR-KUIPER-n) are tracked for KUIPER_HOURS after a detect run finds them: keep the
+    # newest time each was reported, so the stale ones can be dropped below (Joe 2026-12-08: RENGRELOR's ring)
+    seen: dict[str, str] = {}
+
+    def saw(codes, at: str | None) -> None:
+        for c in codes:
+            if isinstance(c, str) and category(c, star) == "asteroid" and at and at > seen.get(c, ""):
+                seen[c] = at
+
     # cached location details (resource sites etc.)
-    for r in await db.fetchall("SELECT key, value FROM kv WHERE key LIKE ?", (f"loc:{star}%",)):
+    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key LIKE ?", (f"loc:{star}%",)):
         loc_code = r["key"][4:]
         if not (loc_code == star or loc_code.startswith(star + "-")):
             continue
         detail = json.loads(r["value"])
+        saw(_codes_in(detail, pat), r["updated_at"])
         for site in detail.get("resource_sites") or []:
             if isinstance(site, str):
                 add(site, "resource site")
@@ -141,10 +165,11 @@ async def system_targets(db, star: str) -> dict:
             add(c)
 
     # events: scan/search reports, salvage, mining sites, arrivals …
-    rows = await db.fetchall("SELECT event, location, payload FROM events WHERE star=? OR (location >= ? AND location < ?) "
-                             "ORDER BY seq DESC LIMIT 3000", (star, *_loc_range(star)))
+    rows = await db.fetchall("SELECT event, location, payload, created_at, received_at FROM events WHERE star=? OR "
+                             "(location >= ? AND location < ?) ORDER BY seq DESC LIMIT 3000", (star, *_loc_range(star)))
     for r in rows:
         p = json.loads(r["payload"] or "{}")
+        saw([r["location"], p.get("designation"), *_codes_in(p, pat)], _iso(r["created_at"] or r["received_at"]))
         name = r["event"]
         if name == "salvage.discovered":
             add(p.get("designation") or p.get("location"), " · ".join(str(x) for x in [p.get("name"), p.get("salvage_type")] if x) or "salvage")
@@ -186,6 +211,12 @@ async def system_targets(db, star: str) -> dict:
             and "asteroid" not in str(o.get("object_type") or "")}   # a scan can be older than the rock's end
     live |= {des for des, o in tracked.items() if in_star(des, star) and not o.get("closed")}
     for code in [c for c, t in found.items() if t["category"] == "object" and c not in live and not here_devices.get(c)]:
+        found.pop(code)
+    # a Kuiper / Oort object shows while the game still tracks it: reported within KUIPER_HOURS, an open rock, or
+    # devices of yours there
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=KUIPER_HOURS)).isoformat(timespec="seconds")
+    for code in [c for c, t in found.items() if t["category"] == "asteroid" and seen.get(c, "") < cutoff
+                 and not here_devices.get(c) and not (c in tracked and not tracked[c].get("closed"))]:
         found.pop(code)
     for code, t in found.items():
         t["devices"] = here_devices.get(code, 0)

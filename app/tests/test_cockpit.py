@@ -80,15 +80,26 @@ def test_detected_kuiper_asteroids_are_offered_as_destinations(client):  # noqa:
     from rsweb.targets import category, system_targets
     db = client.app.state.db
     assert category("RENGRELOR-KUIPER-3", "RENGRELOR") == "asteroid" and category("X-OORT-12", "X") == "asteroid"
-    for n, (comp, mass) in enumerate((("rock", "medium"), ("ice", "large")), 1):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    # Joe 2026-12-08: a detected object is tracked for 24 h; older ones (KUIPER-3, found 30 h ago) leave the map
+    for n, (comp, mass, ago) in enumerate((("rock", "medium", 1), ("ice", "large", 23), ("ice", "small", 30)), 1):
+        at = (now - timedelta(hours=ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
         client.portal.call(db.execute, "INSERT INTO events(id, event, category, device_code, star, location, payload, created_at, received_at) "
                            "VALUES(?,?,?,?,?,?,?,?,?)",
                            (f"det{n}", "detect.completed", "detect", "12C3178E", "RENGRELOR", "RENGRELOR-KUIPER",
                             json.dumps({"designation": f"RENGRELOR-KUIPER-{n}", "composition": comp, "mass_class": mass}),
-                            "2026-11-15T10:00:00+00:00", "2026-11-15T10:00:00+00:00"))
+                            at, at))
     t = client.portal.call(system_targets, db, "RENGRELOR")
     rocks = {x["code"]: x["note"] for x in t["targets"] if x["category"] == "asteroid"}
     assert rocks == {"RENGRELOR-KUIPER-1": "medium · rock", "RENGRELOR-KUIPER-2": "large · ice"}
+    # an untracked one with devices of yours still sitting there stays
+    devs = client.portal.call(db.kv_get, "devices", []) or []
+    client.portal.call(db.kv_set, "devices", devs + [{"device_code": "AA000001", "device_type": "vector_charge",
+                                                      "location": "RENGRELOR-KUIPER-3", "status": "idle"}])
+    t = client.portal.call(system_targets, db, "RENGRELOR")
+    assert "RENGRELOR-KUIPER-3" in {x["code"] for x in t["targets"]}
+    client.portal.call(db.kv_set, "devices", devs)
     # live 2026-11-16: travel to one is refused ("Invalid destination format"), so the travel spot list leaves them out;
     # a vector charge at the belt launches them by name (detonate target)
     r = client.get("/print-queue/locations?dest_star=RENGRELOR", headers=HX).text
