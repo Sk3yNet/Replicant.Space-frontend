@@ -4,7 +4,7 @@ asteroids drift away, AMI directives pause, and the galaxy around you may change
 - Hold: when GET /overview reports a new season number (ingest.sync_overview), or you pause by hand (Dashboard ›
   Story), kv "season_hold" is set and the engine stops: no passes, no new automated jobs, and jobs already running wait
   (ones you started yourself still run). Only you lift it (Resume automations).
-- Copy before the change: every SNAP_HOURS while not held, kv "season_snapshot" keeps what we'd compare afterwards:
+- Copy before the change: every SNAP_HOURS (SNAP_HOURS_NEAR in the season's last NEAR_DAYS) while not held, kv "season_snapshot" keeps what we'd compare afterwards:
   device places and states (AMI directives included), fleets, loadouts, ward orders, contract deliveries, replicant
   places and the star positions. It isn't refreshed while held, so it shows the galaxy as it was.
 """
@@ -16,7 +16,9 @@ from typing import Any
 HOLD_KV = "season_hold"
 SEASON_KV = "season"
 SNAP_KV = "season_snapshot"
-SNAP_HOURS = 6.0
+SNAP_HOURS = 24.0        # seasons are months apart, and an entered outage or a pause by hand takes a fresh copy anyway
+SNAP_HOURS_NEAR = 6.0    # ... but in the season's last week (likely_end) a change can come any day
+NEAR_DAYS = 7
 DEVICE_KEYS = ("device_type", "location", "status", "tags", "replicant_code", "stowed_in_device_code",
                "attached_to_device_code", "ami_directive", "ami_directive_status", "directive")
 
@@ -103,6 +105,12 @@ def likely_end(ov: dict | None) -> tuple[str, int] | None:
     return day.isoformat(), (day - datetime.now(timezone.utc).date()).days
 
 
+def snap_hours(ov: dict | None) -> float:
+    """How often the pre-change copy is taken: daily, every few hours once the season's likely end is near."""
+    end = likely_end(ov)
+    return SNAP_HOURS_NEAR if end is not None and end[1] <= NEAR_DAYS else SNAP_HOURS
+
+
 async def snapshot(db: Any) -> dict:
     """The state worth comparing after a time skip, small enough for the kv store."""
     devices = await db.kv_get("devices", []) or []
@@ -114,8 +122,8 @@ async def snapshot(db: Any) -> dict:
         "devices": {d["device_code"]: {k: d[k] for k in DEVICE_KEYS if d.get(k) not in (None, [], "")}
                     for d in devices if isinstance(d, dict) and d.get("device_code")},
         "replicants": {c: (r.get("location") or r.get("current_location")) for c, r in reps.items() if isinstance(r, dict)},
-        "stars": {s["designation"]: s.get("position") for s in cat.get("stars") or []
-                  if isinstance(s, dict) and s.get("designation")},
+        # which stars exist (compare lists added and gone ones); positions were most of a 7.8 MB copy (2026-12-08)
+        "stars": sorted(s["designation"] for s in cat.get("stars") or [] if isinstance(s, dict) and s.get("designation")),
         "fleets": await db.kv_get("fleets", []) or [],
         "loadouts": await db.kv_get("loadouts", {}) or {},
         "ward_orders": {k: await db.kv_get(k, {}) or {} for k in ("ward_orders", "relay_requests", "beacon_requests")},

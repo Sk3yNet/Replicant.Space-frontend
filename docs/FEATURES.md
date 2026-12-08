@@ -1171,8 +1171,8 @@ A season ends in a time skip (devices may move, events end, AMI directives pause
   are shown in UTC and in your time zone. A text naming another zone than UTC is refused rather than guessed. A pause
   you set yourself is left alone, and a new season found during the window keeps automations paused until you resume.
 - Asteroid evacuations run through any pause.
-- Every 6 hours a copy of device places and states, fleets, loadouts, ward / relay / beacon orders, contract
-  deliveries, replicant places and star positions is kept; it's frozen while paused.
+- Once a day (every 6 hours in the season's last week, by its likely end) a copy of device places and states, fleets, loadouts, ward / relay / beacon orders, contract
+  deliveries, replicant places and which stars exist is kept; it's frozen while paused.
 - **What changed** (`/season/report`, linked from the pause banner and the Story card) compares that copy with the galaxy
   now: devices that moved, vanished or changed status or AMI directive, new devices, replicants that moved, and stars
   added to or gone from the catalog.

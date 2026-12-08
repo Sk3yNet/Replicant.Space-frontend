@@ -63,3 +63,13 @@ def test_story_card_takes_location_entries_without_system(client):
     assert r.status_code == 200
     assert 'href="/systems/BALEL"' in r.text and "Tianjin Station (BALEL-OBJ-2)" in r.text and "Nowhere" in r.text
     assert 'href="/systems/MIRFAKA"' in r.text
+
+
+def test_snapshot_daily_until_the_seasons_last_week():
+    """The pre-change copy is megabytes (7.8 MB live 2026-12-08): daily, every 6 h only in the season's last week."""
+    from datetime import datetime, timedelta, timezone
+    from rsweb import season
+    day = lambda n: (datetime.now(timezone.utc) + timedelta(days=n)).date().isoformat()
+    assert season.snap_hours(None) == season.SNAP_HOURS == 24
+    assert season.snap_hours({"events": [{"visible_until": day(30)}]}) == 24
+    assert season.snap_hours({"storylines": [{"visible_until": day(5)}]}) == season.SNAP_HOURS_NEAR == 6

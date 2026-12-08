@@ -464,10 +464,12 @@ class JobsMixin:
         return await stations.run_pass(self)
 
     async def season_snapshot_pass(self) -> list[str]:
-        """The pre-change copy (season.py), every few hours; never while held, so it keeps the galaxy as it was."""
+        """The pre-change copy (season.py), daily (every few hours in the season's last week); never while held, so it
+        keeps the galaxy as it was."""
         from . import season
         # the copy is megabytes: its row's write time says how old it is without reading it
-        if (_ts(await self.db.kv_updated(season.SNAP_KV)) or _now() - timedelta(days=1)) > _now() - timedelta(hours=season.SNAP_HOURS):
+        hours = season.snap_hours(await self.db.kv_get("overview", {}))
+        if (_ts(await self.db.kv_updated(season.SNAP_KV)) or _now() - timedelta(days=30)) > _now() - timedelta(hours=hours):
             return []
         await self.db.kv_set(season.SNAP_KV, await season.snapshot(self.db))
         return []
