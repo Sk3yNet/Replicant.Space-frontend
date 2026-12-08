@@ -1,0 +1,23 @@
+<div class="row between"><h2>Logistics capacity</h2>{% if a.at %}<span class="muted small">last pass {{ a.at | ago }}</span>{% endif %}</div>
+{% if not a.kinds and not a.unmet %}<p class="muted small">No logistics pass yet, or no logistics fleet.</p>
+{% else %}
+{% if a.short %}
+<p><b>Short of carriers.</b> {% for r in a.short %}{{ r.waiting }} request{{ 's' if r.waiting != 1 }} wait{{ 's' if r.waiting == 1 }} for {{ r.label }} ({{ r.busy }} of {{ r.total }} on jobs, none free): add about <b>{{ r.add }} {{ r.type }}{{ 's' if r.add != 1 and r.type }}</b>{% if r.rough %} (rough: no trip finished in the last {{ clear_hours }} h to measure the pace){% endif %}.{% if not loop.last %} {% endif %}{% endfor %}</p>
+{% elif a.waiting %}
+<p><b>Enough carriers, but some can't reach the work.</b> {{ a.waiting }} request{{ 's' if a.waiting != 1 }} wait{{ 's' if a.waiting == 1 }} for a carrier while some of that kind are free: they are too far, out of comms or the wrong size. See the reasons on <a href="/fleets/logistics">Fleets › Logistics</a>.</p>
+{% else %}
+<p><b>Logistics keeps up.</b> Nothing waits for a carrier.</p>
+{% endif %}
+<table class="small">
+  <tr><th>Kind</th><th class="num">Carriers</th><th class="num">On jobs</th><th class="num">Free</th><th class="num" title="moving, stowed, attached or out of comms">Other</th><th class="num">Waiting</th><th class="num" title="requests fulfilled per carrier in the last {{ clear_hours }} h">Pace</th><th>Add</th></tr>
+  {% for r in a.kinds %}<tr>
+    <td>{{ r.label }}{% if r.cats %}<div class="muted">{% for c, n in r.cats %}{{ categories.get(c, c) }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}</td>
+    <td class="num">{{ r.total }}</td><td class="num">{{ r.busy }}</td><td class="num">{{ r.free }}</td><td class="num">{{ r.away }}</td>
+    <td class="num">{% if r.waiting %}<b>{{ r.waiting }}</b>{% else %}0{% endif %}</td>
+    <td class="num">{{ r.pace if r.pace is not none else '—' }}</td>
+    <td>{% if r.add %}<b>{{ r.add }}</b> {{ r.type }}{% elif r.waiting %}<span class="muted">none: some are free</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+  </tr>{% endfor %}
+</table>
+{% if a.other %}<p class="muted small">{{ a.other }} more request{{ 's' if a.other != 1 }} wait{{ 's' if a.other == 1 }} on something more carriers won't fix{% if a.other_top %}: {% for w, n in a.other_top %}{{ w }} ({{ n }}){% if not loop.last %}; {% endif %}{% endfor %}{% endif %}.</p>{% endif %}
+<p class="muted small">From the last logistics pass. "Add" would clear today's wait in about {{ clear_hours }} h at the pace each carrier kept over the last {{ clear_hours }} h. <a href="/fleets/logistics">Fleets › Logistics</a></p>
+{% endif %}

@@ -28,6 +28,7 @@ Cards can be dragged (⠿) or moved (▲ ▼) and folded (▾); the layout is re
 | Game news | the official changelog and blog, read every 6 hours; new versions and posts ring the bell |
 | Story | `/overview`, every 30 minutes (see below) |
 | Logistics backlog | is logistics keeping up? (see below) |
+| Logistics capacity | is logistics short of carriers? Requests waiting for a carrier by the kind they need (cargo, device seats, a replicant aboard, repair) against that kind's carriers on jobs, free and elsewhere; when none is free, about how many more of its most common type would clear the wait in a day at the pace each carrier kept over the last 24 h (`capacity.py`). Requests waiting on something else are counted apart, by reason |
 | Trends | devices by fleet role, mining output per hour, systems you can command and those your relay network covers |
 | Print queues | prints queued over time per shared queue: a location's factories together, its epitaxy printers together (app queue + game queues, sampled every 10 minutes) |
 | Stockpiles | every resource on one chart with a shared scale (2d / 7d / 30d, each its own color), with "+ N in transit" |

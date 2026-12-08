@@ -605,3 +605,51 @@ def test_dashboard_hub_stockpiles_card(client):
     since, end = [(t + timedelta(hours=h)).isoformat(timespec="seconds") for h in (1, 2)]
     raw = client.portal.call(hubstock.history, db, since, end)
     assert raw["HUBA"]["carbon"] == [(since, 140.0), (end, 140.0)] and raw["HUBA"]["rares"] == [(since, 0.0), (end, 0.0)]
+
+
+def test_capacity_advisor_counts_waits_by_carrier_kind():
+    """Dashboard › Logistics capacity (owner 2026-12-08): unmet requests sorted by the carrier kind they wait for,
+    a suggestion sized by each kind's pace over the last 24 h, and the rest counted apart."""
+    from datetime import datetime, timedelta, timezone
+    from rsweb import capacity
+    now = datetime.now(timezone.utc)
+    state = {"at": now.isoformat(), "requests": [{"id": f"r{i}", "kind": "return"} for i in range(10)]
+             + [{"id": "p1", "kind": "print"}, {"id": "d1", "kind": "devices"}, {"id": "x1", "kind": "return"}],
+             "unmet": [{"req": f"r{i}", "why": "no logistics cargo device free to load at A for B (3 cargo devices: 3 on jobs)"}
+                       for i in range(10)]
+             + [{"req": "p1", "why": "waiting for a carrier big enough for 400 units at FOO-BELT-1"},
+                {"req": "r0", "why": "a later reason is ignored"},
+                {"req": "d1", "why": "no free logistics carrier with a free seat within 100 ly of FOO"},
+                {"req": "x1", "why": "no stockpile can spare 30 rares"}],
+             "fleet_devices": [{"code": "F1", "type": "cargo_freighter", "free": False},
+                               {"code": "F2", "type": "cargo_freighter", "free": False},
+                               {"code": "H1", "type": "transport_hauler", "free": False},
+                               {"code": "P1", "type": "surge_plate", "free": True}]}
+    done = (now - timedelta(hours=2)).isoformat()
+    jobs = [{"rule": "logistics", "status": "done", "finished_at": done, "device": "F1", "meta": {"devices": ["F1"]}},
+            {"rule": "logistics", "status": "done", "finished_at": done, "device": "F2",
+             "meta": {"devices": ["F2"], "logistics": {"fulfils": ["a", "b"]}}},
+            {"rule": "logistics", "status": "done", "finished_at": (now - timedelta(hours=30)).isoformat(), "device": "H1"}]
+    a = capacity.advise(state, [], {"F1", "F2", "H1"}, jobs, now)
+    k = {r["kind"]: r for r in a["kinds"]}
+    assert (k["cargo"]["total"], k["cargo"]["busy"], k["cargo"]["free"], k["cargo"]["waiting"]) == (3, 3, 0, 11)
+    assert k["cargo"]["pace"] == 1.0 and k["cargo"]["add"] == 11 and k["cargo"]["type"] == "cargo freighter"
+    assert dict(k["cargo"]["cats"]) == {"returns": 10, "prints": 1}
+    assert k["seat"]["waiting"] == 1 and k["seat"]["free"] == 1 and not k["seat"]["short"] and k["seat"]["add"] == 0
+    assert [r["kind"] for r in a["short"]] == ["cargo"]
+    assert a["other"] == 1 and a["other_top"] == [("no stockpile can spare N rares", 1)]
+    # no finished trip: a rough guess, said so
+    b = capacity.advise(state, [], {"F1", "F2", "H1"}, [], now)
+    assert b["short"][0]["rough"] and b["short"][0]["add"] == 3
+
+
+def test_capacity_card_on_dashboard(client):
+    from rsweb import logistics as lg
+    db = client.app.state.db
+    assert 'hx-get="/partials/capacity"' in client.get("/", headers=H).text
+    assert "No logistics pass yet" in client.get("/partials/capacity", headers=HX).text
+    client.portal.call(db.kv_set, lg.KV_STATE, {"at": "2026-12-08T10:00:00+00:00", "requests": [{"id": "r1", "kind": "return"}],
+                                                "unmet": [{"req": "r1", "why": "no logistics cargo device free to load at A for B"}],
+                                                "fleet_devices": [{"code": "F1", "type": "cargo_freighter", "free": False}]})
+    page = client.get("/partials/capacity", headers=HX).text
+    assert "Short of carriers" in page and "stockpile returns 1" in page

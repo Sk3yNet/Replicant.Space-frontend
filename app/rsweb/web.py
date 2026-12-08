@@ -115,6 +115,18 @@ async def p_backlog(request: Request, hours: int = 168, card: str = "backlog", u
                    charts=[(t, metrics.chart(lines, hours), 0) for t, lines in charts])
 
 
+@router.get("/partials/capacity", response_class=HTMLResponse)
+async def p_capacity(request: Request, user: str = Depends(current_user)):
+    """Dashboard › Logistics capacity (owner 2026-12-08): is logistics short of carriers, and of which kind (capacity.py)."""
+    from . import capacity, logistics as lg
+    from datetime import datetime, timezone
+    eng = request.app.state.worker.automations
+    jobs = await eng.jobs()
+    a = capacity.advise(await request.app.state.db.kv_get(lg.KV_STATE, {}) or {}, (await load_state(request))["devices"],
+                        eng.busy_devices(jobs), jobs, datetime.now(timezone.utc))
+    return partial(request, "partials/capacity.html", a=a, categories=lg.CATEGORIES, clear_hours=capacity.CLEAR_HOURS)
+
+
 @router.get("/partials/story", response_class=HTMLResponse)
 async def p_story(request: Request, refresh: str = "", user: str = Depends(current_user)):
     """The season's story (GET /overview, synced with the star catalog every 30 minutes)."""
