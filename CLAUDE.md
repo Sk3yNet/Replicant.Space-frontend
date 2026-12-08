@@ -33,6 +33,44 @@ Portainer, which follows `main`: **a push to `main` is a deploy.**
    Claude-Session: https://claude.ai/code/session_01QkRgNdiSgaWDkDuW8ndNLw
    ```
 
+## Game updates and season changes
+
+A patch or season is announced in game messages (often before the website), on https://replicant.space/changelog/,
+or as a scheduled outage. Lessons from v3.5–v4.1 and the Season 4 change (2026-11-09) are folded in below.
+
+**Before a season change:** ask Joe to paste the outage announcement on Dashboard › Story. Automations then pause 30
+min before (with a fresh copy for **What changed**) and stay paused once `/overview` reports the new season number,
+until Joe resumes. Evacuations still run. No new number means no automatic pause: Joe pauses by hand.
+
+**Every game update (patch or season):**
+1. Read the notes: game messages, the changelog, and the docs (`python3 -I tools/fetch_docs.py <scratch>`). The spec
+   leaves out many answers and every event, so docs and live answers count as much as the spec.
+2. `python3 -I tools/spec_diff.py` fetches the live spec to `openapi.live.json` and prints only the changes, plus the
+   removed names the app still mentions. Write it up in `API_REFERENCE.md` under a dated heading (newest first), then
+   `mv openapi.live.json openapi.json`.
+3. Removals first: they break things. Past ones: the `configure` command (use PATCH), `diversion.*` events, `belt` /
+   `designation` in mining answers, BobNet `page` / `per_page`, `diversion.partial` (now `impacted`). Keep reading the
+   old name where stored history may still hold it.
+4. Changed rules go into constants and the game facts below: trade controllers 5 → 10 listings
+   (`tradepost.PER_SHOP`), relays switch on only at L4/L5 (v4.0.0), hubs help only while active (v3.6.2).
+5. New endpoints, events and fields: update `rsweb/mock.py` so tests follow the game, add Console presets, and give new
+   events a label or notice if Joe should hear of them. Read unconfirmed fields defensively and mark them
+   "unverified live". New pages or automations depend on game facts: plan first and ask Joe in one batch.
+6. Deploy as usual; the `CHANGES` entry names the game version. Save a memory note for the update.
+7. Within a day, read a snapshot or the Claude connector for new refusals, stalled jobs and idle fleets. Season 4's
+   first day showed relays refused away from L4/L5, AMI controllers left paused, rigs left off their belt, and rescans
+   failing on hosts that can't scan (1.361–1.368).
+
+**On a season change, also:**
+- The reset is handled by `season.py` and `season_rescan_pass` (see docs/FEATURES.md › Season changes). Check its
+  "new season:" log lines and `/season/report`, and confirm in a census that systems really are unexplored again. If a
+  season leaves them explored, tell Joe: the rescans and clears would only cost trips.
+- Season-only features (Season 3 colony stations and the Exodus Ark, Season 4 station jobs): check whether they carry
+  on. Saved kv state from last season goes in `season.RESET_CLEARS`; what the app learned about belts and salvage in
+  `season.RESET_BELT_CLEARS` (each cleared once per reset). Anything read back from scans or events must skip what
+  predates the reset (`season.stale` / `season.before`), and a new reader of old events adds its kind to
+  `history.KEEP_*`.
+
 ## Code layout (since 1.391.0)
 
 - Engine: `automations.py` (events, tick stages, helpers) plus mixins `engine_jobs.py`, `engine_loadouts.py`,

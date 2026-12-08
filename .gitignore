@@ -4,3 +4,4 @@ __pycache__/
 *.sqlite
 *.sqlite-*
 HANDOFF.md
+openapi.live.json

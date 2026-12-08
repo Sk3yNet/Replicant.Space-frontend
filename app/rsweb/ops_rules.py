@@ -649,7 +649,7 @@ class OpsRules:
             for k in season.RESET_BELT_CLEARS:
                 await self.db.kv_set(k, {})
             await self.db.kv_set(season.RESET_KV, {**rec, "belts_cleared": now_iso()})
-            await self.log("season", "new season: belt viability records and worked-out marks cleared (belts regenerated)",
+            await self.log("season", "new season: belt viability, worked-out marks and no-site, salvage-gone and nothing-to-mine marks cleared (belts regenerated)",
                            notify=True)
             out.append("cleared belt viability")
         rows = await self.db.fetchall("SELECT star, updated_at FROM systems")

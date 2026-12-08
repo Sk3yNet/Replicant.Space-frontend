@@ -1174,6 +1174,17 @@ A season ends in a time skip (devices may move, events end, AMI directives pause
 - **What changed** (`/season/report`, linked from the pause banner and the Story card) compares that copy with the galaxy
   now: devices that moved, vanished or changed status or AMI directive, new devices, replicants that moved, and stars
   added to or gone from the catalog.
+- **Season reset.** A new season number also marks the galaxy as reset (Season 4 made every system unexplored and
+  regenerated every belt). Once you resume, the app works through it by itself:
+  - scans, censuses, salvage, life and contract finds from before the reset count as stale, and the galaxy map shows
+    those systems unscanned;
+  - once per reset it clears last season's contracts (approvals, choices, supply), body survey marks, wanted beacons
+    and colony stations the overview named, system tags of stale scans, and what it learned about belts: viability,
+    worked-out marks, "no site for this resource", "salvage gone" and "nothing to mine" marks;
+  - systems with a replicant whose host can scan are rescanned (hub systems first, 3 a pass), and fleet homes with
+    nobody there get a scout trip by a free logistics vessel within the sector range;
+  - survey controllers the game paused are launched again, miners away from their belt come back, and the history
+    clean-up drops events from before the reset.
 
 ### Long trips
 E.g. ~500 ly from the home sector to the Sol zone.

@@ -61,12 +61,15 @@ def before(ts: str | None, reset: str | None) -> bool:
 
 # what a season reset wipes (game docs: contracts end with the season; systems become unexplored, so body surveys,
 # salvage and life finds start over): kv keys cleared once per reset (season_rescan_pass)
+# colony_stations: stations the overview named last season (the overview names this season's again; scans still mark
+# megastructure stations)
 RESET_CLEARS = ("contract_approvals", "contract_choice", "contracts_done", "contracts_state", "contract_supply",
-                "surveyed", "ami_surveyed", "ami_survey_started", "beacon_wanted")
+                "surveyed", "ami_surveyed", "ami_survey_started", "beacon_wanted", "colony_stations")
 
 
-# belts regenerate with the season (live 2026-11-10: one fresh primary site each): what we learned about them goes
-RESET_BELT_CLEARS = ("viability", "exhausted_places")
+# belts regenerate with the season (live 2026-11-10: one fresh primary site each): what we learned about them goes,
+# with the marks that keep miners and salvagers away for good (no site for a resource, salvage gone, nothing to mine)
+RESET_BELT_CLEARS = ("viability", "exhausted_places", "miner_no_site", "salvage_gone", "salvage_state")
 
 
 def changed(prev: dict | None, season: dict | None) -> bool:

@@ -242,6 +242,9 @@ def test_a_season_reset_clears_last_seasons_contracts_and_finds(client):  # noqa
                        ("AAA", json.dumps({"planets": [], "system_tags": ["hazardous"]}), "2026-11-01T00:00:00+00:00"))
     client.portal.call(db.kv_set, "contract_approvals", {"body:AAA-2": True})
     client.portal.call(db.kv_set, "viability", {"AAA-BELT-1": {"verdict": "move"}})
+    client.portal.call(db.kv_set, "salvage_gone", {"AAA-2": ["iron"]})
+    client.portal.call(db.kv_set, "miner_no_site", {"AAA-BELT-1": {"iron": "2026-11-01T00:00:00+00:00"}})
+    client.portal.call(db.kv_set, "colony_stations", ["OLDSTATION"])
     assert set(client.portal.call(gev.load, db)) == {"E0", "E1"}   # no reset known (season 3)
     client.portal.call(db.kv_set, season.SEASON_KV, {"number": 4})
     assert set(client.portal.call(gev.load, db)) == {"E1"}
@@ -254,6 +257,8 @@ def test_a_season_reset_clears_last_seasons_contracts_and_finds(client):  # noqa
     client.portal.call(e.season_rescan_pass)
     assert client.portal.call(db.kv_get, "contract_approvals", None) == {}
     assert client.portal.call(db.kv_get, "viability", None) == {}
+    for k in ("salvage_gone", "miner_no_site", "colony_stations"):   # marks from last season's belts and stations go
+        assert not client.portal.call(db.kv_get, k, None)
     assert client.portal.call(db.kv_get, season.RESET_KV, None)["cleared"]
     row = client.portal.call(db.fetchone, "SELECT data FROM systems WHERE star='AAA'")
     assert json.loads(row["data"])["system_tags"] == []   # tags from before the reset wiped
