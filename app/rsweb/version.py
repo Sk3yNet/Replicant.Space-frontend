@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.604.0"
+VERSION = "1.605.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.605.0", "2026-12-09", "Faster rock chase step: each pass it re-read every saved scan.completed event (kept forever, mostly planet and moon scans) to find asteroid scans, which on 2026-12-08 held the automation cycle for 33 minutes and slowed every page. Asteroid scans are now read once and then only new scans each pass (the first read after a start looks back 14 days). The ferry directive lookup also uses the device index instead of scanning all AMI digests."),
     ("1.604.0", "2026-12-08", "Dashboard › Logistics capacity (Joe): is logistics short of carriers, and by how much? From the last logistics pass, the requests waiting for a carrier are sorted by the kind they need (cargo, device seats, a replicant aboard, repair), beside that kind's carriers on jobs, free and elsewhere. A kind with requests waiting and none free gets a suggestion: about how many more of its most common type would clear the wait in a day at the pace each carrier kept over the last 24 h. Requests waiting on something more carriers won't fix are counted apart, with their main reasons."),
     ("1.603.0", "2026-12-08", "Lighter season copy (Joe): the copy kept for What changed was 7.8 MB, written every 6 hours (about 31 MB a day). It is now taken once a day, and every 6 hours only in the season's last week (by its likely end on the Story card); an entered outage or a pause by hand still takes a fresh one. It keeps which stars exist instead of all 42,000 star positions."),
     ("1.602.0", "2026-12-08", "System map (and the system's place lists) drop Kuiper and Oort objects (STAR-KUIPER-n) once the game stops tracking them, 24 h after a detect run last reported one (Joe: RENGRELOR had nearly a full ring of stale ones). One stays while devices of yours sit there or it is an open rock on the Defense page."),

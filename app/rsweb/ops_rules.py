@@ -1766,19 +1766,36 @@ class OpsRules:
             log.exception("asteroid sync failed")
 
     # --- asteroid mining (game v3.6.0) --------------------------------------------------------------------------
+    ROCK_SCAN_DAYS = 14   # the first read after a start looks this far back: a rock is gone long before
+
     async def rock_scans(self) -> dict[str, dict]:
-        """{rock: {at, amounts}} from the latest survey scan of each asteroid (scan.completed)."""
+        """{rock: {at, amounts}} from the latest survey scan of each asteroid (scan.completed). Read incrementally:
+        scan.completed events are kept forever (hundreds of thousands, mostly planet and moon scans), and reading and
+        LIKE-matching every payload each pass held rock_chase_pass for over half an hour on 2026-12-08 (1.605.0)."""
         import json as _json
+        from datetime import timedelta
         from . import rockmining as rm
         from .defence import is_object
-        out: dict[str, dict] = {}
-        for r in await self.db.fetchall("SELECT payload, location, created_at FROM events WHERE event='scan.completed' "
-                                        "AND (location LIKE '%-OBJ-%' OR payload LIKE '%-OBJ-%') ORDER BY seq"):
-            p = _json.loads(r["payload"] or "{}")
+        c = self.__dict__.setdefault("_rock_scan_cache", {"seq": None, "out": {}})
+        if c["seq"] is None:
+            since = (_now() - timedelta(days=self.ROCK_SCAN_DAYS)).isoformat()
+            row = await self.db.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1", (since,))
+            c["seq"] = (row["seq"] - 1) if row else 0
+        rows = await self.db.fetchall("SELECT seq, payload, location, created_at FROM events WHERE event='scan.completed' "
+                                      "AND seq > ? ORDER BY seq", (c["seq"],))
+        for r in rows:
+            c["seq"] = max(c["seq"], r["seq"])
+            text = r["payload"] or ""
+            if "-OBJ-" not in (r["location"] or "") and "-OBJ-" not in text:
+                continue
+            try:
+                p = _json.loads(text or "{}")
+            except ValueError:
+                continue
             rock = str(p.get("scan_target") or p.get("target") or r["location"] or "").upper()
             if is_object(rock):
-                out[rock] = {"at": r["created_at"], "amounts": rm.amounts(p.get("report") or p)}
-        return out
+                c["out"][rock] = {"at": r["created_at"], "amounts": rm.amounts(p.get("report") or p)}
+        return dict(c["out"])
 
     async def trip_seconds(self, code: str, dest: str) -> float | None:
         """The game's preview of `code`'s trip to `dest` along the route the job runner will take (surge hops, a hub, the

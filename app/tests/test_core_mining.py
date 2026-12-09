@@ -1133,3 +1133,25 @@ def test_a_stage_failure_says_where_it_happened():
         [][0]
     except IndexError as e:
         assert where_failed(e) == ""   # raised in the test, not in the app
+
+
+def test_rock_scans_read_incrementally(client):
+    """1.605.0: rock_scans reads only scan.completed events it hasn't seen (reading them all each pass held
+    rock_chase_pass for over half an hour live), and still ignores planet and moon scans."""
+    w = client.app.state.worker
+    eng, db = w.automations, w.db
+
+    def scan(i, target, **report):
+        ev = _ev(i, "scan.completed", location=target, scan_target=target, report=report)
+        ev["location"] = target
+        client.portal.call(db.insert_event, ev)
+
+    scan(1, "SOL-OBJ-1", object={"designation": "SOL-OBJ-1"})
+    scan(2, "SOL-3", planet={"designation": "SOL-3"})
+    first = client.portal.call(eng.rock_scans)
+    assert set(first) == {"SOL-OBJ-1"}
+    seen = eng._rock_scan_cache["seq"]
+    scan(3, "SOL-OBJ-2", object={"designation": "SOL-OBJ-2"})
+    scan(4, "SOL-3-1", moon={"designation": "SOL-3-1"})
+    assert set(client.portal.call(eng.rock_scans)) == {"SOL-OBJ-1", "SOL-OBJ-2"}
+    assert eng._rock_scan_cache["seq"] > seen
