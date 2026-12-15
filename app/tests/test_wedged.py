@@ -49,6 +49,14 @@ def test_wedged_devices_get_no_automated_job_and_one_notice(client):
     n = len(logs)
     client.portal.call(e.wedge_pass)
     assert len(logs) == n
+    # another trip joins the same incident: logged, but no second Needs-you notice
+    devs.append(_trip("P2", au._now() - timedelta(hours=2)))
+    e._wedge_at = None
+    client.portal.call(e.wedge_pass)
+    assert "P2" in logs[-1][2] and not logs[-1][1]
+    devs.pop()
+    e._wedge_at = None
+    client.portal.call(e.wedge_pass)
     # landed: cleared, a notice, jobs allowed again
     devs[0] = {"device_code": "P1", "device_type": "propulsor", "status": "idle", "location": "KELMONENT-OBJ-27"}
     e._wedge_at = None

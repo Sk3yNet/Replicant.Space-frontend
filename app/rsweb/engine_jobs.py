@@ -104,6 +104,8 @@ class JobsMixin:
         await self._advance(job["id"])
         return job
 
+    WEDGE_REMIND_S = 4 * 3600
+
     async def wedge_pass(self) -> None:
         """Every 2 min: devices still moving an hour past their ETA (wedged.py) go to kv wedged; new ones raise one
         Needs-you notice, and a notice follows when they have all landed."""
@@ -118,7 +120,14 @@ class JobsMixin:
             return
         await self.db.kv_set(wedged.KV, new)
         if set(new) - set(old):
-            await self.log("engine", wedged.notice(new), "error", notify=True)
+            # one Needs-you notice per incident: more trips joining it are only logged, with a reminder
+            # notice at most every WEDGE_REMIND_S (2026-12-14: 24 error notices for one 2.5 h game fault)
+            last = await self.db.kv_get("wedged_notified_at", None)
+            ago = (now - datetime.fromisoformat(last)).total_seconds() if old and last else None
+            loud = ago is None or ago >= self.WEDGE_REMIND_S
+            if loud:
+                await self.db.kv_set("wedged_notified_at", now.isoformat())
+            await self.log("engine", wedged.notice(new), "error", notify=loud)
         elif old and not new:
             self.__dict__.pop("_wedge_logged", None)
             await self.log("engine", f"The wedged trips have landed ({len(old)} device{'s' if len(old) != 1 else ''}); "
