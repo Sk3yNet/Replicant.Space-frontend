@@ -309,6 +309,24 @@ def test_print_orders_count_prints_fed_to_a_neighbor_factory():
     assert len(lo.reconcile_orders(orders, devices, now)) == 2   # AF2 and AF3 hold two of them; AF4 is elsewhere
 
 
+def test_long_print_order_outlives_48_hours_while_its_factory_holds_it(client):
+    """Live 2026-12-14: a system hub prints for about 66 h; its order was dropped at 48 h while still printing on
+    1D629D58, so loadouts ordered a second hub for Beta Hub on 1D77D946."""
+    from datetime import timedelta
+    from rsweb.automations import _now
+    eng = client.app.state.worker.automations
+    db = client.app.state.db
+    old = (_now() - timedelta(hours=60)).isoformat(timespec="seconds")
+    O = lambda f, **kw: {"star": "PLE", "fleet": "beta", "device_type": "system_hub", "factory": f, "at": old, **kw}  # noqa: E731
+    client.portal.call(db.kv_set, "devices", [
+        {"device_code": "OF1", "device_type": "orbital_foundry", "location": "SOL-BELT-1", "status": "printing (system_hub)",
+         "printing": {"device_type": "system_hub"}, "print_queue": []},
+        {"device_code": "AF2", "device_type": "autofactory", "location": "SOL-BELT-1", "status": "idle", "print_queue": []}])
+    client.portal.call(db.kv_set, "loadout_orders", [O("OF1"), O("AF2"), O("GONE"), O("OF1", device_code="NEWHUB")])
+    kept = client.portal.call(eng.loadout_orders)
+    assert kept == [O("OF1")]   # still printing: kept; AF2 holds none; unlisted factory and unseen print expire
+
+
 def test_print_orders_removed_from_a_queue_stop_counting_as_incoming(client):
     """Live 2026-10-07: prints taken off a queue by hand kept counting as incoming for 48 h, so the fleet looked complete
     and nothing could be queued to fill its loadout."""

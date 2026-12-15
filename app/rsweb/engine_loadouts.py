@@ -890,7 +890,8 @@ class LoadoutMixin:
     async def loadout_orders(self) -> list[dict]:
         """Prints ordered for a system and not yet seen as a device (they count as incoming)."""
         orders = await self.db.kv_get("loadout_orders", []) or []
-        codes = {d.get("device_code") for d in await self.devices()}
+        devices = await self.devices()
+        codes = {d.get("device_code") for d in devices}
         jobs = {j["id"]: j for j in await self.jobs()}
         now = _now()
         keep = []
@@ -901,11 +902,15 @@ class LoadoutMixin:
             if j and (j["status"] == "failed" or (j["steps"] and j["steps"][0]["status"] == "skipped")):
                 continue  # the enqueue didn't happen
             at = _ts(o.get("at"))
-            if at and (now - at).total_seconds() > 48 * 3600:
+            # an unprinted order on a listed factory is judged by what its spot still holds (reconcile_orders), however
+            # old: a system hub prints for about 66 h, so dropping it at 48 h ordered a second one for the same slot
+            # (live 2026-12-14: hubs for Beta Hub on 1D629D58 and 1D77D946 at SOLARES-BELT-1)
+            if at and (now - at).total_seconds() > 48 * 3600 \
+                    and (o.get("device_code") or o.get("factory") not in codes):
                 continue
             keep.append(o)
         from .loadouts import reconcile_orders
-        keep = reconcile_orders(keep, await self.devices(), now.timestamp())
+        keep = reconcile_orders(keep, devices, now.timestamp())
         if len(keep) != len(orders):
             await self.db.kv_set("loadout_orders", keep)
         return keep
