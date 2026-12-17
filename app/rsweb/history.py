@@ -14,7 +14,11 @@ The file itself doesn't shrink (SQLite reuses the freed pages)."""
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger("rsweb.history")
 
 EVENT_DAYS = 30
 THIN_DAYS = 7
@@ -45,28 +49,72 @@ def _iso(t: datetime) -> str:
     return t.isoformat(timespec="seconds")
 
 
+# The delete statements run on the one connection every write shares, so they stay small: the rows to delete are
+# picked on a read connection of their own (WAL lets it read beside the writes) and deleted by seq, DEL_CHUNK at a time.
+# The old way (one temp keep-table built from all 1.39 M events, then deletes that rescanned every old kept row on the
+# write connection) held the stream and the engine for over 20 minutes on 2026-12-17.
+DEL_CHUNK = 500
+SCAN_ROWS = 20000         # rows looked at per read
+# kept on the db object: {"day", "seqs"} = each (device, kind)'s newest event, read once a day; and per pass the last
+# seq looked at while a clean-up is unfinished
+
+
+def _state(db) -> dict:
+    if not hasattr(db, "_prune_state"):
+        db._prune_state = {"keep": {}, "cursor": {}}
+    return db._prune_state
+
+
+async def _newest_seqs(db, now: datetime) -> set:
+    day, keep = now.date().isoformat(), _state(db)["keep"]
+    if keep.get("day") != day:
+        # events that arrive later are newer than any cut-off, so a list read earlier today stays safe to use
+        rows = (await db.side_fetchall([("SELECT MAX(seq) AS s FROM events GROUP BY device_code, event", ())]))[0]
+        keep.update(day=day, seqs={r["s"] for r in rows})
+    return keep["seqs"]
+
+
+async def _delete_seqs(db, seqs: list) -> int:
+    done = 0
+    for i in range(0, len(seqs), DEL_CHUNK):
+        part = seqs[i:i + DEL_CHUNK]
+        cur = await db.execute(f"DELETE FROM events WHERE seq IN ({','.join('?' * len(part))})", part)
+        done += cur.rowcount or 0
+        await asyncio.sleep(0.05)   # let the stream, pages and the engine at the database between chunks
+    return done
+
+
+async def _sweep(db, name: str, cut: str, cond: str, args: tuple, keep: set | None, max_batches: int) -> tuple[int, bool]:
+    """Delete events received before `cut` that match `cond` (except seqs in `keep`), walking seq order from where the
+    last call stopped. (deleted, finished)."""
+    done, cursor = 0, _state(db)["cursor"]
+    for _ in range(max_batches):
+        last = cursor.get(name, 0)
+        rows = (await db.side_fetchall([(
+            f"SELECT seq FROM events WHERE seq > ? AND received_at < ? AND {cond} "
+            "AND seq <= (SELECT COALESCE(MAX(seq), 0) FROM events WHERE received_at < ?) ORDER BY seq LIMIT ?",
+            (last, cut, *args, cut, SCAN_ROWS))]))[0]
+        if not rows:
+            cursor.pop(name, None)
+            return done, True
+        cursor[name] = rows[-1]["seq"]
+        done += await _delete_seqs(db, [r["seq"] for r in rows if not keep or r["seq"] not in keep])
+        if len(rows) < SCAN_ROWS:
+            cursor.pop(name, None)
+            return done, True
+    return done, False
+
+
 async def prune_events(db, now: datetime | None = None, max_batches: int = MAX_BATCHES) -> tuple[int, bool]:
     """(events deleted, finished). Not finished: more old events remain for the next call."""
-    cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(days=EVENT_DAYS))
-    await db.execute("CREATE TEMP TABLE IF NOT EXISTS prune_keep(seq INTEGER PRIMARY KEY)")
-    await db.execute("DELETE FROM temp.prune_keep")
-    await db.execute("INSERT OR IGNORE INTO temp.prune_keep SELECT MAX(seq) FROM events GROUP BY device_code, event")
-    short = _iso((now or datetime.now(timezone.utc)) - timedelta(days=SHORT_DAYS))
-    done, left = 0, max_batches
-    for cut, cond, args in ((cutoff, f"NOT {KEEP_SQL}", KEEP_ARGS), (short, SHORT_SQL, SHORT_ARGS)):
-        while True:
-            if left <= 0:
-                return done, False
-            left -= 1
-            cur = await db.execute(
-                f"DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE received_at < ? AND {cond} "
-                "AND seq NOT IN (SELECT seq FROM temp.prune_keep) LIMIT ?)", (cut, *args, BATCH))
-            n = cur.rowcount or 0
-            done += n
-            if n < BATCH:
-                break
-            await asyncio.sleep(0.05)   # let pages and the engine at the database between batches
-    return done, True
+    now = now or datetime.now(timezone.utc)
+    keep = await _newest_seqs(db, now)
+    cutoff, short = _iso(now - timedelta(days=EVENT_DAYS)), _iso(now - timedelta(days=SHORT_DAYS))
+    n1, ok1 = await _sweep(db, "month", cutoff, f"NOT {KEEP_SQL}", KEEP_ARGS, keep, max_batches)
+    if not ok1:
+        return n1, False
+    n2, ok2 = await _sweep(db, "short", short, SHORT_SQL, SHORT_ARGS, keep, max_batches)
+    return n1 + n2, ok2
 
 
 # What a season reset wipes or ends (owner 2026-11-13: those records can go too; game docs and season.py: systems become
@@ -87,16 +135,7 @@ async def prune_wiped(db, max_batches: int = MAX_BATCHES) -> tuple[int, bool]:
     args = [*WIPED_EVENTS]
     for p in WIPED_PREFIXES:
         args += [p, p[:-1] + chr(ord(p[-1]) + 1)]
-    done = 0
-    for _ in range(max_batches):
-        cur = await db.execute(f"DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE {where} "
-                               "AND received_at < ? LIMIT ?)", (*args, str(reset), BATCH))
-        n = cur.rowcount or 0
-        done += n
-        if n < BATCH:
-            return done, True
-        await asyncio.sleep(0.05)
-    return done, False
+    return await _sweep(db, "wiped", str(reset), where, tuple(args), None, max_batches)
 
 
 LOG_DAYS = 30             # the command log (hand commands) and read notifications
@@ -242,7 +281,9 @@ async def daily(db, now: datetime | None = None) -> int | None:
     if last and not st.get("more") and st.get("rules") == RULES and (now - last).total_seconds() < 86400:
         await compact_once(db)   # after a finished clean-up
         return None
+    t0 = time.monotonic()
     if not st.get("more"):
+        log.info("history clean-up started")
         await thin_history(db, now)
     w, wiped_done = await prune_wiped(db)
     n, finished = await prune_events(db, now)
@@ -253,5 +294,8 @@ async def daily(db, now: datetime | None = None) -> int | None:
             await db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except Exception:
             pass
+    took = time.monotonic() - t0
+    (log.warning if took > 30 else log.info)("history clean-up: %d deleted in %.1f s%s", n, took,
+                                              "" if finished else ", more at the next call")
     await db.kv_set(STATE_KV, {"at": _iso(now), "more": not finished, "rules": RULES, "deleted": n + (st.get("deleted") or 0 if st.get("more") else 0)})
     return n

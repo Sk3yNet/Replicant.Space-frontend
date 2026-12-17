@@ -148,3 +148,29 @@ def test_command_log_and_bell_are_pruned(tmp_path):
         assert await history.prune_logs(db, NOW) == (0, True)
         await db.close()
     asyncio.run(go())
+
+
+def test_a_large_clean_up_goes_in_bounded_steps(tmp_path):
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite"))
+        await db.open()
+        old = history.SCAN_ROWS, history.DEL_CHUNK
+        history.SCAN_ROWS, history.DEL_CHUNK = 3, 2
+        try:
+            for i in range(10):
+                await _ev(db, 100 + i, "travel.arrived", 41, f"D{i:07d}")
+                await _ev(db, i, "travel.arrived", 40, f"D{i:07d}")      # each device's newest: kept
+            await _ev(db, 999, "scan.completed", 40)
+            n, done = await history.prune_events(db, NOW, max_batches=2)
+            assert not done and n > 0                                    # stopped after 2 reads of 3 rows
+            total = n
+            while not done:
+                n, done = await history.prune_events(db, NOW, max_batches=2)
+                total += n
+            assert total == 10
+            left = {r["id"] for r in await db.fetchall("SELECT id FROM events")}
+            assert left == {f"e{i}" for i in range(10)} | {"e999"}
+        finally:
+            history.SCAN_ROWS, history.DEL_CHUNK = old
+        await db.close()
+    asyncio.run(go())

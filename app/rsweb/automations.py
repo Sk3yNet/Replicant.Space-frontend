@@ -122,10 +122,11 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
     def start(self) -> None:
         self.task = asyncio.create_task(self._tick_loop(), name="automations")
         self.lag_task = asyncio.create_task(perf.watch_loop(lambda: self.stage), name="loop-lag")
+        self.watch_task = asyncio.create_task(self._watchdog_loop(), name="lock-watchdog")
         perf.start_sampler(lambda: self.stage)
 
     async def stop(self) -> None:
-        for t in (self.task, getattr(self, "lag_task", None)):
+        for t in (self.task, getattr(self, "lag_task", None), getattr(self, "watch_task", None)):
             if t:
                 t.cancel()
                 await asyncio.gather(t, return_exceptions=True)
@@ -186,12 +187,26 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 await self.note_tick(error=f"{type(e).__name__}: {e} (during {self.stage or '?'})")
             await asyncio.sleep(60)
 
+    async def _watchdog_loop(self) -> None:
+        """The watchdog on its own: from the tick loop it only ran between ticks, so a tick (or the stream) stuck for
+        43 min on 2026-12-17 raised no alert."""
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await self.watchdog()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("lock watchdog failed")
+
     async def watchdog(self) -> None:
         """Alert (once per stall) when the engine lock has been held for over LOCK_ALERT_SECONDS."""
         held = self.lock.held_for()
         if held > LOCK_ALERT_SECONDS:
             if not self._lock_alerted:
                 self._lock_alerted = True
+                # straight to the container log first: the alert below writes to the database, which may be what's stuck
+                log.warning("engine lock held for %.0f s by %s (stage %s)", held, self.lock.holder or "?", self.stage or "-")
                 await self.log("engine", f"automations stalled: the engine has been busy for {held / 60:.0f} min "
                                          f"(held by {self.lock.holder or '?'}, tick stage: {self.stage or '-'}) — "
                                          "nothing runs until it's free; restart the app if this persists", "error", notify=True)
