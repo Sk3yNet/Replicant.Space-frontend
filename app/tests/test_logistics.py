@@ -1567,7 +1567,7 @@ def test_cargo_devices_hanging_on_an_idle_carrier_are_let_off_and_unload():
     kw = dict(fleets=FLEETS, bps=BPS, inventory={}, pos=POS, commandable={"A", "B"}, hosts={}, reach=100, contracts=[],
               trades=[], incoming={}, replicants={}, drop=lambda s: f"{s}-1")
     p = lg.plan(devices=devs, busy={"H2"}, **kw)   # H2 is on a job: it stays where it is
-    run = next(r for r in p["runs"] if "lets its cargo devices off" in r["label"])
+    run = next(r for r in p["runs"] if "lets its cargo and repair devices off" in r["label"])
     assert run["escort"] == "PL" and run["dump"] == [{"code": "HL", "mode": "attach"}]
     assert not any(r.get("escort") == "P2" and r.get("dump") for r in p["runs"])
     cmds = [(s["path"].split("/")[-1], s["body"]) for s in lg.run_steps(run, {d["device_code"]: d for d in devs}) if s["body"]]
@@ -1791,3 +1791,14 @@ def test_a_hold_loaded_elsewhere_doesnt_return_a_far_pile():
     p = run_plan(devs, {"B-BELT": {"volatiles": 80}})
     run = next(x for x in p["runs"] if x["req"] == "return:B-BELT")
     assert cargo(run) == ["F1"]
+
+
+def test_repair_devices_hanging_on_an_idle_carrier_are_let_off():
+    """Live 2026-12-17: service bots rode logistics carriers for days, so no repair patrol ever had one to send."""
+    devs = [dev("PL", "surge_plate", "A-2", **SURGE),
+            dev("SB", "service_bot", "A-2", attached_to_device_code="PL", features=["cruise", "repair", "stow", "ami"],
+                available_commands=["travel", "set_directive"])]
+    p = lg.plan(fleets=FLEETS, devices=devs, bps=BPS, inventory={}, pos=POS, commandable={"A", "B"}, hosts={}, busy=set(),
+                reach=100, contracts=[], trades=[], incoming={}, replicants={}, drop=lambda s: f"{s}-1")
+    run = next(r for r in p["runs"] if "repair devices off" in r["label"])
+    assert run["escort"] == "PL" and run["dump"] == [{"code": "SB", "mode": "attach"}]

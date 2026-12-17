@@ -1723,14 +1723,17 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
             continue
         hanging = [{"code": x["device_code"], "mode": "attach" if x.get("attached_to_device_code") == c else "stow"}
                    for x in pool if c in (x.get("attached_to_device_code"), x.get("stowed_in_device_code"))
-                   and x["device_code"] not in busy and (cg.capacity_of(x, bpl, None) or 0) > 0
+                   and x["device_code"] not in busy
+                   # 1.606.1: repair devices too (live 2026-12-17: 15 logistics service bots towed for days on unrelated
+                   # runs while 26 repair patrols waited on "no spare logistics repair device")
+                   and ((cg.capacity_of(x, bpl, None) or 0) > 0 or repairs(x))
                    and not holds_replicant(x, devices)
                    and not any(t == GATHER or str(t).startswith(("to:", "at:")) for t in x.get("tags") or [])]
         if hanging:
             used.add(c)
             runs.append({"req": None, "kind": "dump", "cargos": [], "escort": c, "legs": [], "to": d["location"],
                          "carry": {}, "dump": hanging, "fulfil": None, "replicant": None, "back": None,
-                         "label": f"{c} lets its cargo devices off to work"})
+                         "label": f"{c} lets its cargo and repair devices off to work"})
     tag_of = {e.get("device_code"): next((t for t in e.get("tags") or [] if str(t).startswith("fleet:")), None)
               for e in devices}
     for c, d in sorted(free.items()):
