@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.606.1"
+VERSION = "1.607.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.607.0", "2026-12-17", "Broken fleets stay put and waiting surveyors get repaired (Joe: check for fleets not working the way they should). Worn mining fleets were judged dry every few hours and moved (Miner_7 9 homes in two days), and each move stranded the rigs and controllers the game won't move at 20 % or below (Miner_4's 8 rigs stayed at OTOENOS). A mining fleet whose mining controllers, or half its miners, are non-operational now keeps its home and calls off a planned move until repaired. Auto-scout fleets waiting over 12 h for repairs get a repair device in that system told to repair the worn member, then put back on patrol (Surveyor 4 had waited 13 days beside an idle patrolling maintenance drone). The \"waiting for the fleet to arrive\" note no longer stays after the fleet is home."),
     ("1.606.1", "2026-12-17", "Repair patrols get their repair devices back (Joe: is logistics keeping up with maintenance?). All 26 repair patrols waited on \"no spare logistics repair device\" while the logistics fleet's 15 service bots rode towed on other carriers for days (three on 01DAEB91 through FALQUORYX, NIO and ISOLITHOR) and its maintenance drones sat stowed. An idle logistics carrier now lets its repair devices off, as it already did cargo devices, so the patrols can send them."),
     ("1.606.0", "2026-12-17", "Rock chasers no longer auto-launch rocks their rigs can't mine (Joe: what is eating my resources?). Each launch spends a vector charge (about 2,560 volatiles, 1,000 carbon and 1,020 silicates with its impulse charges); Chaser_1 launched 6 rocks in two days with all 5 rigs non-operational, and stock printed about 13 charges a day. Auto launch now waits until at least one fleet rig is above 20 % capacity and not marked broken; the card says why. A launch from the card still goes."),
     ("1.605.2", "2026-12-15", "Wedged trips: one Needs-you notice per game fault. On 12-14 a 2.5 h wave of overdue trips raised 24 error notices, one each time another trip joined the list; trips joining an open incident are now only logged, with a reminder notice at most every 4 hours."),

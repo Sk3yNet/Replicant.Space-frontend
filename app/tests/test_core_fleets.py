@@ -1828,3 +1828,73 @@ def test_fleet_print_stays_within_sector_range(client):
     assert "print 1× cargo freighter" in r.text
     job = [j for j in client.portal.call(eng.jobs) if j["rule"] == "chain"][-1]
     assert [s["path"] for s in job["steps"]] == ["/devices/AF00BEEF"]
+
+
+def test_a_broken_mining_fleet_keeps_its_home(client):
+    """Health check 2026-12-17: worn fleets were judged dry every few hours and moved, stranding the rigs the game
+    won't move (≤ 20 %). A fleet whose controllers or half its miners are non-operational stays put."""
+    from rsweb import pathing as pa
+    ctrl = {"device_code": "C1", "device_type": "ami_mining_controller", "location": "HOMEA-6-L4", "status": "idle",
+            "tags": ["fleet:m1"], "operational_capacity": 19.9}
+    rigs = [{"device_code": f"R{i}", "device_type": "mining_rig", "location": "HOMEA-6-L4", "status": "idle",
+             "tags": ["fleet:m1"], "operational_capacity": c} for i, c in enumerate((90, 15))]
+    assert pa.broken_crew("fleet:m1", [ctrl, *rigs]) == "its mining controller is non-operational"
+    ok = {**ctrl, "operational_capacity": 1.0}                                   # a fraction: 100 %
+    assert pa.broken_crew("fleet:m1", [ok, *rigs]) == "1 of 2 miners are non-operational"
+    assert pa.broken_crew("fleet:m1", [ok, rigs[0], {**rigs[1], "operational_capacity": 60}]) is None
+    assert pa.broken_crew("fleet:m1", [ok, rigs[0], {**rigs[1], "operational_capacity": 60}], {"R1": {}}) is not None
+    eng, db = client.app.state.worker.automations, client.app.state.db
+    client.portal.call(db.kv_set, "devices", [ctrl, *rigs])
+    client.portal.call(eng.save_fleets, [{"id": "m1", "name": "Miner 1", "role": "mining", "home": "HOMEA", "station": True,
+                                          "wants": {}, "auto_relocate": True, "next_home": "AHEADB",
+                                          "next_home_at": "2026-10-01T00:00:00+00:00",
+                                          "idle_since": "2026-10-01T00:00:00+00:00",
+                                          "path_note": "waiting for the fleet to arrive before judging HOMEA: 0 of 2"}])
+    assert client.portal.call(eng.pathing_pass, True) == []
+    f = next(x for x in client.portal.call(eng.fleets) if x["id"] == "m1")
+    assert f["home"] == "HOMEA" and not f.get("next_home") and not f.get("idle_since"), f
+    assert f["path_note"] == ("move to AHEADB called off — staying at HOMEA until repaired: its mining controller is "
+                              "non-operational")
+    client.portal.call(db.kv_set, "devices", [{**ctrl, "operational_capacity": 80},
+                                              *[{**r, "operational_capacity": 80} for r in rigs]])
+    client.portal.call(eng.pathing_pass, True)
+    f = next(x for x in client.portal.call(eng.fleets) if x["id"] == "m1")
+    assert f["path_note"] == "at HOMEA: the fleet has arrived", f                # the stale note is replaced
+
+
+def test_auto_scout_orders_a_repair_after_12_hours(client):
+    """Health check 2026-12-17: Surveyor 4 waited 13 days at SOLARES-4-L4 on one drone at 45 % beside a patrolling,
+    idle maintenance drone. After 12 h the drone is told to repair it, then goes back on patrol."""
+    eng, db = client.app.state.worker.automations, client.app.state.db
+    client.portal.call(eng.save_fleets, [{"id": "x1", "name": "Scouts", "role": "explore", "home": "SOL", "wants": {},
+                                          "auto_scout": True,
+                                          "mission": {"status": "done", "phase": "unload", "log": [],
+                                                      "phase_at": "2026-10-01T00:00:00+00:00"}}])
+    worn = {"device_code": "WORN0001", "device_type": "survey_drone", "location": "SOL-4-L4", "status": "idle",
+            "operational_capacity": 45.0, "tags": ["fleet:x1"]}
+    maint = {"device_code": "MAINT001", "device_type": "maintenance_drone", "location": "SOL-4-L4", "status": "coordinating",
+             "operational_capacity": 95.0, "features": ["cruise", "repair", "stow", "ami"], "tags": ["fleet:hub"],
+             "available_commands": ["clear_directive", "repair", "set_directive"],
+             "ami_directive": {"name": "patrol", "_eval_state": "idle"}, "ami_directive_status": "active"}
+    client.portal.call(db.kv_set, "devices", [worn, maint])
+    made = []
+    real = eng.create_job
+
+    async def create_job(rule, title, device, steps, meta=None, force=False):
+        made.append((title, [s["body"] for s in steps]))
+        return {"id": str(len(made))}
+    eng.create_job = create_job
+    try:
+        out = client.portal.call(eng.auto_scout_pass)
+        assert "Scouts: MAINT001 told to repair WORN0001" in out
+        assert made[-1][1] == [{"command": "clear_directive"}, {"command": "repair", "target": "WORN0001"}]
+        assert not [o for o in client.portal.call(eng.auto_scout_pass) if "told to repair" in o]   # not again soon
+        restore = client.portal.call(db.kv_get, "repair_restore")
+        restore["MAINT001"]["at"] = "2026-10-01T00:00:00+00:00"
+        client.portal.call(db.kv_set, "repair_restore", restore)
+        client.portal.call(db.kv_set, "devices", [worn, {**maint, "ami_directive": None, "status": "idle"}])
+        assert "MAINT001: back on patrol" in client.portal.call(eng.auto_scout_pass)
+        assert made[-1][1] == [{"command": "set_directive", "directive": "patrol"}]
+        assert client.portal.call(db.kv_get, "repair_restore") == {}
+    finally:
+        eng.create_job = real

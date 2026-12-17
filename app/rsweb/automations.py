@@ -993,6 +993,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         inp = await pr.rank_inputs(self.db, self, devices)
         xyz_of = inp["xyz"]
         out, changed, now = [], False, _now()
+        from . import broken as bk
+        broken_known = await self.db.kv_get(bk.KV, {}) or {}
         nothing = ((await self.db.kv_get("salvage_state", {}) or {}).get("nothing") or {})
         # the salvage rule re-marks "nothing to mine" every 24 h while it's still true; an older mark is out of date
         nothing = {k: v for k, v in nothing.items() if _ts(v) and (now - _ts(v)).total_seconds() < 26 * 3600}
@@ -1038,6 +1040,18 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 await self.log("fleets", f"{f['name']}: {f['path_note']}", "alert")
                 await self._notify("warning", f"{f['name']}: {home} is beyond the sector range — home back to {prev}")
                 continue
+            # --- a broken fleet stays where it is until it's repaired (health check 2026-12-17): its idle miners don't make
+            # the home dry, and a move would strand the members the game won't move (≤ 20 % capacity)
+            held = pa.broken_crew(tag, devices, broken_known)
+            if held:
+                msg = f"staying at {home} until repaired: {held}"
+                if f.get("next_home"):
+                    msg = f"move to {f['next_home']} called off — " + msg
+                    await self.log("fleets", f"{f['name']}: {msg}")
+                if any([f.pop(k, None) for k in ("next_home", "next_home_at", "depleted_since", "idle_since")]) \
+                        or f.get("path_note") != msg:
+                    f["path_note"], changed = msg, True
+                continue
             # --- a planned move: carry it out once the grace period is over (if the target is still free)
             if f.get("next_home"):
                 if now < (_ts(f.get("next_home_at")) or now):
@@ -1065,6 +1079,9 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 if f.pop("depleted_since", None) or f.pop("idle_since", None) or f.get("path_note") != msg:
                     f["path_note"], changed = msg, True
                 continue
+            pn = str(f.get("path_note") or "")
+            if pn.startswith("waiting for the fleet to arrive") or " until repaired: " in pn:
+                f["path_note"], changed = f"at {home}: the fleet has arrived", True   # the old note went stale (Miner_2)
             why = pa.dry(home, devices, inp["viability"], nothing, inp["warded"], (await self.system_belts({home}))[home])
             if outside:
                 sn = f["stay_near"]
@@ -1857,6 +1874,84 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             await self.save_fleets(items)
         return out
 
+    REPAIR_ORDER_AFTER_H = 12.0   # a survey fleet waiting this long on repairs orders one directly
+    REPAIR_ORDER_EVERY_H = 6.0    # ... and again for the same member no sooner than this
+    REPAIR_RESTORE_KV = "repair_restore"   # {repairer: {"target", "at", "patrol"}}: put back on patrol once done
+
+    async def scout_repair_orders(self, f: dict, weak: list[str], devices: list[dict], busy: set[str]) -> list[str]:
+        """A survey fleet home for repairs that has waited REPAIR_ORDER_AFTER_H: a repair device at a worn member's
+        spot (else in its system) is told to repair it now (clear_directive first: the game refuses `repair` while a
+        directive runs). Health check 2026-12-17: Surveyor 4 waited 13 days at SOLARES-4-L4 on one drone at 45 % while
+        the hub's maintenance drone patrolled that very spot, idle."""
+        from . import pathing as pa, upkeep as up
+        since = _ts(f.get("repair_wait_since"))
+        if not since or (_now() - since).total_seconds() < self.REPAIR_ORDER_AFTER_H * 3600:
+            return []
+        by = {d.get("device_code"): d for d in devices}
+        orders = dict(f.get("repair_orders") or {})
+        restore = await self.db.kv_get(self.REPAIR_RESTORE_KV, {}) or {}
+        taken = set(restore) | busy
+        out = []
+        for code in weak:
+            d = by.get(code) or {}
+            last = _ts(orders.get(code))
+            if not up.placed(d) or (last and (_now() - last).total_seconds() < self.REPAIR_ORDER_EVERY_H * 3600):
+                continue
+            if any((up.repairing(r) or {}).get("target") == code for r in devices if up.is_maint(r)):
+                continue   # already being repaired
+            cands = [r for r in devices if "repair" in (r.get("features") or []) and up.placed(r)
+                     and r.get("device_code") not in taken and r.get("device_code") != code
+                     and "repair" in (r.get("available_commands") or [])
+                     and not up.repairing(r) and star_of(r.get("location")) == star_of(d.get("location"))
+                     and (up.cap(r.get("operational_capacity")) or 0) > pa.NONOP_CAP]
+            if not cands:
+                continue
+            cands.sort(key=lambda r: (r.get("location") != d.get("location"), r.get("device_code")))
+            rep = cands[0]
+            rc = rep["device_code"]
+            dv = rep.get("ami_directive") if isinstance(rep.get("ami_directive"), dict) else {}
+            steps = []
+            if dv.get("name"):
+                steps.append(step(f"{rc}: clear_directive", f"/devices/{rc}", {"command": "clear_directive"}))
+            steps.append(step(f"{rc}: repair {code}", f"/devices/{rc}", {"command": "repair", "target": code}))
+            job = await self.create_job("fleets", f"{f.get('name')}: {rc} repairs {code} (waiting for repairs since "
+                                                  f"{str(f.get('repair_wait_since'))[:16]})", rc, steps, {"devices": [rc]})
+            if not job:
+                continue
+            orders[code] = now_iso()
+            taken.add(rc)
+            restore[rc] = {"target": code, "at": now_iso(), "patrol": dv.get("name") == "patrol"}
+            out.append(f"{f.get('name')}: {rc} told to repair {code}")
+            await self.log("fleets", f"{f.get('name')}: {rc} told to repair {code} (waiting for repairs too long)")
+        if out:
+            f["repair_orders"] = orders
+            await self.db.kv_set(self.REPAIR_RESTORE_KV, restore)
+        return out
+
+    async def repair_order_restore(self, devices: list[dict], busy: set[str]) -> list[str]:
+        """Repairers taken off patrol by scout_repair_orders go back on patrol once their repair is over (or after 6 h)."""
+        from . import upkeep as up
+        restore = await self.db.kv_get(self.REPAIR_RESTORE_KV, {}) or {}
+        if not restore:
+            return []
+        by = {d.get("device_code"): d for d in devices}
+        out, keep = [], {}
+        for rc, v in restore.items():
+            d = by.get(rc)
+            age = (_now() - (_ts(v.get("at")) or _now())).total_seconds()
+            if d and (rc in busy or (up.repairing(d) and age < 6 * 3600) or age < 120):
+                keep[rc] = v   # still ordering or repairing (the device list lags the order by a sync)
+                continue
+            if d and v.get("patrol") and up.placed(d) and not up.patrolling(d) \
+                    and "set_directive" in (d.get("available_commands") or ["set_directive"]):
+                await self.create_job("fleets", f"{rc}: back on patrol after repairing {v.get('target')}", rc,
+                                      [step(f"{rc}: set_directive patrol", f"/devices/{rc}",
+                                            {"command": "set_directive", "directive": "patrol"})], {"devices": [rc]})
+                out.append(f"{rc}: back on patrol")
+        if keep != restore:
+            await self.db.kv_set(self.REPAIR_RESTORE_KV, keep)
+        return out
+
     async def auto_scout_pass(self) -> list[str]:
         """Explore fleets with 'auto-scout' ticked: when one is free and every member is above 50 % capacity, send it
         to the next unsurveyed system (scout_next); each time it finishes a system it takes the next one, until a member
@@ -1870,6 +1965,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             return []
         devices = await self.devices()
         out, changed = [], False
+        busy = self.busy_devices(await self.jobs())
+        out += await self.repair_order_restore(devices, busy)
         for f in free:
             weak = self.scout_unhealthy(f, devices, self.SCOUT_START_CAPACITY)
             if weak:
@@ -1885,12 +1982,23 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 if sent:   # once per worn member: the device list may lag the deploy
                     out += sent
                     f["repair_deploys"], changed = sorted(tried | {c for c in weak if any(c in x for x in sent)}), True
+                if not f.get("repair_wait_since"):   # since it came home (a fleet home before this rule: its mission's end)
+                    m = f.get("mission") or {}
+                    f["repair_wait_since"] = (m.get("phase_at") if m.get("status") == "done" and m.get("phase_at")
+                                              else now_iso())
+                    changed = True
+                ordered = await self.scout_repair_orders(f, weak, devices, busy)
+                if ordered:
+                    out += ordered
+                    changed = True
                 note = f"waiting for repairs: {', '.join(weak)} below {self.SCOUT_START_CAPACITY:g} % capacity"
                 if f.get("scout_note") != note:
                     f["scout_note"], changed = note, True
                 continue
             if f.get("repair_deploys"):
                 f["repair_deploys"], changed = [], True
+            if f.pop("repair_wait_since", None) or f.pop("repair_orders", None):
+                changed = True
             r = fl.readiness(f, devices)
             if not r["ready"]:   # nothing leaves short: the loadout pass fills it at home first
                 moved = await self.gather_home(f, devices)

@@ -165,6 +165,32 @@ def arriving(tag: str, home: str, devices: list[dict]) -> str | None:
     return f"{len(here)} of {len(miners)} miners at {home} so far"
 
 
+NONOP_CAP = 20.0              # the game refuses a device's commands at this capacity or below (chase_engine.NONOP_CAP)
+
+
+def broken_crew(tag: str, devices: list[dict], known: dict | None = None) -> str | None:
+    """Why the fleet can't mine until it's repaired, or None: every mining controller of it, or half or more of its
+    miners, is non-operational (at or below NONOP_CAP, or in kv `broken`). Such a fleet keeps its home: idle miners
+    don't make it dry, and moving would strand the broken members, which the game won't move (health check
+    2026-12-17: Miner_7 moved 9 times in 2 days, Miner_4's 8 rigs stayed at OTOENOS while the rest went to DELLALIS)."""
+    known = known or {}
+
+    def down(d: dict) -> bool:
+        from .upkeep import cap
+        c = cap(d.get("operational_capacity"))
+        return (c is not None and c <= NONOP_CAP) or d.get("device_code") in known
+
+    mine = [d for d in devices if tag in (d.get("tags") or [])]
+    ctl = [d for d in mine if d.get("device_type") == "ami_mining_controller"]
+    miners = [d for d in mine if d.get("device_type") in MINER_TYPES]
+    if ctl and all(down(d) for d in ctl):
+        return "its mining controller" + ("s are" if len(ctl) > 1 else " is") + " non-operational"
+    bad = [d for d in miners if down(d)]
+    if miners and 2 * len(bad) >= len(miners):
+        return f"{len(bad)} of {len(miners)} miners are non-operational"
+    return None
+
+
 def idle_miners(tag: str, home: str, devices: list[dict]) -> str | None:
     """The fleet's miners are all at home and none is mining: what its mining controllers report (for the log), else
     None (one is mining, or some are still away or on the way, e.g. a move trickling in). Live 2026-11-12: Miner_7 at
