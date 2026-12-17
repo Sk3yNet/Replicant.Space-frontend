@@ -132,7 +132,7 @@ names its system before any star nearby.
 | <img src="docs/icons/surveying.svg" width="22"> | green wave | being surveyed |
 | <img src="docs/icons/mining.svg" width="22"> | sparkles | drones mining now, by resource: structural (gray), conductive (orange), silicates (sand), carbon (brown), volatiles (cyan), rares (magenta) |
 | <img src="docs/icons/cover.svg" width="22"> | range sphere | relay / hub range |
-| <img src="docs/icons/region.svg" width="22"> | background tint | one color per galactic region; the region at the view's center has none, the others fade in with distance |
+| <img src="docs/icons/region.svg" width="22"> | background tint | one color per galactic region, gray-blue for systems with no region; the region at the view's center has none, the others fade in with distance |
 
 **Lines and movement**
 

@@ -203,8 +203,8 @@ color and note; either kind shows at any distance and wins the hover.
 - **Fading**: markers, mining sparkles and names shrink and fade with distance from the view's center, gone by 30 ly.
   Where names crowd, replicants, hubs and your systems keep theirs and the others fade out. A fleet or traffic label
   that would cover another fades rather than moving.
-- **Region colors**: each galactic region is tinted its own color; the region at the view's center has none and the
-  others fade in with distance.
+- **Region colors**: each galactic region is tinted its own color, and systems with no region a gray-blue; the region
+  at the view's center has none and the others fade in with distance.
 - **Star sizes**: the Galaxy and System maps draw each star by its radius (the scan's `radius_solar`, else the typical
   radius of its spectral class, giants ten times that); the star's details say which.
 - **Kuiper and Oort objects** (STAR-KUIPER-n) show on the System map only while the game tracks them: 24 h after a

@@ -413,6 +413,7 @@ function clearGroup(g) {
 }
 // One color per region (by name, in order), clear of the markers' red haze, orange gem and magenta spiral.
 const REGION_COLORS = [0x3d7bff, 0x2ec4a6, 0x8bc34a, 0x7c5cff, 0x00b8ff, 0xc9c24b, 0x4f9d7a, 0x9fa8ff, 0x5c7cba, 0x6fd3ff];
+const NO_REGION_COLOR = 0x8c96aa;   // systems the catalog gives no region: a neutral gray-blue, apart from every region's hue
 const REGION_OP = .09;        // each glow's opacity; where stars crowd they add up
 const REGION_FADE = 60;       // ly beyond the nearest region's stars over which another region's color comes in fully
 const regions = [];           // {pts, v: [star positions]}
@@ -429,14 +430,17 @@ function placeRegions() {
 function buildRegions() {
   regionGroup.clear(); regions.length = 0;
   const by = {};
-  for (const s of data.stars) if (s.region) (by[s.region] ||= []).push(pos(s));
+  const none = [];   // systems with no region: their own haze, faded like a region
+  for (const s of data.stars) if (s.region) (by[s.region] ||= []).push(pos(s)); else none.push(pos(s));
   const names = Object.keys(by).sort();
-  if (names.length < 2) return;   // one region (a simulation's virtual galaxy): nothing to tell apart
+  if (names.length + (none.length ? 1 : 0) < 2) return;   // one region (a simulation's virtual galaxy): nothing to tell apart
   const size = Math.max(8, 6 * spacing(data.stars)) * ringScale;
-  names.forEach((n, i) => {
-    const v = by[n], g = new THREE.BufferGeometry();
+  const groups = names.map((n, i) => [by[n], REGION_COLORS[i % REGION_COLORS.length]]);
+  if (none.length) groups.push([none, NO_REGION_COLOR]);
+  groups.forEach(([v, color]) => {
+    const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(v.flatMap(x => [x.x, x.y, x.z])), 3));
-    const pts = new THREE.Points(g, new THREE.PointsMaterial({ size, map: glowTex, color: REGION_COLORS[i % REGION_COLORS.length],
+    const pts = new THREE.Points(g, new THREE.PointsMaterial({ size, map: glowTex, color,
       transparent: true, opacity: 0, depthWrite: false, depthTest: false }));
     pts.material.onBeforeCompile = sh => {   // zoomed far out, a glow keeps a few pixels so the regions still show
       sh.vertexShader = sh.vertexShader.replace("#include <logdepthbuf_vertex>", "gl_PointSize = max(gl_PointSize, 14.0);\n#include <logdepthbuf_vertex>");
