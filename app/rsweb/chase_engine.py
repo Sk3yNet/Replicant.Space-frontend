@@ -10,6 +10,7 @@ from typing import Any
 from .db import now_iso
 
 log = logging.getLogger("rsweb.chase")
+NONOP_CAP = 20.0   # the game refuses a device's commands at this capacity or below ("non-operational (capacity 20%)")
 SKIP_HOURS = 6   # a rock whose trip failed or was too long isn't tried again for this long
 
 
@@ -1128,6 +1129,17 @@ class ChaseMixin:
             return False
         return sum(q for q in as_amounts(ctx["inv"].get(rock) or {}).values() if q > 0) < 1
 
+    async def _chase_rigs_can_mine(self, rigs: list[dict]) -> bool:
+        """At least one rig the game will still command: not in kv `broken` and above NONOP_CAP capacity."""
+        from . import broken as bk
+        from .upkeep import cap
+        known = await self.db.kv_get(bk.KV, {}) or {}
+        for d in rigs:
+            c = cap(d.get("operational_capacity"))
+            if d.get("device_code") not in known and (c is None or c > NONOP_CAP):
+                return True
+        return False
+
     async def _chase_launch(self, f: dict, cfg: dict, run: dict, ctx: dict, k: dict) -> list[str]:
         """run["launch"] {rock, at} (Fleet details, or auto_launch at launch_at): a fleet vector charge goes to the Kuiper
         object's belt (flying itself, or on the carrier while the fleet has no target) and detonates it at the body."""
@@ -1154,6 +1166,14 @@ class ChaseMixin:
                                       + (" (refused: " + ", ".join(sorted(run.get("refused") or {})) + ")" if run.get("refused") else ""))
         elif cfg.get("launch_at"):
             run.pop("launch_body", None)
+        if cfg.get("auto_launch") and (not req or req.get("by") == "auto") \
+                and not await self._chase_rigs_can_mine(k["rigs"]):
+            # Joe 2026-12-17: Chaser_1 launched 6 rocks (a vector charge each, ~2,560 volatiles with its impulse charges)
+            # while all 5 of its rigs were non-operational; nothing mined them. A hand launch still goes.
+            run.pop("launch", None)
+            run["launch_note"] = (f"no auto launch: none of the fleet's {len(k['rigs'])} rig(s) can mine "
+                                  f"(non-operational, ≤ {NONOP_CAP:g} % capacity): repair them first")
+            return []
         if not req and cfg.get("auto_launch") and at:
             mine = f"fleet {f['name']}"
             flying = [d for d, v in (await self.db.kv_get(rc.LAUNCHED_KV, {}) or {}).items()

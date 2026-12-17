@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.605.2"
+VERSION = "1.606.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.606.0", "2026-12-17", "Rock chasers no longer auto-launch rocks their rigs can't mine (Joe: what is eating my resources?). Each launch spends a vector charge (about 2,560 volatiles, 1,000 carbon and 1,020 silicates with its impulse charges); Chaser_1 launched 6 rocks in two days with all 5 rigs non-operational, and stock printed about 13 charges a day. Auto launch now waits until at least one fleet rig is above 20 % capacity and not marked broken; the card says why. A launch from the card still goes."),
     ("1.605.2", "2026-12-15", "Wedged trips: one Needs-you notice per game fault. On 12-14 a 2.5 h wave of overdue trips raised 24 error notices, one each time another trip joined the list; trips joining an open incident are now only logged, with a reminder notice at most every 4 hours."),
     ("1.605.1", "2026-12-15", "Loadouts no longer order a second copy of a long print (Joe: two system hubs printing for Beta Hub at SOLARES-BELT-1). An order was forgotten after 48 hours even while its factory was still printing it, and a system hub takes about 66 hours, so a second hub was queued for the same slot. An unprinted order now stays as long as a factory at its spot still holds that print."),
     ("1.605.0", "2026-12-09", "Faster rock chase step: each pass it re-read every saved scan.completed event (kept forever, mostly planet and moon scans) to find asteroid scans, which on 2026-12-08 held the automation cycle for 33 minutes and slowed every page. Asteroid scans are now read once and then only new scans each pass (the first read after a start looks back 14 days). The ferry directive lookup also uses the device index instead of scanning all AMI digests."),

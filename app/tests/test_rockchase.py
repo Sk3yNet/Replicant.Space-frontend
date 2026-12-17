@@ -864,3 +864,25 @@ def test_impact_directive_clear_is_sent_once_per_run(client):  # noqa: F811
     f[0]["chase_run"] = {"ami": {"ctrl": "CTL", "collect": "SOL-OBJ-3", "deliver": "SOL-4-L4", "at": iso(1)}}
     client.portal.call(e.save_fleets, f)
     assert len(client.portal.call(e._evacuate_directives, [ctl], {"SOL-OBJ-3": 0.5}, set())) == 1
+
+
+def test_auto_launch_waits_until_a_rig_can_mine(client):  # noqa: F811
+    """Joe 2026-12-17: Chaser_1 launched rocks every few hours while all 5 rigs sat non-operational (2-18 %)."""
+    from rsweb import broken as bk
+    charge = {"device_code": "VC1", "device_type": "vector_charge", "location": "SOL-KUIPER-001", "status": "idle",
+              "tags": ["fleet:rc"], "features": ["cruise"], "available_commands": ["detonate", "travel"]}
+    db, e = _setup(client, [rig("RIG1", "SOL-1", operational_capacity=15.0), rig("RIG2", "SOL-1", operational_capacity=60.0),
+                            charge], {}, {"launch_at": "SOL-3", "auto_launch": True})
+    client.portal.call(db.kv_set, bk.KV, {"RIG2": {"cap": 20.0, "since": iso(0), "at": "SOL-1", "type": "mining_rig"}})
+    f = client.portal.call(e.fleets)
+    f[0]["chase_run"] = {"searched": {"SOL": iso(0)}, "read": {"SOL": iso(0)},
+                         "marked": {"SOL-KUIPER-001": {"star": "SOL", "composition": "ice", "mass_class": "medium",
+                                                       "found_at": iso(0)}}}
+    client.portal.call(e.save_fleets, f)
+    out = client.portal.call(e.rock_chase_pass)
+    assert not any("SOL-KUIPER-001 at SOL-3" in x for x in out), out
+    run = client.portal.call(e.fleets)[0]["chase_run"]
+    assert "can mine" in run["launch_note"] and not run.get("launch")
+    client.portal.call(db.kv_set, bk.KV, {})   # RIG2 repaired: the launch goes
+    out = client.portal.call(e.rock_chase_pass)
+    assert any("SOL-KUIPER-001 at SOL-3" in x for x in out), out
