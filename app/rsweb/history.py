@@ -61,17 +61,8 @@ SCAN_ROWS = 20000         # rows looked at per read
 
 def _state(db) -> dict:
     if not hasattr(db, "_prune_state"):
-        db._prune_state = {"keep": {}, "cursor": {}}
+        db._prune_state = {"cursor": {}}
     return db._prune_state
-
-
-async def _newest_seqs(db, now: datetime) -> set:
-    day, keep = now.date().isoformat(), _state(db)["keep"]
-    if keep.get("day") != day:
-        # events that arrive later are newer than any cut-off, so a list read earlier today stays safe to use
-        rows = (await db.side_fetchall([("SELECT MAX(seq) AS s FROM events GROUP BY device_code, event", ())]))[0]
-        keep.update(day=day, seqs={r["s"] for r in rows})
-    return keep["seqs"]
 
 
 async def _delete_seqs(db, seqs: list) -> int:
@@ -84,8 +75,8 @@ async def _delete_seqs(db, seqs: list) -> int:
     return done
 
 
-async def _sweep(db, name: str, cut: str, cond: str, args: tuple, keep: set | None, max_batches: int) -> tuple[int, bool]:
-    """Delete events received before `cut` that match `cond` (except seqs in `keep`), walking seq order from where the
+async def _sweep(db, name: str, cut: str, cond: str, args: tuple, max_batches: int) -> tuple[int, bool]:
+    """Delete events received before `cut` that match `cond`, walking seq order from where the
     last call stopped. (deleted, finished)."""
     done, cursor = 0, _state(db)["cursor"]
     for _ in range(max_batches):
@@ -98,23 +89,102 @@ async def _sweep(db, name: str, cut: str, cond: str, args: tuple, keep: set | No
             cursor.pop(name, None)
             return done, True
         cursor[name] = rows[-1]["seq"]
-        done += await _delete_seqs(db, [r["seq"] for r in rows if not keep or r["seq"] not in keep])
+        done += await _delete_seqs(db, [r["seq"] for r in rows])
         if len(rows) < SCAN_ROWS:
             cursor.pop(name, None)
             return done, True
     return done, False
 
 
+# Each event carries its lifetime in events.life, set as it arrives (db.insert_event): FOREVER for the kinds the app
+# reads back with no time limit and for each (device, kind)'s newest event (table event_latest; the one it replaces
+# drops back to its kind's lifetime), WEEK for the short-lived kinds, MONTH for the rest. The clean-up is then a range
+# delete on the index (life, received_at) with no keepers to walk past (owner 2026-12-18: drop off a less work
+# intensive way). Rows stored before 1.612.0 are stamped once, in small steps (migrate).
+MONTH, WEEK, FOREVER = 0, 1, 9
+LIFE_KV = "events_life"
+STAMP_ROWS = 5000         # seqs stamped per step
+STAMP_STEPS = 15          # steps per call (every minute while unfinished)
+
+
+def base_life(event: str) -> int:
+    e = (event or "").lower()
+    if e in KEEP_EVENTS or e.startswith(KEEP_PREFIXES) or (e.startswith("ami.") and not e.endswith(".digest")):
+        return FOREVER
+    if (e.startswith("ami.") and e.endswith(".digest")) or e in ("experience.gained", "scan.started", "search.started"):
+        return WEEK
+    return MONTH
+
+
+async def migrate(db, max_steps: int | None = None) -> bool:
+    """Stamp the events stored before lifetimes existed. True once done (the drop index exists)."""
+    max_steps = max_steps or STAMP_STEPS
+    st = await db.kv_get(LIFE_KV, {}) or {}
+    phase = st.get("phase") or "stamp"
+    if phase == "done":
+        return True
+    t0 = time.monotonic()
+    if phase == "stamp":
+        top = (await db.fetchone("SELECT COALESCE(MAX(seq), 0) AS m FROM events") or {}).get("m") or 0
+        seq = int(st.get("seq") or 0)
+        case = f"CASE WHEN {KEEP_SQL} THEN {FOREVER} WHEN {SHORT_SQL} THEN {WEEK} ELSE {MONTH} END"
+        for _ in range(max_steps):
+            if seq >= top:
+                phase, st["row"] = "latest", 0
+                break
+            hi = seq + STAMP_ROWS
+            await db.execute(f"UPDATE events SET life = {case} WHERE seq > ? AND seq <= ? AND life IS NULL",
+                             (*KEEP_ARGS, *SHORT_ARGS, seq, hi))
+            await db.execute("INSERT INTO event_latest(dkey, event, seq) SELECT COALESCE(device_code, ''), event, MAX(seq) "
+                             "FROM events WHERE seq > ? AND seq <= ? GROUP BY COALESCE(device_code, ''), event "
+                             "ON CONFLICT(dkey, event) DO UPDATE SET seq = MAX(seq, excluded.seq)", (seq, hi))
+            seq = hi
+            await asyncio.sleep(0.05)
+        st["seq"] = seq
+    if phase == "latest":
+        top = (await db.fetchone("SELECT COALESCE(MAX(rowid), 0) AS m FROM event_latest") or {}).get("m") or 0
+        row = int(st.get("row") or 0)
+        for _ in range(max_steps):
+            if row >= top:
+                phase = "index"
+                break
+            await db.execute(f"UPDATE events SET life = {FOREVER} WHERE seq IN "
+                             "(SELECT seq FROM event_latest WHERE rowid > ? AND rowid <= ?)", (row, row + DEL_CHUNK))
+            row += DEL_CHUNK
+            await asyncio.sleep(0.05)
+        st["row"] = row
+    if phase == "index":   # one full read of the table, once
+        log.info("events lifetimes stamped: building the clean-up index")
+        await db.execute("CREATE INDEX IF NOT EXISTS ix_events_life ON events(life, received_at)")
+        phase = "done"
+    st["phase"] = phase
+    await db.kv_set(LIFE_KV, st)
+    log.info("events lifetime stamping: %s (seq %s) in %.1f s", phase, st.get("seq"), time.monotonic() - t0)
+    return phase == "done"
+
+
 async def prune_events(db, now: datetime | None = None, max_batches: int = MAX_BATCHES) -> tuple[int, bool]:
-    """(events deleted, finished). Not finished: more old events remain for the next call."""
+    """(events deleted, finished). Not finished: more old events remain (or stamping goes on) for the next call."""
+    if not await migrate(db):
+        return 0, False
     now = now or datetime.now(timezone.utc)
-    keep = await _newest_seqs(db, now)
-    cutoff, short = _iso(now - timedelta(days=EVENT_DAYS)), _iso(now - timedelta(days=SHORT_DAYS))
-    n1, ok1 = await _sweep(db, "month", cutoff, f"NOT {KEEP_SQL}", KEEP_ARGS, keep, max_batches)
-    if not ok1:
-        return n1, False
-    n2, ok2 = await _sweep(db, "short", short, SHORT_SQL, SHORT_ARGS, keep, max_batches)
-    return n1 + n2, ok2
+    cuts = ((MONTH, _iso(now - timedelta(days=EVENT_DAYS))), (WEEK, _iso(now - timedelta(days=SHORT_DAYS))))
+    done, finished = 0, True
+    for life, cut in cuts:
+        left = max(1, max_batches * BATCH // DEL_CHUNK)   # chunks per lifetime and call
+        while True:
+            if left <= 0:
+                finished = False
+                break
+            left -= 1
+            cur = await db.execute("DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE life = ? "
+                                   "AND received_at < ? LIMIT ?)", (life, cut, DEL_CHUNK))
+            n = cur.rowcount or 0
+            done += n
+            if n < DEL_CHUNK:
+                break
+            await asyncio.sleep(0.05)
+    return done, finished
 
 
 # What a season reset wipes or ends (owner 2026-11-13: those records can go too; game docs and season.py: systems become
@@ -122,6 +192,9 @@ async def prune_events(db, now: datetime | None = None, max_batches: int = MAX_B
 # The readers of these kinds already skip anything dated before the reset.
 WIPED_EVENTS = ("scan.completed", "salvage.discovered", "salvage.depleted", "site.depleted", "system.impact_warning")
 WIPED_PREFIXES = ("event.", "contract.", "system.object_", "diversion.")
+
+
+WIPED_KV = "history_wiped_for"
 
 
 async def prune_wiped(db, max_batches: int = MAX_BATCHES) -> tuple[int, bool]:
@@ -135,7 +208,12 @@ async def prune_wiped(db, max_batches: int = MAX_BATCHES) -> tuple[int, bool]:
     args = [*WIPED_EVENTS]
     for p in WIPED_PREFIXES:
         args += [p, p[:-1] + chr(ord(p[-1]) + 1)]
-    return await _sweep(db, "wiped", str(reset), where, tuple(args), None, max_batches)
+    if (await db.kv_get(WIPED_KV, None)) == str(reset):
+        return 0, True   # done for this reset: nothing stored since predates it
+    n, finished = await _sweep(db, "wiped", str(reset), where, tuple(args), max_batches)
+    if finished:
+        await db.kv_set(WIPED_KV, str(reset))
+    return n, finished
 
 
 LOG_DAYS = 30             # the command log (hand commands) and read notifications

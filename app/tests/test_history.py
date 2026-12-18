@@ -150,27 +150,38 @@ def test_command_log_and_bell_are_pruned(tmp_path):
     asyncio.run(go())
 
 
-def test_a_large_clean_up_goes_in_bounded_steps(tmp_path):
+def test_old_rows_are_stamped_in_steps_then_dropped_by_range(tmp_path):
     async def go():
         db = DB(str(tmp_path / "t.sqlite"))
         await db.open()
-        old = history.SCAN_ROWS, history.DEL_CHUNK
-        history.SCAN_ROWS, history.DEL_CHUNK = 3, 2
+        old = history.STAMP_ROWS, history.STAMP_STEPS, history.DEL_CHUNK, history.BATCH
+        history.STAMP_ROWS, history.STAMP_STEPS, history.DEL_CHUNK, history.BATCH = 3, 1, 2, 2
         try:
-            for i in range(10):
+            for i in range(5):
                 await _ev(db, 100 + i, "travel.arrived", 41, f"D{i:07d}")
                 await _ev(db, i, "travel.arrived", 40, f"D{i:07d}")      # each device's newest: kept
-            await _ev(db, 999, "scan.completed", 40)
-            n, done = await history.prune_events(db, NOW, max_batches=2)
-            assert not done and n > 0                                    # stopped after 2 reads of 3 rows
-            total = n
+            await _ev(db, 999, "scan.completed", 40)                      # kept with no time limit
+            await _ev(db, 998, "ami.mining.digest", 9)                    # a week: goes (newest of its own, though)
+            await _ev(db, 997, "ami.mining.digest", 8)
+            # as stored before 1.612.0: no lifetimes, no newest list
+            await db.execute("UPDATE events SET life=NULL")
+            await db.execute("DELETE FROM event_latest")
+            calls, total, done = 0, 0, False
             while not done:
-                n, done = await history.prune_events(db, NOW, max_batches=2)
-                total += n
-            assert total == 10
+                n, done = await history.prune_events(db, NOW, max_batches=1)
+                total, calls = total + n, calls + 1
+                assert calls < 40
+            assert calls > 3                                              # stamped and deleted a few rows at a time
             left = {r["id"] for r in await db.fetchall("SELECT id FROM events")}
-            assert left == {f"e{i}" for i in range(10)} | {"e999"}
+            assert left == {f"e{i}" for i in range(5)} | {"e999", "e997"}
+            assert total == 6
+            # a new arrival takes over as the newest; the one before it drops back to a month
+            await _ev(db, 50, "travel.arrived", 1, "D0000000")
+            lives = {r["id"]: r["life"] for r in await db.fetchall("SELECT id, life FROM events WHERE device_code='D0000000'")}
+            assert lives == {"e0": history.MONTH, "e50": history.FOREVER}
+            idx = await db.fetchall("SELECT name FROM sqlite_master WHERE name='ix_events_life'")
+            assert idx
         finally:
-            history.SCAN_ROWS, history.DEL_CHUNK = old
+            history.STAMP_ROWS, history.STAMP_STEPS, history.DEL_CHUNK, history.BATCH = old
         await db.close()
     asyncio.run(go())

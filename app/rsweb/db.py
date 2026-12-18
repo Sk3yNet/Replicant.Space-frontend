@@ -47,6 +47,14 @@ CREATE INDEX IF NOT EXISTS ix_events_event ON events(event);
 CREATE INDEX IF NOT EXISTS ix_events_star_event ON events(star, event);
 CREATE INDEX IF NOT EXISTS ix_events_loc_event ON events(location, event);
 
+-- each (device, kind)'s newest event: kept by the history clean-up (events.life, history.py); dkey '' = no device
+CREATE TABLE IF NOT EXISTS event_latest (
+    dkey TEXT NOT NULL,
+    event TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (dkey, event)
+);
+
 -- Things in progress with a known finish time (travel, prints, scans ...).
 CREATE TABLE IF NOT EXISTS timers (
     key TEXT PRIMARY KEY,
@@ -250,6 +258,9 @@ class DB:
         self.conn.row_factory = aiosqlite.Row
         await self.conn.executescript(SCHEMA)
         await self._system_columns()
+        async with self.conn.execute("PRAGMA table_info(events)") as cur:
+            if "life" not in {r[1] for r in await cur.fetchall()}:   # 1.612.0; older rows are stamped by history.migrate
+                await self.conn.execute("ALTER TABLE events ADD COLUMN life INTEGER")
         await self.conn.commit()
         # separate_simulated() was a one-time move for databases from before 1.109.0, long done: its full scan of the
         # events table held a start for 15+ minutes on a slow disk (Joe 2026-11-22, 1.3 GB database)
@@ -866,7 +877,7 @@ class DB:
         """Store an event; returns False if we already had it."""
         cur = await self.conn.execute(
             "INSERT OR IGNORE INTO events(id, event, category, replicant_code, device_code, device_type, "
-            "star, location, payload, created_at, received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "star, location, payload, created_at, received_at, life) VALUES(?,?,?,?,?,?,?,?,?,?,?,9)",
             (
                 str(ev.get("id")),
                 ev.get("event") or "unknown",
@@ -881,6 +892,16 @@ class DB:
                 now_iso(),
             ),
         )
+        if cur.rowcount > 0:   # the newest of its kind for this device: kept until a newer one comes (history.py)
+            from .history import FOREVER, base_life
+            name, dkey = ev.get("event") or "unknown", ev.get("device_code") or ""
+            async with self.conn.execute("SELECT seq FROM event_latest WHERE dkey=? AND event=?", (dkey, name)) as c:
+                old = await c.fetchone()
+            await self.conn.execute("INSERT INTO event_latest(dkey, event, seq) VALUES(?,?,?) ON CONFLICT(dkey, event) "
+                                    "DO UPDATE SET seq=excluded.seq", (dkey, name, cur.lastrowid))
+            life = base_life(name)
+            if old and life != FOREVER:
+                await self.conn.execute("UPDATE events SET life=? WHERE seq=?", (life, old[0]))
         await self.conn.commit()
         self.touch_star(ev.get("star"))
         self.touch_star(ev.get("location"))
