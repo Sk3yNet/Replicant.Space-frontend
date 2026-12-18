@@ -759,7 +759,7 @@ Logistics fleets (Fleets › Logistics) have no missions: their devices deliver 
    - trades you approved (Shop: *Logistics buys* n, 0 = not approved: one delivery pays n prices and the trade runs n times, at most
      the stock; plain shop listings are never fulfilled);
    - a home system's piles consolidated at its drop point (the spot with the most autofactories, spare printers not counted, else its biggest pile; systems the
-     Consolidate rule covers with an AMI transport controller are left to it).
+     Consolidate rule covers with an AMI transport controller are left to it). All of a system's piles go on one trip (1.611.0).
 4. **Stockpile returns**: stray stockpiles brought back to a gather point (a fleet that takes materials in), or, where
    such a fleet moved away, to its new home. Not from a system an AMI ferry already empties; a return load that finds
    less than planned takes what is left. A system's piles go on one trip: the first return from a system loads every
@@ -828,6 +828,8 @@ Bump or skip a request on the Logistics page. Every logistics job still going ha
   (stocked there on purpose). Devices reserved for a contract (`contract:`) or tagged `to:` another system wait a day
   for their own trip (listed as reserved), then are rescued like the rest (1.522.0).
 - A rescue still waiting after a day goes first (priority 0, any free carrier), ahead of routine deliveries (1.522.0).
+- A device out of range for under 15 minutes waits for the next device list (one that just arrived still shows its
+  in-flight comms), and none is rescued to the spot where it already is (1.611.0).
 - One that can surge is reached by a replicant in its system or anywhere its dark relay network covers, and commanded
   home. One that can't is picked up from its last known location by a carrier with a free seat, a replicant along.
   The seats every device stranded in that system (for the same home) needs pick the carrier: the smallest that seats
@@ -841,7 +843,8 @@ Bump or skip a request on the Logistics page. Every logistics job still going ha
 ### Repair patrols
 - Repair devices in a logistics fleet (only those) go where the wear is. A system wants one repair device per six
   devices below the Maintenance rule's worn level, counting any already there or on their way.
-- The systems missing the most capacity go first (then the lowest device).
+- The systems missing the most capacity go first (then the lowest device). Worn devices in flight, and cargo ships
+  away from their fleet's home, count only where they stay (1.611.0).
 - A free logistics carrier picks one up from a system that has enough without it (one mid-repair finishes first), drops
   it at the worst device and sets it to `patrol`; one that can surge flies itself.
 - Only to systems the relay network covers or a fleet's home (not one lit only by a passing replicant), never one with

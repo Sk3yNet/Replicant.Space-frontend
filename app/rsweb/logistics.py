@@ -80,6 +80,7 @@ from .shapes import as_amounts
 
 KV_RESCUE_SINCE = "logistics_rescue_since"   # {rescue request id: when it was first seen}
 RESCUE_URGENT_H = 24   # a rescue waiting longer than this goes first (priority 0)
+RESCUE_GRACE_MIN = 15  # out of range for less than this: the cached device list may still show it in flight
 KV_STATE = "logistics_state"        # the last pass: requests, runs, unmet
 KV_PREFS = "logistics_prefs"        # {"bump": {request id: tier}, "skip": [request ids], "confirm": {request id: iso}}
 KV_RESCUE_PAUSE = "logistics_rescue_pause"   # {"all": {"until": iso | None}, "fleets": {fleet id: {"until": iso | None}}}
@@ -712,7 +713,7 @@ def repair_runs(*, reqs: list[dict], runs: list[dict], unmet: list[dict], used: 
                 pool: list[dict], devices: list[dict], pos: dict[str, Any], commandable: set[str], hosts: dict[str, str],
                 reach: float, prefs: dict | None, threshold: float, incoming: dict[str, int],
                 evacuate: dict[str, str], targets: set[str] | None = None,
-                broken: set[str] | frozenset = frozenset()) -> list[tuple[dict, Any]]:
+                broken: set[str] | frozenset = frozenset(), fleets: list[dict] | None = None) -> list[tuple[dict, Any]]:
     """Repair patrols (owner 2026-10-22): the logistics fleets' own repair devices go to the systems with the most wear
     that lack one and patrol there. A system wants one repair device per PATROL_LOAD worn devices (below `threshold`);
     those it has already (any owner's, placed there, or on their way: `incoming`) count. Worst first: the most missing
@@ -728,7 +729,19 @@ def repair_runs(*, reqs: list[dict], runs: list[dict], unmet: list[dict], used: 
     mine = {c: d for c, d in free.items() if repairs(d) and c not in used}
     if not any(repairs(d) for d in pool):
         return []
-    report = {r["star"]: r for r in up.report(devices, threshold)}
+    homes = {fl.fleet_tag(f["id"]): f.get("home") for f in fleets or [] if f.get("id") and f.get("home")}
+
+    def passing(d: dict) -> bool:
+        """A worn device only passing through: in flight, or a cargo ship that flies itself away from its fleet's home. It
+        counts where it stays (live 2026-12-18: freighter FBB0473B, shuttling ANLOREN ↔ ISOLITHOR, drew a patrol to each)."""
+        if repairs(d):
+            return False
+        if str(d.get("status") or "").lower().startswith(("travel", "cruis", "surg")):
+            return True
+        home = next((homes[t] for t in d.get("tags") or [] if t in homes), None)
+        cargo_ship = (d.get("device_type") or "") in ("cargo_freighter", "cargo_vessel") or (d.get("cargo_capacity") or 0) > 0
+        return bool(home) and cargo_ship and can_surge(d) and star_of(d.get("location")) != home
+    report = {r["star"]: r for r in up.report([d for d in devices if not passing(d)], threshold)}
     there: dict[str, list[str]] = defaultdict(list)   # placed repair devices per star
     for d in devices:
         if repairs(d) and up.placed(d) and d.get("location"):
@@ -1001,13 +1014,15 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
         if r.get("_with"):   # its pile is loaded by the first return from its system (owner 2026-11-15)
             unmet.append({"req": r["id"], "why": f"loaded together with {r['_with']} (one trip per system)"})
             return
-        if r["id"].startswith("return:") and dest and left is None:
+        # consolidation in a home system too (live 2026-12-18: five ARAVALA piles of 32-430 units got five freighters)
+        if r["id"].startswith(("return:", "consolidate:")) and dest and left is None:
             # every stray pile of a system rides home on the same trip (owner 2026-11-15: freighters flew SOLARES ↔
             # APAMVATS for 73 or 80 units each, one body pile at a time, with 14 piles there): the first return of a
             # system takes on the others with the same gather point, and its cargo devices fill up pile after pile
             fstar_ = star_of(r.get("from"))
             # and the piles of systems within a relay hop of it (owner 2026-11-15)
-            mates = [m for m in reqs if m is not r and m["id"].startswith("return:") and m.get("to") == dest
+            fam = r["id"].split(":", 1)[0] + ":"
+            mates = [m for m in reqs if m is not r and m["id"].startswith(fam) and m.get("to") == dest
                      and _dist(star_of(m.get("from")), fstar_, pos) <= RELAY_HOP and not m["skipped"]
                      and not m.get("_with") and m.get("_left") is None]
             r["_piles"] = {r.get("from")} | {m.get("from") for m in mates}
@@ -1162,6 +1177,13 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
             seats = attach_free(ride) if ride else 0
             group, taken, waits = [], {}, False
 
+            def fetch_detour(d: dict, fstar: str = fstar) -> float:
+                """The extra light years the ride flies to fetch `d` from its system before the pile."""
+                if not ride:
+                    return 0.0
+                rs, ds = star_of(ride.get("location")), star_of(d.get("location"))
+                return _dist(rs, ds, pos) + _dist(ds, fstar, pos) - _dist(rs, fstar, pos)
+
             def held_here(d: dict, fstar: str = fstar) -> dict[str, float]:
                 # a return moves one pile: a hold loaded somewhere else doesn't empty it (live 2026-12-04: freighters
                 # that had just deposited at a hub, still listed full, flew empty for hours "returning" far piles)
@@ -1182,7 +1204,12 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                          # a hauler the carrier must first fetch from another system doesn't hold up a ship that flies
                          # itself (live 2026-11-12: a loaded 500 freighter at ANCENON waited 4.5 h for an 80-unit hauler)
                          and not (not can_surge(d) and star_of(d.get("location")) != fstar
-                                  and any(can_surge(g["dev"]) for g in group))]
+                                  and any(can_surge(g["dev"]) for g in group))
+                         # nor one whose fetch is a long detour for the ride: more than the delivery itself (live
+                         # 2026-12-18: a carrier at FALQUORYX flew 655 ly to ISOLITHOR for haulers to move 400 units
+                         # 37 ly from URURUS back to FALQUORYX, ~45 h, while 11 freighters sat idle there)
+                         and not (not can_surge(d) and star_of(d.get("location")) != fstar
+                                  and fetch_detour(d) > max(_dist(fstar, dstar, pos), RELAY_HOP))]
                 if not cands:
                     break
                 # one already holding what's needed first (e.g. loaded on a trip that failed), then one big enough for
@@ -1204,8 +1231,16 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                 trip = _dist(fstar, dstar, pos)
                 mates = [g["dev"] for g in group if can_surge(g["dev"])] + [d for d in r.get("_mates") or [] if can_surge(d)] + [
                     d for d in pool if d["device_code"] in (serving or {}).get(r["id"], ()) and can_surge(d)]
-                if (mates and can_surge(cargo) and aboard(cargo) < 1
-                        and far > 2 * trip + RELAY_HOP):
+                # weighed by what the mates carry: an 80-unit tow back for the rest of 1,100 units takes many rounds
+                # (live 2026-12-18: single-hauler tows kept idle freighters off MAINOONEE and OWMEE, 430 ly from NIO)
+                def carries(m: dict) -> float:
+                    own = cg.capacity_of(m, bpl, None) or 0.0
+                    return own or sum(cg.capacity_of(x, bpl, None) or 0.0 for x in devices
+                                      if x.get("attached_to_device_code") == m["device_code"])
+                mate_cap = sum(carries(m) for m in {m["device_code"]: m for m in mates}.values())
+                rounds = math.ceil(left / mate_cap) if mate_cap >= 1 else 0
+                if (mates and rounds and can_surge(cargo) and aboard(cargo) < 1
+                        and far > 2 * trip * max(1, rounds - 1) + RELAY_HOP):
                     if not any(u["req"] == r["id"] for u in unmet):
                         unmet.append({"req": r["id"], "why": f"{mates[0]['device_code']} comes back for the rest of "
                                                              f"{fstar} sooner than {code} gets there ({far:.0f} ly)"})
@@ -1342,8 +1377,10 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                          "ride": ride and ride["device_code"], "escort": esc and esc["device_code"], "to": dest,
                          "carry": taken, "fulfil": _deal(r) if rep else None, "also": (r.get("also") or []) if rep else [],
                          "replicant": rep, "back": back,
-                         "label": (f"return {len(stops) - 1} {'/'.join(sorted({star_of(x) for x in stops[:-1]}))} "
-                                   f"stockpiles to {dstar}" if r.get("_piles") and len(stops) > 2 else r["label"]),
+                         "label": (f"{'consolidate' if r['id'].startswith('consolidate:') else 'return'} {len(stops) - 1} "
+                                   f"{'/'.join(sorted({star_of(x) for x in stops[:-1]}))} stockpiles "
+                                   f"{'at ' + dest if r['id'].startswith('consolidate:') else 'to ' + dstar}"
+                                   if r.get("_piles") and len(stops) > 2 else r["label"]),
                          "escort_pickup": any(star_of(x) not in commandable for x in stops[:-1]),
                          "rewards": rewards if home else {}, "home": home,
                          "reward_devices": rdev})
@@ -1389,6 +1426,10 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
             waited = (datetime.now(timezone.utc) - datetime.fromisoformat(since)).total_seconds()
         except (TypeError, ValueError):
             waited = 0
+        if waited < RESCUE_GRACE_MIN * 60:
+            # just arrived: the device list still holds its in-flight comms flag (live 2026-12-18: freighter 7679496E
+            # unloaded at NIO at 14:04:10, was "rescued" at 14:05:32 and flew home empty for 2.7 h)
+            req["settling"] = True
         if waited > RESCUE_URGENT_H * 3600:
             req["tier"] = 0   # waited a day behind everything else (Joe 2026-11-20): it goes first, any carrier
             req["urgent"] = "stranded over a day"
@@ -1412,6 +1453,10 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     def rescue(r: dict, d: dict, home: str | None) -> None:
         if r["skipped"]:
             return
+        if r.get("settling"):
+            unmet.append({"req": r["id"], "why": f"out of range for under {RESCUE_GRACE_MIN} min: waiting for the next "
+                                                 "device list before a rescue"})
+            return
         code, loc, star = d["device_code"], d["location"], star_of(d["location"])
         if code in used:   # taken as a carrier this pass, or picked up with another
             if code in together and not any(u["req"] == r["id"] for u in unmet):
@@ -1427,6 +1472,12 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
         home_loc = drop(home) if home else wait_point({"_fleet": {}}, star)
         if not home_loc:
             unmet.append({"req": r["id"], "why": "no system inside an active relay network to bring it to"})
+            return
+        if home_loc == loc:
+            # already where a rescue would bring it (live 2026-12-18: a heaven vessel flew 2 h to pick up vector charge
+            # 63EE2F00 at XANDUNYR-3-L4 and bring it to XANDUNYR-3-L4): it waits for comms to come back there
+            unmet.append({"req": r["id"], "why": f"already at {loc}, where a rescue would bring it; waiting for a "
+                                                 "replicant or relay to reach it"})
             return
         if self_flyer(d):
             # a replicant where it can command it: its own system, or any system its dark network covers
@@ -1535,7 +1586,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     repair_tasks = repair_runs(reqs=reqs, runs=runs, unmet=unmet, used=used, free=free, pool=pool, devices=devices, pos=pos,
                                commandable=commandable, hosts=hosts, reach=reach, prefs=prefs, threshold=repair_threshold,
                                incoming=repair_to or {}, evacuate=evacuate or {}, targets=repair_stars,
-                               broken=set(broken or ()))
+                               broken=set(broken or ()), fleets=fleets)
 
     # Task categories (owner 2026-10-23): every free carrier is given one category (LANES) that has work, and keeps it
     # pass after pass until that category runs dry; a category with work and no carrier takes one from the biggest.
@@ -2163,6 +2214,27 @@ def run_steps(run: dict, by_code: dict[str, dict], template: str | None = None) 
     firsts = [(c["legs"][0]["pile"], [c["code"]]) for c in cargos if c.get("legs") and not c.get("rides")]
     if len(firsts) > 1 and (not outside_pickup or len({p_ for p_, _ in firsts}) == 1):
         hops(firsts + ([(firsts[0][0], [esc])] if outside_pickup else []), " (pick up)")
+    # riders waiting together in another system are fetched in one stop, not one round trip each (live 2026-12-18:
+    # four haulers at ISOLITHOR, four ISOLITHOR ↔ URURUS round trips of hours each planned for 320 units)
+    if ride:
+        away: dict[str, list[dict]] = defaultdict(list)
+        for c in cargos:
+            if c.get("rides") and c.get("legs") and at.get(c["code"]) \
+                    and star_of(at[c["code"]]) != star_of(c["legs"][0]["pile"]):
+                away[at[c["code"]]].append(c)
+        for loc, grp in away.items():
+            if len(grp) < 2:
+                continue
+            hop(loc, [ride] + ([esc] if esc else []), " (fetch)")
+            for c in grp:
+                steps.append(fl.board_step(ride, c["code"], "attach"))
+            for pile in dict.fromkeys(c["legs"][0]["pile"] for c in grp):
+                hop(pile, [ride] + ([esc] if esc else []), " (pick up)")
+                for c in grp:
+                    if c["legs"][0]["pile"] == pile:
+                        steps.append(step(f"{ride}: detach {c['code']}", f"/devices/{ride}",
+                                          {"command": "detach", "device": c["code"]}))
+                        at[c["code"]] = pile
     for c in cargos:
         for g in c["legs"]:
             if c.get("rides"):

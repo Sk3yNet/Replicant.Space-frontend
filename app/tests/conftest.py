@@ -20,3 +20,11 @@ def _borrow_carriers_in_old_tests(monkeypatch):
     import rsweb.loadouts as lo
     monkeypatch.setitem(lo.DEFAULT_SETTINGS, "borrow_carriers", True)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _rescues_without_grace(monkeypatch):
+    """Fixtures strand devices on the spot; the rescue grace for a just-arrived device (1.611.0) has its own tests."""
+    import rsweb.logistics as lg
+    monkeypatch.setattr(lg, "RESCUE_GRACE_MIN", 0)
+    yield
