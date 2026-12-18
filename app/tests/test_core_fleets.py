@@ -1262,6 +1262,22 @@ def test_a_busy_logistics_carrier_is_never_sent_recruiting():
     assert fl.gather_plan(fleet, [cv, sp], stars, set())["carrier"]
 
 
+def test_logistics_never_fetches_its_repair_devices_home():
+    """Joe 2026-12-18: repair devices are delivered to where they're needed. C08B08C6's gather took three patrolling
+    service bots off patrol and back to NIO."""
+    from rsweb import fleets as fl
+    cv = {"device_code": "CV", "device_type": "cargo_vessel", "location": "FAL-BELT-1", "tags": ["fleet:lg"], "status": "idle",
+          "features": ["surge", "cruise", "attach", "transport"], "stow_capacity": 50, "attach_capacity": 3, "cargo_capacity": 200}
+    sb = {"device_code": "SB", "device_type": "service_bot", "location": "AEM-BELT-1", "tags": ["fleet:lg"], "status": "idle",
+          "features": ["cruise", "repair", "stow", "ami"]}
+    pl = {"device_code": "PL", "device_type": "hauler", "location": "AEM-2", "tags": ["fleet:lg"], "status": "idle",
+          "features": ["cruise", "stow"]}
+    stars = {k: {"position": {"x": x, "y": 0, "z": 0}, "entry_point": f"{k}-5-L4"} for k, x in (("FAL", 0), ("AEM", 3))}
+    fleet = {"id": "lg", "name": "Logistics", "role": "logistics", "home": "FAL", "wants": {"cargo_vessel": 1}}
+    picked = [d["device_code"] for _, ds in fl.gather_plan(fleet, [cv, sb, pl], stars, set())["tour"] for d in ds]
+    assert "SB" not in picked and "PL" in picked   # other strays still come home
+
+
 def test_crew_riding_in_another_fleets_vessel_is_collected():
     """Live 2026-10-08: the Surveyors' survey controller and drones were stowed in Trader_1's heaven vessel in AEMEROTH;
     the mission left FALQUORYX without them and surveyed AEMEROTH instead of LYRHYRAN."""

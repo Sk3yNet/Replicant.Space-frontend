@@ -921,6 +921,10 @@ def gather_plan(fleet: dict, devices: list[dict], stars: dict, busy: set[str], r
 
     for d in (unhosted(x, ccodes, by) for x in r["passengers"]):
         here = star_of(d.get("location"))
+        if fleet.get("role") == "logistics" and "repair" in (d.get("features") or []):
+            # Joe 2026-12-18: repair devices are delivered to where they're needed; the gather had fetched patrolling
+            # service bots home to NIO (C08B08C6 took 0876A36E, 3750A26D, 39308F55 off patrol on 12-18)
+            continue
         if here and here not in carrier_stars and not d.get("attached_to_device_code"):
             if too_far(here):
                 problems.append(f"{d['device_code']} is in {here}, beyond the {reach:g} ly supply range — not fetched")

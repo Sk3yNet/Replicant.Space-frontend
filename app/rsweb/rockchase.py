@@ -1,7 +1,7 @@
 """Rock chaser fleets (owner 2026-10-25): a fleet that mines asteroids (game v3.6.0 resource sites) inside relay coverage.
 
-A rock chaser works its home system only (mode `hub`) or roams to any system the relay network covers within `radius` ly
-of home (mode `roam`, never beyond the sector range). Each pass (engine stage rock_chase_pass, chase_engine.py):
+A rock chaser works its home system only (Joe 2026-12-18: each fleet is assigned its own system; roaming to other
+systems was removed, and so were the `mode` / `radius` settings). Rocks another fleet launched are left to it. Each pass (engine stage rock_chase_pass, chase_engine.py):
   • target: the best open rock meeting the fleet's criteria (mass class, a wanted resource above its floor, `min_hours` of
     mining left after the trip and before the fleet leaves), its own system first, then the wanted resource, then the
     most hours; another chaser's target is never taken. The rigs ride the fleet carrier (or fly themselves inside a
@@ -28,8 +28,7 @@ from . import rockmining as rm
 
 ROLE = "rock_chaser"
 SIZES = ["small", "medium", "large"]
-MODES = ("hub", "roam")
-DEFAULTS: dict[str, Any] = {"mode": "roam", "radius": 100.0, "min_size": "small", "priority": "", "min_hours": 2.0,
+DEFAULTS: dict[str, Any] = {"min_size": "small", "priority": "", "min_hours": 2.0,
                             "leave_minutes": 80.0, "ship_min": 50.0, "drop": "", "keep_pct": 5.0, "launched_resources": "",
                             "search_hours": 0.0, "launch_size": "medium", "launch_at": "", "auto_launch": False,
                             "follow_need": True, "stage_kuiper": True, "slow_rocks": True, "belt_idle": True}
@@ -46,7 +45,7 @@ def apply_form(f: dict, form: dict, user: str, at: str) -> tuple[str, str | None
     run = f.setdefault("chase_run", {})
     action = form.get("action") or "settings"
     if action == "settings":
-        c = dict(f.get("chase") or {})
+        c = {k: v for k, v in (f.get("chase") or {}).items() if k not in ("mode", "radius")}   # roaming removed 1.610.0
         for k, v in DEFAULTS.items():
             if isinstance(v, bool):
                 c[k] = form.get(k) == "on"
@@ -173,8 +172,7 @@ def search_due(cfg: dict, last: float | None, read: float | None, now: float) ->
 
 
 def settings(f: dict) -> dict:
-    out = {**DEFAULTS, **(f.get("chase") or {})}
-    out["mode"] = out["mode"] if out["mode"] in MODES else "roam"
+    out = {**DEFAULTS, **{k: v for k, v in (f.get("chase") or {}).items() if k not in ("mode", "radius")}}
     for k in ("min_size", "launch_size"):
         out[k] = out[k] if out[k] in SIZES else DEFAULTS[k]
     return out
@@ -226,15 +224,16 @@ def kinds(ms: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
-def area(cfg: dict, home: str, commandable: set[str], pos: dict) -> set[str]:
-    """Systems the fleet may work: home (mode hub), else every system the relay network covers within `radius` ly of home
-    (and the sector range)."""
-    from .bootstrap import dist
-    from .logistics import SECTOR_RANGE_LY
-    if cfg["mode"] == "hub":
-        return {home}
-    r = min(float(cfg.get("radius") or 0), SECTOR_RANGE_LY)
-    return {s for s in commandable if s == home or dist(home, s, pos) <= r}
+def area(home: str) -> set[str]:
+    """Systems the fleet may work: its home system only (Joe 2026-12-18)."""
+    return {home} if home else set()
+
+
+def others_launched(launched: dict[str, dict], name: str) -> set[str]:
+    """Rocks another fleet launched (kv launched_rocks `by` "fleet <name>"): not this fleet's to chase. Launches by hand
+    (a user's name) are anyone's."""
+    return {r for r, v in (launched or {}).items()
+            if str((v or {}).get("by") or "").startswith("fleet ") and (v or {}).get("by") != f"fleet {name}"}
 
 
 def trip_hours(here: str | None, star: str, pos: dict) -> float:

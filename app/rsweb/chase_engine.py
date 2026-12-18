@@ -69,6 +69,7 @@ class ChaseMixin:
         if rc.learn_yields(objs, known):
             await self.db.kv_set(rc.YIELDS_KV, known)
         ctx["yields"] = known
+        ctx["launched"] = await self.db.kv_get(rc.LAUNCHED_KV, {}) or {}
         # printing hubs (as megas.nearest_hubs counts them): the stockpile a chaser's haul ends up in
         ctx["hubs"] = sorted({x["home"] for x in fleet_list if x.get("home") and x.get("station")
                               and x.get("materials") == "self" and x.get("role") != "logistics"})
@@ -76,7 +77,7 @@ class ChaseMixin:
         changed = False
         for f in mine:
             if f.get("station"):
-                f["station"] = False   # it roams: the loadout pass doesn't keep it at home
+                f["station"] = False   # the chase pass moves it about its system: the loadout pass doesn't keep it at home
                 changed = True
             run = f.setdefault("chase_run", {})
             before = repr(run)
@@ -327,8 +328,9 @@ class ChaseMixin:
         low = need[:rc.LOW_COUNT]
         if rm.pick(o, cfg) in low:
             return False
-        area = rc.area(cfg, f["home"], ctx["cover"], ctx["pos"])
+        area = rc.area(f["home"])
         taken = {(x.get("chase_run") or {}).get("target") for x in ctx["fleets"] if x is not f} - {None}
+        taken |= rc.others_launched(ctx.get("launched") or {}, f["name"])
         cands = rc.candidates(ctx["objs"], cfg, area, rock, ctx["pos"], taken | set(run.get("skip") or {}) | {rock},
                               set(ctx["full"]))
         better = next((c for c in cands if c["resource"] in low), None)
@@ -402,8 +404,9 @@ class ChaseMixin:
                           exclude: set[str] = frozenset()) -> dict | None:
         """The best target the fleet can reach in time (the game's preview of the trip), or None (run["note"] says why)."""
         from . import rockchase as rc
-        area = rc.area(cfg, f["home"], ctx["cover"], ctx["pos"])
+        area = rc.area(f["home"])
         taken = {(x.get("chase_run") or {}).get("target") for x in ctx["fleets"] if x is not f} - {None}
+        taken |= rc.others_launched(ctx.get("launched") or {}, f["name"])
         cands = rc.candidates(ctx["objs"], cfg, area, here, ctx["pos"], taken | set(run.get("skip") or {}) | set(exclude),
                               set(ctx["full"]))
         car = k["carriers"][0] if k["carriers"] else None
@@ -419,14 +422,14 @@ class ChaseMixin:
                 continue
             return {**c, "trip_s": secs}
         if not cands:
-            where = " (home only)" if cfg["mode"] == "hub" else f" within {cfg['radius']:g} ly of {f['home']}"
+            where = f" ({f['home']})"
             from . import rockmining as rm
             if not any(rm.star_of(r) in area for r in rm.open_rocks(ctx["objs"])):
                 # the app hears of a rock only from a detection (a hub in its system) or the one-hour impact warning
-                run["note"] = (f"no asteroid in flight is known in {len(area)} system(s){where}: rocks are seen only when a "
+                run["note"] = (f"no asteroid in flight is known in the home system{where}: rocks are seen only when a "
                                "hub in their system detects them")
             else:
-                run["note"] = f"no rock meets the criteria in {len(area)} system(s){where}"
+                run["note"] = f"no rock meets the criteria in the home system{where}"
         return None
 
     def _passengers(self, k: dict, car: dict | None, devices: list[dict], busy: set[str],

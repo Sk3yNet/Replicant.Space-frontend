@@ -1,7 +1,7 @@
 {# Rock chaser fleet (rockchase.py): status, criteria, marked Kuiper objects #}
 {% set run = f.chase_view %}{% set c = f.chase_cfg %}
 <div class="small" style="margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:6px">
-  <div><b>Rock chaser</b> · {{ 'home system only' if c.mode == 'hub' else 'roams within ' ~ (c.radius | int) ~ ' ly of ' ~ f.home ~ ' (relay coverage)' }}
+  <div><b>Rock chaser</b> · works {{ f.home }} only
     · {{ run.phase }}{% if run.target %}: <a href="/defence"><b>{{ run.target }}</b></a>{% if run.resource %} ({{ run.resource }}){% endif %}{% endif %}
     {% if run.note %}<span class="muted"> · {{ run.note }}</span>{% endif %}
     {% if run.ship_note %}<span class="muted"> · {{ run.ship_note }}</span>{% endif %}
@@ -39,12 +39,6 @@
       chaser fleet already works is never taken; a dropped rock or a failed trip is skipped for 6 h.</p>
     <form hx-post="/fleets/{{ f.id }}/chase" hx-target="next .chase-out" class="small chase-form">
       <input type="hidden" name="action" value="settings">
-      <fieldset><legend>Where it looks</legend>
-        <label class="f">mode <select name="mode">{% for m in ['roam', 'hub'] %}<option {{ 'selected' if c.mode == m }}>{{ m }}</option>{% endfor %}</select>
-          <span class="muted"><b>hub</b>: only the home system ({{ f.home }}). <b>roam</b>: any system the relay network can command within the radius below. Default roam.</span></label>
-        <label class="f">radius <span><input name="radius" type="number" min="0" step="1" value="{{ c.radius | int }}" style="width:5em"> ly</span>
-          <span class="muted">How far from {{ f.home }} a roaming fleet goes (never past the sector range, 1728 ly). Ignored in hub mode. Default 100.</span></label>
-      </fieldset>
       <fieldset><legend>Which rocks</legend>
         <label class="f">min size <select name="min_size">{% for s in ['small', 'medium', 'large'] %}<option {{ 'selected' if c.min_size == s }}>{{ s }}</option>{% endfor %}</select>
           <span class="muted">Smallest mass class worth the trip. Size sets the mining slots, shared by every player: small 1, medium 2, large 5 rigs. Natural rocks are mostly small. Default small.</span></label>

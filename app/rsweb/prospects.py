@@ -29,7 +29,10 @@ WANT_WEIGHT = 3.0
 RESOURCES = ["structural", "conductive", "silicates", "carbon", "volatiles", "rares"]
 
 
-SALVAGE_FULL = 5000   # this much salvage counts like a middling belt (richness 20 of 40)
+# this much salvage counts like a middling belt (richness 20 of 40). Joe 2026-12-18: salvage-only homes ran dry in 3-6 h
+# (5,000 salvage) and fleets kept moving; a move is only worth it for about a day of work (~1,000 an hour per fleet)
+SALVAGE_FULL = 25000
+SALVAGE_ONLY_STAYING = 3.0   # a salvage-only home doesn't last: staying power as "consider moving"
 
 def star_of(loc: str | None) -> str:
     return (loc or "").split("-")[0]
@@ -103,6 +106,8 @@ def score(star: str, scan: dict | None, res: dict | None, viability: list[dict],
     # staying power: belt viability verdicts (unknown counts as middling)
     verdicts = [v.get("verdict") for v in viability if star_of(v.get("belt")) == star]
     parts["staying"] = float(max((VERDICT.get(v, 8) for v in verdicts), default=8))
+    if not belts and salvageable:
+        parts["staying"] = SALVAGE_ONLY_STAYING
     if verdicts and all(v == "consider moving" for v in verdicts):
         out["reasons"].append("sites close faster than they re-open")
     # access

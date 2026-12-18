@@ -937,9 +937,13 @@ def test_salvage_counts_as_richness_for_a_next_home():
     """Owner 2026-10-19: salvage is a possible target for mining operations."""
     from rsweb import prospects as pr
     bare = pr.score("S", {"planets": []}, {}, [], 2.0, True)
-    salvage = pr.score("S", {"planets": []}, {"salvageable": 5000}, [], 2.0, True)
-    assert salvage["parts"]["richness"] == 20 and salvage["score"] > bare["score"] + 15
+    salvage = pr.score("S", {"planets": []}, {"salvageable": 25000}, [], 2.0, True)
+    assert salvage["parts"]["richness"] == 20 and salvage["score"] > bare["score"] + 10
     assert any("salvage" in r for r in salvage["reasons"])
+    # Joe 2026-12-18: a small salvage-only home (runs dry in hours) is worth little, and never stays long
+    small = pr.score("S", {"planets": []}, {"salvageable": 5000}, [], 2.0, True)
+    assert small["parts"]["richness"] == 4 and small["parts"]["staying"] == pr.SALVAGE_ONLY_STAYING
+    assert small["score"] < salvage["score"] - 15
 
 
 def test_nothing_to_mine_at_open_sites_is_skipped_quietly(client):

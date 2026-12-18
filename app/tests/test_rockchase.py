@@ -30,7 +30,7 @@ def rock(des="SOL-OBJ-1", minutes=600, size="medium", pct=None):
                                                      "resources_remaining_pct": pct or {"carbon": 100, "rares": 40}}]}
 
 
-CFG = rc.settings({"chase": {"mode": "roam", "radius": 50, "priority": "rares", "min_hours": 2, "min_size": "medium"}})
+CFG = rc.settings({"chase": {"priority": "rares", "min_hours": 2, "min_size": "medium"}})
 POS = {"SOL": {"x": 0, "y": 0, "z": 0}, "NEAR": {"x": 10, "y": 0, "z": 0}, "FAR": {"x": 400, "y": 0, "z": 0}}
 
 
@@ -38,13 +38,13 @@ def test_targets_meet_the_criteria_home_system_first():
     objs = {"NEAR-OBJ-1": rock("NEAR-OBJ-1", 900), "SOL-OBJ-1": rock("SOL-OBJ-1", 400), "SOL-OBJ-2": rock("SOL-OBJ-2", 900, "small"),
             "FAR-OBJ-1": rock("FAR-OBJ-1", 2000), "SOL-OBJ-3": rock("SOL-OBJ-3", 200),
             "SOL-OBJ-4": rock("SOL-OBJ-4", 900, pct={"carbon": 0, "rares": 0})}
-    area = rc.area(CFG, "SOL", {"SOL", "NEAR", "FAR"}, POS)
-    assert area == {"SOL", "NEAR"}   # FAR is beyond the radius
+    area = rc.area("SOL")
+    assert area == {"SOL"}   # Joe 2026-12-18: home system only, no roaming
     got = [c["rock"] for c in rc.candidates(objs, CFG, area, "SOL-3", POS)]
-    # small, too late (3 h 20 m: under 2 h after the trip and the 80 min leave) and dry rocks are out; own system first
-    assert got == ["SOL-OBJ-1", "NEAR-OBJ-1"]
-    assert rc.candidates(objs, CFG, area, "SOL-3", POS, taken={"SOL-OBJ-1"})[0]["rock"] == "NEAR-OBJ-1"
-    assert rc.area({**CFG, "mode": "hub"}, "SOL", {"SOL", "NEAR"}, POS) == {"SOL"}
+    # small, too late (3 h 20 m: under 2 h after the trip and the 80 min leave), dry and other systems' rocks are out
+    assert got == ["SOL-OBJ-1"]
+    assert rc.candidates(objs, CFG, area, "SOL-3", POS, taken={"SOL-OBJ-1"}) == []
+    assert rc.settings({"chase": {"mode": "roam", "radius": 50}}).get("mode") is None
     assert rc.candidates(objs, CFG, area, "SOL-3", POS)[0]["resource"] == "rares"
 
 
@@ -65,7 +65,7 @@ def _setup(client, devices, objs, chase=None):  # noqa: F811
     client.portal.call(db.kv_set, "objects", objs)
     client.portal.call(db.kv_set, "devices", client.portal.call(db.kv_get, "devices") + devices)
     client.portal.call(e.save_fleets, [{"id": "rc", "name": "Chaser", "role": "rock_chaser", "home": "SOL", "wants": {},
-                                        "chase": {"mode": "hub", "priority": "rares", **(chase or {})}}])
+                                        "chase": {"priority": "rares", **(chase or {})}}])
     return db, e
 
 
@@ -87,11 +87,11 @@ def test_engine_chases_a_rock_and_the_mining_rule_leaves_its_rigs_alone(client):
     assert f["chase_run"]["target"] == "SOL-OBJ-1" and f["station"] is False
     page = client.get("/fleets/details?all=1", headers=H).text
     assert "Rock chaser" in page and "SOL-OBJ-1" in page and 'name="leave_minutes"' in page
-    r = client.post("/fleets/rc/chase", data={"action": "settings", "mode": "roam", "leave_minutes": "30", "min_size": "large"},
+    r = client.post("/fleets/rc/chase", data={"action": "settings", "leave_minutes": "30", "min_size": "large"},
                     headers={**H, "HX-Request": "true"})
     assert "Saved" in r.text
     c = client.portal.call(e.fleets)[0]["chase"]
-    assert c["mode"] == "roam" and c["leave_minutes"] == 60 and c["min_size"] == "large" and c["auto_launch"] is False
+    assert "mode" not in c and c["leave_minutes"] == 60 and c["min_size"] == "large" and c["auto_launch"] is False
 
 
 def test_engine_leaves_in_time_and_ships_the_pile(client):  # noqa: F811
@@ -201,19 +201,18 @@ def test_sensor_array_goes_to_the_kuiper_belt_before_detecting(client):  # noqa:
 def test_card_changes_queue_while_the_engine_is_busy(client):  # noqa: F811
     """Live 2026-11-16: Chaser_1's switch to hub mode never stuck: a tick holds the lock ~110 s and the save waited on it."""
     from test_ops import H
-    db, e = _setup(client, [rig("RIG1", "SOL-1")], {}, {"mode": "roam"})
+    db, e = _setup(client, [rig("RIG1", "SOL-1")], {}, {"min_size": "small"})
     client.portal.call(e.lock.acquire)
     try:
-        r = client.post("/fleets/rc/chase", data={"action": "settings", "mode": "hub"}, headers={**H, "HX-Request": "true"})
+        r = client.post("/fleets/rc/chase", data={"action": "settings", "min_size": "large"}, headers={**H, "HX-Request": "true"})
     finally:
         client.portal.call(e.lock.release)
     assert "Saved" in r.text and "queued" in r.text
-    assert client.portal.call(e.fleets)[0]["chase"]["mode"] == "roam"
-    assert "home system only" in client.get("/fleets/details?all=1", headers=H).text   # the card shows it already
+    assert client.portal.call(e.fleets)[0]["chase"]["min_size"] == "small"
     client.portal.call(e.rock_chase_pass)
-    assert client.portal.call(e.fleets)[0]["chase"]["mode"] == "hub" and not client.portal.call(db.kv_get, "chase_pending")
-    r = client.post("/fleets/rc/chase", data={"action": "settings", "mode": "roam"}, headers={**H, "HX-Request": "true"})
-    assert "queued" not in r.text and client.portal.call(e.fleets)[0]["chase"]["mode"] == "roam"
+    assert client.portal.call(e.fleets)[0]["chase"]["min_size"] == "large" and not client.portal.call(db.kv_get, "chase_pending")
+    r = client.post("/fleets/rc/chase", data={"action": "settings", "min_size": "medium"}, headers={**H, "HX-Request": "true"})
+    assert "queued" not in r.text and client.portal.call(e.fleets)[0]["chase"]["min_size"] == "medium"
 
 
 def test_chase_waits_for_a_fresh_device_list_after_arriving(client):  # noqa: F811
@@ -575,7 +574,7 @@ def test_rigs_leave_leftovers_for_a_rock_with_a_wanted_resource(client):  # noqa
     f = client.portal.call(e.fleets)
     f[0]["chase_run"] = {"target": "SOL-OBJ-1", "phase": "mining", "arrived": "SOL-OBJ-1", "searched": {"SOL": iso(0)}}
     client.portal.call(e.save_fleets, f)
-    assert client.portal.call(e._chase_better, client.portal.call(e.fleets)[0], {**rc.DEFAULTS, "mode": "hub",
+    assert client.portal.call(e._chase_better, client.portal.call(e.fleets)[0], {**rc.DEFAULTS,
                               "priority": ", ".join(rc.need_order(inv[0]["items"]))},
                               {}, {"objs": client.portal.call(db.kv_get, "objects"), "cover": set(), "pos": {},
                                    "fleets": [], "full": {}}, rock(pct={"structural": 100}), "SOL-OBJ-1",
@@ -886,3 +885,9 @@ def test_auto_launch_waits_until_a_rig_can_mine(client):  # noqa: F811
     client.portal.call(db.kv_set, bk.KV, {})   # RIG2 repaired: the launch goes
     out = client.portal.call(e.rock_chase_pass)
     assert any("SOL-KUIPER-001 at SOL-3" in x for x in out), out
+
+
+def test_rocks_another_fleet_launched_are_left_to_it():
+    """Health check 2026-12-18: Chaser_3 took the slots on Chaser_2's rocks."""
+    launched = {"SOL-OBJ-1": {"by": "fleet Chaser_2"}, "SOL-OBJ-2": {"by": "fleet Chaser_3"}, "SOL-OBJ-3": {"by": "joe"}}
+    assert rc.others_launched(launched, "Chaser_3") == {"SOL-OBJ-1"}
