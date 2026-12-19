@@ -162,9 +162,14 @@ def test_stray_piles_return_to_the_gather_point_last_and_skip_works():
     assert not any(x["req"] == "return:B-BELT" for x in p["runs"])
     # an AMI ferry already empties B: no return trip there
     ferry = {"device_code": "TC000001", "device_type": "ami_transport_controller", "location": "B-2-L4",
-             "status": "coordinating", "tags": ["ferry"]}
+             "status": "coordinating", "tags": ["ferry"], "ami_directive_status": "active",
+             "ami_directive": {"name": "ferry", "config": {"collect": "B-BELT", "deliver": "A-1"}}}
     p = run_plan(devs + [ferry], inv)
     assert not any(x["id"] == "return:B-BELT" for x in p["requests"])
+    # the `ferry` tag alone (idle, or running a shuttle into B) is no ferry: B's pile goes back (SARKARUS, 2026-12-19)
+    for dv in ({}, {"name": "shuttle", "config": {"collect": "B-OBJ-9", "deliver": "B-BELT"}}):
+        p = run_plan(devs + [{**ferry, "ami_directive": dv}], inv)
+        assert any(x["id"] == "return:B-BELT" for x in p["requests"])
 
 
 def test_logistics_page_and_trade_approval(client):  # noqa: F811

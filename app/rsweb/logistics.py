@@ -582,9 +582,14 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
     building = {f.get("home") for f in fleets if f.get("home") and f.get("role") == "bootstrap"}
     # systems an AMI ferry (Loadouts › materials) already empties: a return trip there finds the pile gone (live
     # 2026-10-20, ALPHARDAN-BELT-1: six freighters arrived after the ferry's hauler)
-    ferried = {star_of(d.get("location")) for d in devices if "transport" in (d.get("device_type") or "")
+    # Only a ferry directive that runs counts: the loadouts' `ferry` tag stays on an idle controller (live 2026-12-19:
+    # Chaser_5's and Chaser_3's controllers kept it while idle or shuttling, and 700k units at SARKARUS-4-L4 were never
+    # returned). A shuttle delivers into its system, so its drop pile still needs a return.
+    ferried = {star_of(((d.get("ami_directive") or {}).get("config") or {}).get("collect") or d.get("location"))
+               for d in devices if "transport" in (d.get("device_type") or "")
                and "controller" in (d.get("device_type") or "") and d.get("location")
-               and ("ferry" in (d.get("tags") or []) or (d.get("ami_directive") or {}).get("name") == "ferry")}
+               and (d.get("ami_directive") or {}).get("name") == "ferry"
+               and str(d.get("ami_directive_status") or "active").lower() == "active"}
     for loc, items in sorted(stock.items()):
         total = sum(items.values())
         star = star_of(loc)

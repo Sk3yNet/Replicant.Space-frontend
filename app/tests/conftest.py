@@ -27,4 +27,6 @@ def _rescues_without_grace(monkeypatch):
     """Fixtures strand devices on the spot; the rescue grace for a just-arrived device (1.611.0) has its own tests."""
     import rsweb.logistics as lg
     monkeypatch.setattr(lg, "RESCUE_GRACE_MIN", 0)
+    import rsweb.pathing as pa   # the 12 h stay after arriving (1.613.0) has its own tests
+    monkeypatch.setattr(pa, "STAY_HOURS", 0)
     yield

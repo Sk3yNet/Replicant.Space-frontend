@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .db import now_iso
+from .rockmining import FULL_HOLD_S
 
 log = logging.getLogger("rsweb.chase")
 NONOP_CAP = 20.0   # the game refuses a device's commands at this capacity or below ("non-operational (capacity 20%)")
@@ -61,7 +62,7 @@ class ChaseMixin:
                "cover": await self.commandable(devices, networked=True), "reach": await self.commandable(devices),
                "state": state,
                "full": {r: t for r, t in (await self.db.kv_get("rock_full", {}) or {}).items()
-                        if _ts(t) and _now() - _ts(t) < 3600},
+                        if _ts(t) and (_now() - _ts(t)).total_seconds() < FULL_HOLD_S},
                "hosts": {r.get("hosted_device_code") for r in reps.values() if r.get("hosted_device_code")},
                "inv": {i.get("location"): i.get("items") or {} for i in normalize_inventory(await self.db.kv_get("inventory", []))},
                "scanned": {r: s["at"] for r, s in (await self.rock_scans()).items()}, "fleets": mine}

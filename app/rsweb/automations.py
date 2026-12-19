@@ -1080,6 +1080,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     continue
                 f["prev_home"], f["home"] = home, nxt
                 f.pop("next_home", None), f.pop("next_home_at", None), f.pop("depleted_since", None), f.pop("idle_since", None)
+                f.pop("arrived_at", None)
                 f["path_note"] = f"moved home {home} → {nxt} at {now_iso()} — " + await self.start_relocation(f, home, nxt)
                 changed = True
                 out.append(f"{f['name']}: home {home} → {nxt}")
@@ -1097,7 +1098,18 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             pn = str(f.get("path_note") or "")
             if pn.startswith("waiting for the fleet to arrive") or " until repaired: " in pn:
                 f["path_note"], changed = f"at {home}: the fleet has arrived", True   # the old note went stale (Miner_2)
+            if not f.get("arrived_at") or (f.get("arrived_home") or home) != home:
+                f["arrived_at"], f["arrived_home"], changed = now.isoformat(timespec="seconds"), home, True
             why = pa.dry(home, devices, inp["viability"], nothing, inp["warded"], (await self.system_belts({home}))[home])
+            settled = (now - (_ts(f["arrived_at"]) or now)).total_seconds() >= pa.STAY_HOURS * 3600
+            if not settled and not outside and home not in inp["warded"]:
+                # health check 2026-12-19: homes judged dry 3-6 h after arriving, 24 moves in a day, strays left behind
+                if why:
+                    msg = f"{home} looks dry ({why}), but the fleet stays {pa.STAY_HOURS:g} h after arriving " \
+                          f"(until {(_ts(f['arrived_at']) + timedelta(hours=pa.STAY_HOURS)).isoformat(timespec='minutes')[11:16]} UTC)"
+                    if f.get("path_note") != msg:
+                        f["path_note"], changed = msg, True
+                continue
             if outside:
                 sn = f["stay_near"]
                 why = f"more than {float(sn['ly']):g} ly from {str(sn['star']).upper()}, where it stays"
@@ -1142,7 +1154,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     star, note = pick, ["picked on the map"]
             if not star:
                 star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, await self.commandable(devices, steady=True),
-                                       far=far_from(starts), dry_now=set(left_dry) | set(nothing), near=near)
+                                       far=far_from(starts), dry_now=set(left_dry) | set(nothing), near=near,
+                                       gain=None if outside or home in inp["warded"] or home in nothing else pa.MIN_GAIN)
             if star:
                 left_dry[home] = now_iso()   # no fleet picks it again for a while (Miner_3 went back and forth)
                 await self.db.kv_set(pa.DRY_KV, left_dry)
@@ -1156,6 +1169,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                                               f"{f['next_home_at'][11:16]} UTC unless you cancel ({', '.join(note[:2])})")
             else:
                 msg = f"{home} is dry ({why}) but no system qualifies as the next home: " + "; ".join(note)
+                if note and note[0].startswith("the best, "):   # not worth moving: judged again after another dry spell
+                    f["depleted_since"], changed = now_iso(), True
                 if f.get("path_note") != msg:
                     f["path_note"] = msg
                     changed = True

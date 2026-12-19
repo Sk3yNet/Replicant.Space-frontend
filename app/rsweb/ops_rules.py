@@ -1868,7 +1868,7 @@ class OpsRules:
         flying = rm.open_rocks(objs)
         state = {c: s for c, s in state.items() if s.get("rock") in flying}
         full = {r: t for r, t in (await self.db.kv_get("rock_full", {}) or {}).items()
-                if _ts(t) and (_now() - _ts(t)).total_seconds() < 3600}
+                if _ts(t) and (_now() - _ts(t)).total_seconds() < rm.FULL_HOLD_S}
         devices = await self.devices()
         reps = await self.db.kv_get("replicants", {}) or {}
         hosts = {r.get("hosted_device_code") for r in reps.values() if r.get("hosted_device_code")}

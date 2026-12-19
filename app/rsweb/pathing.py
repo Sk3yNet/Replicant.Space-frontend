@@ -27,6 +27,8 @@ DRY_FOR_HOURS = 2.0           # dry this long before choosing (sites come and go
 GRACE_MINUTES = 30            # planned → moving: time to cancel
 LEFT_DRY_HOURS = 24.0        # a home a fleet left as dry isn't picked again (by any fleet) for this long
 DRY_KV = "homes_left_dry"     # {star: when a fleet left it as dry}
+STAY_HOURS = 12.0             # a fleet keeps a home this long after arriving (wards and stay-within excepted)
+MIN_GAIN = 1.2                # a dry home is left only for one scoring at least 20 % higher
 IDLE_HOURS = 6.0              # no miner of the fleet mining this long at home: the home counts as dry
 MINER_TYPES = ("mining_drone", "mining_rig")
 PROSPECT_EVERY_HOURS = 4.0
@@ -215,7 +217,8 @@ def idle_miners(tag: str, home: str, devices: list[dict]) -> str | None:
 
 def choose(fleet: dict, fleets: list[dict], rows: list[dict], xyz_of: dict[str, tuple], devices: list[dict],
            heading: list[float] | None, cone: float, reach: set[str] | None = None,
-           far: Any = None, dry_now: set[str] | None = None, near: Any = None) -> tuple[str | None, list[str]]:
+           far: Any = None, dry_now: set[str] | None = None, near: Any = None,
+           gain: float | None = None) -> tuple[str | None, list[str]]:
     """The best next home for the fleet: (star, why) or (None, reasons nothing qualified). `rows` are prospects.rank()
     rows from the fleet's home (best first). `reach`: the systems that can be commanded (an active relay network or a
     replicant there); without it, any system with a relay or hub of ours counts. `far(star)`: true when the trip there
@@ -223,7 +226,9 @@ def choose(fleet: dict, fleets: list[dict], rows: list[dict], xyz_of: dict[str, 
     never get there). `dry_now`: homes a fleet left as dry within LEFT_DRY_HOURS, or marked as having nothing to mine
     (live 2026-11-17: Miner_3 went GYREPHIX → ANOAAIEON → GYREPHIX, each judged dry, its members strewn over both;
     Miner_6 took ALPHARDAN hours after Miner_5 left it dry). `near(star)`: false when the star is beyond the fleet's
-    stay-within radius (stay_near, 1.571.0: Miner_9 and Miner_10, based at NIO for the Gamma hub, wandered 300 ly off)."""
+    stay-within radius (stay_near, 1.571.0: Miner_9 and Miner_10, based at NIO for the Gamma hub, wandered 300 ly off).
+    `gain`: the best must score at least this many times the home's own score (health check 2026-12-19: 24 dry moves in
+    a day between homes scoring 21-26)."""
     home = fleet.get("home") or ""
     hold = taken(fleet, fleets)
     skipped: dict[str, int] = {}
@@ -244,6 +249,9 @@ def choose(fleet: dict, fleets: list[dict], rows: list[dict], xyz_of: dict[str, 
             skipped[why] = skipped.get(why, 0) + 1
             continue
         best = r if best is None or (r["score"] or 0) > (best["score"] or 0) else best
+    own = next((r.get("score") for r in rows if r.get("star") == home), None)
+    if best and gain and own and own > 0 and (best["score"] or 0) < own * gain:
+        return None, [f"the best, {best['star']}, scores {best['score']}, under {gain:g}× {home}'s {own}: staying"]
     if best:
         a = angle(xyz_of.get(home), xyz_of.get(best["star"]), heading)
         note = [f"score {best['score']}"] + (best.get("reasons") or [])[:2] + \

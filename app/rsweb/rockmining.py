@@ -24,6 +24,7 @@ from typing import Any
 
 RESOURCES = ["structural", "conductive", "silicates", "carbon", "volatiles", "rares"]
 SLOTS = {"small": 1, "medium": 2, "large": 5}
+FULL_HOLD_S = 1800   # a rock the game called full ("Object mining capacity reached") gets no new start for 30 min
 OPEN = ("active", "off_target", "")
 CUTOFF_H = 1.0   # evacuate.EVAC_MINUTES: everything but the propulsors leaves an hour before the ETA
 
@@ -137,6 +138,10 @@ def plan(objs: dict[str, dict], devices: list[dict], cfg: dict, busy: set[str], 
     for c, s in state.items():   # on their way
         if s.get("rock") in rocks and s.get("sent") and not any(d["device_code"] == c and d.get("location") == s["rock"] for d in rigs):
             there[s["rock"]] = there.get(s["rock"], 0) + 1
+    mining_at: dict[str, int] = {}   # our rigs already mining each rock: no more starts than it has slots
+    for d in rigs:
+        if str(d.get("status") or "").lower().startswith("mining"):
+            mining_at[d.get("location")] = mining_at.get(d.get("location"), 0) + 1
     for d in rigs:
         code, loc, st = d["device_code"], d.get("location"), str(d.get("status") or "").lower()
         if loc not in flying or not free(d):
@@ -146,6 +151,12 @@ def plan(objs: dict[str, dict], devices: list[dict], cfg: dict, busy: set[str], 
             if st.startswith("mining"):
                 out["stop"].append({"code": code, "rock": loc, "resource": None})
         elif st.startswith("idle"):
+            # Chaser_2 (live 2026-12-19): 5 rigs at a medium rock (2 slots), the 3 idle ones were restarted every pass and
+            # refused "Object mining capacity reached" ~180 times; `full` was only read when sending rigs to a rock
+            slots = SLOTS.get(str(flying[loc].get("mass_class") or flying[loc].get("size_class") or "").lower())
+            if loc in full or (slots and mining_at.get(loc, 0) >= slots):
+                continue
+            mining_at[loc] = mining_at.get(loc, 0) + 1
             out["start"].append({"code": code, "rock": loc, "resource": want})
         elif st.startswith("mining") and (state.get(code) or {}).get("resource") not in (None, want):
             out["retarget"].append({"code": code, "rock": loc, "resource": want})
