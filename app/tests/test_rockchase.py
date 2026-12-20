@@ -891,3 +891,15 @@ def test_rocks_another_fleet_launched_are_left_to_it():
     """Health check 2026-12-18: Chaser_3 took the slots on Chaser_2's rocks."""
     launched = {"SOL-OBJ-1": {"by": "fleet Chaser_2"}, "SOL-OBJ-2": {"by": "fleet Chaser_3"}, "SOL-OBJ-3": {"by": "joe"}}
     assert rc.others_launched(launched, "Chaser_3") == {"SOL-OBJ-1"}
+
+
+def test_rock_full_marks_are_read_as_floats_and_old_ones_dropped(client):  # noqa: F811
+    """1.613.1: a saved rock_full mark crashed rock_chase_pass every tick (float .total_seconds()), idling every chaser."""
+    from datetime import datetime, timedelta, timezone
+    from rsweb.rockmining import FULL_HOLD_S
+    db, e = _setup(client, [rig("RIG1", "SOL-1"), carrier("PLAT", "SOL-1")], {"SOL-OBJ-1": rock()})
+    now = datetime.now(timezone.utc)
+    client.portal.call(db.kv_set, "rock_full", {
+        "OLD-OBJ-1": (now - timedelta(seconds=FULL_HOLD_S + 60)).isoformat(), "NEW-OBJ-2": now.isoformat()})
+    assert client.portal.call(e.rock_chase_pass) == ["Chaser: → SOL-OBJ-1 to mine rares"]
+    assert set(client.portal.call(db.kv_get, "rock_full")) == {"NEW-OBJ-2"}

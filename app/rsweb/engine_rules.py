@@ -171,6 +171,34 @@ class MiningRulesMixin:
                                   c["device_code"], sites.ami_steps(c, belt, []), {"devices": [], "belt": belt})
             done.append(f"{c['device_code']} → belt_search {belt} (resumed)")
             state[key] = now.isoformat(timespec="seconds")
+        # a stationed mining fleet's survey controller standing at its home belt with no directive at all (health check
+        # 2026-12-20: Miner_7's A8E7CCA7 lost belt_search in the move to NERZOREA, so 5 surveyors sat idle and the home
+        # would have been judged dry without a search): set belt_search again, adopting the fleet's idle surveyors
+        from .fleets import fleet_tag
+        for f in await self.fleets():
+            if f.get("role") != "mining" or not f.get("station") or not f.get("home") or f.get("next_home"):
+                continue
+            tag = fleet_tag(f["id"])
+            for c in devices:
+                belt = c.get("location") or ""
+                if not (tag in (c.get("tags") or []) and c.get("device_type") == "ami_survey_controller"
+                        and star_of(belt) == f["home"] and "BELT" in belt and not c.get("ami_directive")
+                        and str(c.get("status") or "").startswith("idle") and c["device_code"] not in busy
+                        and c.get("in_control_range") is not False):
+                    continue
+                key = f"nodirective:{c['device_code']}"
+                last = _ts(state.get(key))
+                if last and now - last < cooldown or any(j["rule"] == "reopen_sites" and j["status"] in ("running", "waiting")
+                                                         and j.get("meta", {}).get("belt") == belt for j in jobs):
+                    continue
+                adopt = [d["device_code"] for d in sites.surveyors_first(
+                    [d for d in devices if tag in (d.get("tags") or []) and sites.is_surveyor(d)
+                     and star_of(d.get("location")) == f["home"] and str(d.get("status") or "").startswith("idle")
+                     and d["device_code"] not in busy and d.get("in_control_range") is not False and d["device_code"] not in managed])]
+                await self.create_job("reopen_sites", f"search {belt} with {c['device_code']} ({f.get('name')}'s home, no directive)",
+                                      c["device_code"], sites.ami_steps(c, belt, adopt), {"devices": adopt, "belt": belt})
+                done.append(f"{c['device_code']} → belt_search {belt} ({f.get('name')})")
+                state[key] = now.isoformat(timespec="seconds")
         # idle survey drones at a belt with fewer open sites than the game allows search there too: the belt isn't
         # worked out, but its sites may lack what's needed (ISOLITHOR-BELT-1 2026-10-23: no conductive or rares at any)
         idle_at: dict[str, list[dict]] = defaultdict(list)

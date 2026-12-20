@@ -153,6 +153,32 @@ def dry(home: str, devices: list[dict], viability: list[dict], nothing: dict, wa
     return None
 
 
+def still_mining(tag: str, home: str, devices: list[dict]) -> str | None:
+    """Half or more of the fleet's miners are mining at home: what to say, else None. Such a home isn't dry, whatever
+    the belt history says (health check 2026-12-20: Miner_1 was called dry at DALJORAX while 9 of its rigs mined)."""
+    miners = [d for d in devices if tag in (d.get("tags") or []) and d.get("device_type") in MINER_TYPES]
+    busy = [d for d in miners if str(d.get("status") or "").startswith("mining")
+            and (d.get("location") or "").split("-")[0] == home]
+    if miners and 2 * len(busy) >= len(miners):
+        return f"{len(busy)} of {len(miners)} miners are mining"
+    return None
+
+
+def searched_since(state: dict, home: str, since: float | None) -> bool:
+    """A belt search ran in the home system since `since` (a timestamp; None: ever), from the viability tracker's
+    kv `viability` state. A belt's 'consider moving' verdict may come from an older visit (health check 2026-12-20:
+    Miner_7 at NERZOREA would have been judged dry without its surveyors ever searching there)."""
+    from .shapes import game_time
+    for b, rec in ((state or {}).get("belts") or {}).items():
+        if str(b).split("-")[0] != home:
+            continue
+        for x in rec.get("searches") or []:
+            t = game_time(x.get("start"))
+            if t and (since is None or t.timestamp() >= since):
+                return True
+    return False
+
+
 def arriving(tag: str, home: str, devices: list[dict]) -> str | None:
     """Fewer than half of the fleet's miners have reached the home yet (on the way, or still elsewhere): what to say,
     else None. A home isn't judged dry before then (Joe 2026-11-17: Delta Miner 2 moved home four times in a day, each
@@ -228,7 +254,8 @@ def choose(fleet: dict, fleets: list[dict], rows: list[dict], xyz_of: dict[str, 
     Miner_6 took ALPHARDAN hours after Miner_5 left it dry). `near(star)`: false when the star is beyond the fleet's
     stay-within radius (stay_near, 1.571.0: Miner_9 and Miner_10, based at NIO for the Gamma hub, wandered 300 ly off).
     `gain`: the best must score at least this many times the home's own score (health check 2026-12-19: 24 dry moves in
-    a day between homes scoring 21-26)."""
+    a day between homes scoring 21-26). Systems with no belt and no salvage are never picked (health check 2026-12-20:
+    Miner_10 went MENIOLEI → EEIOEA → LAOWAO → EIOWWOO, each with no asteroid belt, scored on access alone)."""
     home = fleet.get("home") or ""
     hold = taken(fleet, fleets)
     skipped: dict[str, int] = {}
@@ -237,6 +264,7 @@ def choose(fleet: dict, fleets: list[dict], rows: list[dict], xyz_of: dict[str, 
         star = r.get("star")
         why = ("its own home" if star == home else
                "unscanned" if r.get("status") == "unscanned" or r.get("score") is None else
+               "no belt or salvage" if r.get("barren") else
                "warded" if r.get("status") == "warded" else
                "held by another fleet" if star in hold else
                "left dry lately" if dry_now and star in dry_now else

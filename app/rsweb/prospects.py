@@ -108,6 +108,8 @@ def score(star: str, scan: dict | None, res: dict | None, viability: list[dict],
     parts["staying"] = float(max((VERDICT.get(v, 8) for v in verdicts), default=8))
     if not belts and salvageable:
         parts["staying"] = SALVAGE_ONLY_STAYING
+    if not belts and not salvageable:
+        out["barren"] = True   # nothing a mining fleet can work: no belt, no salvage (pathing.choose skips it)
     if verdicts and all(v == "consider moving" for v in verdicts):
         out["reasons"].append("sites close faster than they re-open")
     # access

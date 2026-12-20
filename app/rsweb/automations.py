@@ -1011,6 +1011,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         from . import broken as bk
         broken_known = await self.db.kv_get(bk.KV, {}) or {}
         nothing = ((await self.db.kv_get("salvage_state", {}) or {}).get("nothing") or {})
+        via_state = await self.db.kv_get("viability", {}) or {}
         # the salvage rule re-marks "nothing to mine" every 24 h while it's still true; an older mark is out of date
         nothing = {k: v for k, v in nothing.items() if _ts(v) and (now - _ts(v)).total_seconds() < 26 * 3600}
         from .fleets import beyond_reach
@@ -1101,6 +1102,17 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if not f.get("arrived_at") or (f.get("arrived_home") or home) != home:
                 f["arrived_at"], f["arrived_home"], changed = now.isoformat(timespec="seconds"), home, True
             why = pa.dry(home, devices, inp["viability"], nothing, inp["warded"], (await self.system_belts({home}))[home])
+            if why and home not in inp["warded"]:
+                # health check 2026-12-20: Miner_1 called dry while 9 rigs mined; Miner_7's NERZOREA judged on an old
+                # visit's belt history before its surveyors ever searched there
+                keep = pa.still_mining(tag, home, devices)
+                if not keep and why.startswith("every belt") and not pa.searched_since(
+                        via_state, home, _ts(f["arrived_at"]).timestamp() if _ts(f.get("arrived_at")) else None):
+                    keep = "no belt search has run there since the fleet arrived"
+                if keep:
+                    why, msg = None, f"at {home}: not judged dry ({keep})"
+                    if f.get("path_note") != msg:
+                        f["path_note"], changed = msg, True
             settled = (now - (_ts(f["arrived_at"]) or now)).total_seconds() >= pa.STAY_HOURS * 3600
             if not settled and not outside and home not in inp["warded"]:
                 # health check 2026-12-19: homes judged dry 3-6 h after arriving, 24 moves in a day, strays left behind

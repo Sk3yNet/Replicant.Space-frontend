@@ -62,7 +62,7 @@ class ChaseMixin:
                "cover": await self.commandable(devices, networked=True), "reach": await self.commandable(devices),
                "state": state,
                "full": {r: t for r, t in (await self.db.kv_get("rock_full", {}) or {}).items()
-                        if _ts(t) and (_now() - _ts(t)).total_seconds() < FULL_HOLD_S},
+                        if _ts(t) and _now() - _ts(t) < FULL_HOLD_S},   # older marks dropped (saved below),
                "hosts": {r.get("hosted_device_code") for r in reps.values() if r.get("hosted_device_code")},
                "inv": {i.get("location"): i.get("items") or {} for i in normalize_inventory(await self.db.kv_get("inventory", []))},
                "scanned": {r: s["at"] for r, s in (await self.rock_scans()).items()}, "fleets": mine}
