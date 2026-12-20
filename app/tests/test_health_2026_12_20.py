@@ -100,3 +100,25 @@ def test_prospect_score_marks_barren_systems():
     assert not pr.score("E", {"star": "E"}, {"salvageable": 9000}, [], 3.0, True).get("barren")
     belt = {"asteroid_belt": {"belts": [{"designation": "E-BELT-1", "resources": {"carbon": "high"}}]}}
     assert not pr.score("E", belt, {}, [], 3.0, True).get("barren")
+
+
+def test_a_stage_failing_every_tick_is_raised_as_an_error(client):  # noqa: F811
+    """1.613.0: rock_chase_pass failed on every tick for a day; its one warning was lost among the unread."""
+    eng, db = client.app.state.worker.automations, client.app.state.db
+
+    async def broken():
+        raise AttributeError("'float' object has no attribute 'total_seconds'")
+    eng.rock_chase_pass = broken
+    client.portal.call(eng.tick)
+    assert "rock_chase_pass" in eng.engine_status()["failing_stages"]
+    errors = lambda: [r["title"] for r in client.portal.call(db.fetchall, "SELECT title FROM notifications WHERE level='error'")]
+    assert not any("rock_chase_pass" in t for t in errors())
+    eng.stage_failing["rock_chase_pass"] = _iso(0.6)
+    client.portal.call(eng.tick)
+    client.portal.call(eng.tick)
+    assert sum("rock_chase_pass has failed on every tick" in t for t in errors()) == 1   # once
+    async def fine():
+        return []
+    eng.rock_chase_pass = fine
+    client.portal.call(eng.tick)
+    assert "rock_chase_pass" not in eng.engine_status()["failing_stages"]

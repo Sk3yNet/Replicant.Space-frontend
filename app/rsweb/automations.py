@@ -46,6 +46,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         self._lock_alerted = False
         self._no_attach_loaded = False   # fleets.NO_ATTACH_TYPES read from kv (devices())
         self.stage_errors: dict[str, str] = {}  # stage -> its last error (announced once)
+        self.stage_failing: dict[str, str] = {}  # stage -> when it started failing every tick (cleared on success)
         self.tick_n = 0   # ticks run since start (SPREAD)
 
     # --- settings & persistence ---------------------------------------------------------
@@ -227,7 +228,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
 
     def engine_status(self) -> dict:
         return {"lock_held": self.lock.locked(), "held_by": self.lock.holder, "held_seconds": round(self.lock.held_for()),
-                "stage": self.stage}
+                "stage": self.stage,
+                "failing_stages": {k: {"since": v, "error": self.stage_errors.get(k)} for k, v in self.stage_failing.items()}}
 
     # --- sending commands -------------------------------------------------------------------
     async def vessel_print(self, method: str, path: str, body: Any) -> bool:
@@ -523,10 +525,22 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                         self.stage_errors[stage] = key
                         await self.log("engine", f"stage {stage} failed: {type(e).__name__}: {e}{where_failed(e)}", "alert",
                                        notify=True)
+                    # a stage failing on every tick is a bug only a code fix ends (1.613.0: rock_chase_pass failed for a
+                    # day, its one warning lost among the unread, and every rock chaser sat idle): after STAGE_FAIL_ERROR_MIN
+                    # it's raised once more as an error, which needs Joe (ask Claude for a fix)
+                    since = self.stage_failing.setdefault(stage, now_iso())
+                    if (_now() - _ts(since)).total_seconds() >= STAGE_FAIL_ERROR_MIN * 60 \
+                            and self.stage_errors.get(f"{stage}:escalated") != key:
+                        self.stage_errors[f"{stage}:escalated"] = key
+                        await self.log("engine", f"stage {stage} has failed on every tick since {since[11:16]} UTC: "
+                                       f"{type(e).__name__}: {e} — it needs a code fix; until then what it runs stands still",
+                                       "error", notify=True)
                     continue
                 finally:
                     perf.note_stage(stage, (time.perf_counter() - t_stage) * 1000, (time.thread_time() - c_stage) * 1000)
                 self.stage_errors.pop(stage, None)
+                self.stage_errors.pop(f"{stage}:escalated", None)
+                self.stage_failing.pop(stage, None)
                 if stage == "civ_beacon_pass":
                     # only what changed since the last pass: the same ~170 "no beacon, vessel or autofactory" lines
                     # every tick pushed everything else out of the 300-line log within minutes (2026-11-23)
