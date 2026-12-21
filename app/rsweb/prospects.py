@@ -192,7 +192,7 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
     from . import printqueue, wards
     from .shapes import normalize_blueprints
     from .targets import system_resources
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     pos = {s.get("designation"): s.get("position") for s in cat.get("stars") or [] if isinstance(s, dict)}
     warded = wards.foreign(cat, devices)
     from . import fleets as fl

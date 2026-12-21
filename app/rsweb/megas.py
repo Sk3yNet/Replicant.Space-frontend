@@ -52,7 +52,7 @@ async def known(db) -> dict[str, list[str]]:
         codes |= set(found)
         types.update({c: t for c, t in found.items() if t})
         stations |= {c for c, t in found.items() if t == "space_station"}
-    for r in await db.fetchall("SELECT payload, location FROM events WHERE event = 'megastructure.contributed'"):
+    for r in await db.kept_rows("megas", "event = 'megastructure.contributed'"):   # read once, then only new ones
         p = json.loads(r["payload"] or "{}") or {}
         c = r["location"] or p.get("location") or p.get("megastructure_designation")   # the designation names no star
         if c:

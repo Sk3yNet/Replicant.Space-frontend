@@ -856,7 +856,7 @@ async def suggestions(request: Request, here: str | None) -> dict:
     st = await load_state(request)
     bps = normalize_blueprints(await db.kv_get("blueprints", []))
     systems = [{"star": r["star"], "data": json.loads(r["data"])} for r in await db.fetchall("SELECT star, data FROM systems")]
-    sugg = cmdspec.build_suggestions(st, bps, systems, await db.kv_get("stars", {}) or {}, here)
+    sugg = cmdspec.build_suggestions(st, bps, systems, await db.kv_view("stars", {}) or {}, here)
     if here:
         local = await system_targets(db, star_of(here))
         known = {t["code"]: t for t in local["targets"]}
@@ -1277,7 +1277,7 @@ async def system_view_model(request: Request, star: str, scan: dict, st: dict, s
     sys_t = sys_t if sys_t is not None else await system_targets(db, star)
     res = res if res is not None else await system_resources(db, star)
     from . import transit
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     star_pos = {x.get("designation"): x.get("position") for x in cat.get("stars") or [] if isinstance(x, dict) and x.get("position")}
     from . import others as oth
     snap = oth.normalize(await db.kv_get(oth.KV, {}))["stars"].get(star) or {}
@@ -1662,7 +1662,7 @@ async def map_payload(request: Request, part: str = "all") -> dict:
         from .sim_world import world
         cat = {"stars": (await world(request.app, sim_view(request)))["stars"]}
     else:
-        cat = await db.kv_get("stars", {}) or {}
+        cat = await db.kv_view("stars", {}) or {}
     out: dict = {}
     if part in ("core", "all"):
         presence = Counter(star_of(d.get("location")) for d in st["devices"])
@@ -2329,7 +2329,7 @@ async def loadout_ctx(request: Request) -> dict:
     from .ami_schedule import handoffs, managed_by
 
     async def tags_check() -> list[dict]:   # kept an hour like the plan (Refresh on the page recomputes it)
-        cat = await db.kv_get("stars", {}) or {}
+        cat = await db.kv_view("stars", {}) or {}
         star_cat = {s.get("designation"): s for s in (cat.get("stars") or []) if isinstance(s, dict)}
         hosts = {r.get("hosted_device_code"): code for code, r in st["replicants"].items() if r.get("hosted_device_code")}
         busy = eng.busy_devices(await eng.jobs())

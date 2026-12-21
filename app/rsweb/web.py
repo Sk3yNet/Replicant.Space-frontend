@@ -25,7 +25,7 @@ async def dashboard(request: Request, user: str = Depends(current_user)):
     recent = [row_event(r) for r in await request.app.state.db.fetchall(
         "SELECT * FROM events WHERE event NOT LIKE 'ami.%.digest' AND event != 'bobnet.new' ORDER BY seq DESC LIMIT 25")]
     sync = {k: await request.app.state.db.kv_get(f"sync:{k}") for k in ("account", "devices", "inventory")}
-    cat = await request.app.state.db.kv_get("stars", {}) or {}
+    cat = await request.app.state.db.kv_view("stars", {}) or {}
     from . import megas
     megas_rows = await megas.dashboard_rows(request.app.state.db)
     tour = await megas.station_tour(request.app.state.db, [m["star"] for m in megas_rows if m["station"]])
@@ -164,7 +164,7 @@ async def season_report(request: Request, user: str = Depends(current_user)):
     db = request.app.state.db
     st = await load_state(request)
     rep = season.compare(await db.kv_get(season.SNAP_KV, None), st["devices"], st["replicants"],
-                         await db.kv_get("stars", {}) or {})
+                         await db.kv_view("stars", {}) or {})
     return await page(request, user, "season_report.html", "dashboard", rep=rep,
                       season_now=await db.kv_get(season.SEASON_KV, None))
 

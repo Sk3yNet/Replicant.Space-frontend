@@ -478,7 +478,7 @@ async def site_yields(db) -> tuple[dict[tuple[str, str], tuple[float, int]], dic
     for belts without their own history yet)."""
     per_site: dict[tuple[str, str], float] = defaultdict(float)
     belt_of: dict[str, str] = {}
-    for r in await db.fetchall("SELECT payload FROM events WHERE event='mining.resource_depleted'"):
+    for r in await db.kept_rows("site_yields", "event='mining.resource_depleted'"):   # read once, then only new ones
         try:
             p = json.loads(r["payload"] or "{}")
         except ValueError:

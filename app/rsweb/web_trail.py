@@ -32,7 +32,7 @@ async def _view(request: Request) -> dict:
     db = request.app.state.db
     s = await _state(db)
     st = await load_state(request)
-    pos = _positions(await db.kv_get("stars", {}) or {})
+    pos = _positions(await db.kv_view("stars", {}) or {})
     legs = tl.legs(s["audit"], s["beacons"], s.get("target_code"), pos)
     last = tl.latest_sighting(s)
     reps = [{"code": c, "name": r.get("name") or c, "star": star_of(r.get("location") or r.get("current_location"))}
@@ -203,7 +203,7 @@ async def trail_follow(request: Request, action: str = Form("start"), user: str 
         return _msg("Scan for beacons with a replicant first: that's the one that follows the trail.", ok=False)
     if action == "sol":   # starting over at SOL: the old trail is stale, clear it first
         s = await _clear(request, s)
-    pos = _positions(await db.kv_get("stars", {}) or {})
+    pos = _positions(await db.kv_view("stars", {}) or {})
     last = tl.last_seen(s["audit"], s["beacons"], s.get("target_code"))
     legs = tl.legs(s["audit"], s["beacons"], s.get("target_code"), pos)
     bill_reset = bool(last) and last.get("travel_type") == "departure" and tl.resets_from(s, last.get("star"))

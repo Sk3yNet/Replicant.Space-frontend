@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 from datetime import datetime, timezone
 from typing import Any
@@ -106,7 +107,7 @@ class OpsRules:
         devices = await self.devices()
         orders = await self.db.kv_get(wo.kv_key(kind), {}) or {}
         if kind == "ward":
-            cat = await self.db.kv_get("stars", {}) or {}
+            cat = await self.db.kv_view("stars", {}) or {}
             if star in wards.foreign(cat, devices):
                 return f"{star} is already warded by another player"
             if star in {star_of_(x.get("location")) for x in devices if wh.is_hub(x) and wh.deployed(x)}:
@@ -216,7 +217,7 @@ class OpsRules:
         from . import wards
         if devices is None:
             devices = await self.devices()
-        return wards.no_ward(await self.db.kv_get("stars", {}) or {}, devices, await megas.stations(self.db),
+        return wards.no_ward(await self.db.kv_view("stars", {}) or {}, devices, await megas.stations(self.db),
                              await self.db.kv_get(wards.REFUSED_KV, {}) or {})
 
     async def learn_ward_refused(self, code: str) -> None:
@@ -1495,9 +1496,10 @@ class OpsRules:
         import json as _json
         from . import defence as dfn
         objs = await self.db.kv_get("objects", {}) or {}
-        rows = await self.db.fetchall("SELECT event, payload, location, created_at FROM events WHERE event='system.object_detected' "
-                                      "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', 'system.object_impacted', "
-                                      "'system.impact_warning', 'system.object_off_target') ORDER BY seq")
+        # kept kinds, read once and then only new ones (db.kept_rows): every call re-read them all (8 callers)
+        rows = await self.db.kept_rows("defence", "event='system.object_detected' "
+                                       "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', "
+                                       "'system.object_impacted', 'system.impact_warning', 'system.object_off_target')")
         for r in rows:
             p = _json.loads(r["payload"] or "{}")
             # v3.5.0 events carry no designation: the envelope's location is the object (docs catalogue)
@@ -1719,10 +1721,13 @@ class OpsRules:
         pct = await self.diverted_pct()
         for des, o in objs.items():
             a = dfn.assess(o, devices, bps, enroute=enroute.get(des, 0), pct=pct)
-            key = a["verdict"].split(" —")[0]
+            # the kind of verdict, without its numbers: "short by 3" then "short by 2" as propulsors arrive is one state
+            # (1.619.0: each new number raised another alert, and so did "on track", which needs nothing from Joe)
+            key = re.sub(r"\s*\d.*$", "", a["verdict"].split(" —")[0]).strip()
             if (cfg.get("enabled") or manual) and alerted.get(des) != key:
                 alerted[des] = key
-                if a["threat"] or key in ("diverted", "diverted enough", "too late", "impacted", dfn.OVERDUE):
+                if (a["threat"] and key not in ("on track", "propulsors on the way")) \
+                        or key in ("diverted", "diverted enough", "too late", "impacted", dfn.OVERDUE):
                     from .traffic import notify
                     eta = f", impact in {a['hours_left']:.1f} h" if (a["hours_left"] or 0) > 0 and "impact in" not in a["verdict"] else ""
                     need = f", needs ~{a['needed']} propulsor(s), have {a['active']}" if a["needed"] is not None and a["threat"] else ""
@@ -1941,6 +1946,8 @@ class OpsRules:
         rep = up.report(devices, float(cfg.get("threshold") or 80))
         noted = await self.db.kv_get("maintenance_noted", {}) or {}
         orders = await self.db.kv_get("maintenance_orders", {}) or {}
+        # where the logistics fleets' repair patrols may go (the same rule as engine_fleets' repair_stars)
+        patrolled = await self.commandable(devices, networked=True) if rep else set()
         for r in rep:
             if r["verdict"] != "no maintenance drone" or (star and r["star"] != star):
                 continue
@@ -1963,6 +1970,11 @@ class OpsRules:
                     orders[r["star"]] = now_iso()
                 lines.append(f"{r['star']}: printing a maintenance drone on {fac['device_code']} "
                              f"(worst {worst['code']} at {worst['capacity']} %)")
+            elif r["star"] in patrolled:
+                # logistics sends a repair patrol to a networked system (logistics.repair_runs): nothing for Joe to do
+                # (1.619.0: these alerts were the most common unread notice, 58 in two days, all for patrolled systems)
+                lines.append(f"{r['star']}: {len(r['damaged'])} device(s) wearing down (worst {worst['code']} "
+                             f"{worst['capacity']} %), no maintenance drone there: left to the repair patrols")
             else:
                 last = _ts(noted.get(r["star"]))
                 if not last or (_now() - last).total_seconds() > 24 * 3600:

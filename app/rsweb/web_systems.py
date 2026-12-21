@@ -13,7 +13,7 @@ async def stars_page(request: Request, ref: str = "", user: str = Depends(curren
     from . import census
     db = request.app.state.db
     st = await load_state(request)
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     cstars = await db.kv_get("census_stars", {}) or {}
     pos = {s.get("designation"): s.get("position") for s in cat.get("stars") or [] if isinstance(s, dict)}
     here = {star_of(d.get("location")) for d in st["devices"] if d.get("location")}
@@ -70,7 +70,7 @@ async def systems_prospects(request: Request, origin: str = "", user: str = Depe
     from . import ward_orders as wo
     from . import wardhub as wh
     from . import wards as wds
-    foreign = wds.foreign(await request.app.state.db.kv_get("stars", {}) or {}, st["devices"])
+    foreign = wds.foreign(await request.app.state.db.kv_view("stars", {}) or {}, st["devices"])
     hubs = {star_of(d.get("location")) for d in st["devices"] if wh.is_hub(d) and wh.deployed(d)}
     orders = await request.app.state.db.kv_get(wo.KV, {}) or {}
     ward = {}
@@ -137,7 +137,7 @@ async def systems(request: Request, origin: str = "", user: str = Depends(curren
     origin = (origin or (count.most_common(1)[0][0] if count else "")).upper()
     origins = sorted({f["home"] for f in fleets if f.get("home")} | set(count))
     db = request.app.state.db
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     pos = {x.get("designation"): x.get("position") for x in cat.get("stars") or [] if isinstance(x, dict)}
     region = {x.get("designation"): x.get("region") for x in cat.get("stars") or [] if isinstance(x, dict)}
     for s, p in presence.items():
@@ -223,7 +223,7 @@ async def system_view(request: Request, star: str, refresh: int = 0, user: str =
     from . import others as oth
     osnap = oth.normalize(await db.kv_get(oth.KV, {}))["stars"].get(star)
     from .web_lockers import in_system as lockers_in
-    region = next((x.get("region") for x in (await db.kv_get("stars", {}) or {}).get("stars") or []
+    region = next((x.get("region") for x in (await db.kv_view("stars", {}) or {}).get("stars") or []
                    if isinstance(x, dict) and x.get("designation") == star), None)
     from . import infobeacons as ib
     _onn = oth.normalize(await db.kv_get(oth.KV, {}))
@@ -244,7 +244,7 @@ async def system_view(request: Request, star: str, refresh: int = 0, user: str =
                       place_au=place_au, scan_info=ib.scan_info(scan), info_beacons=ib_here,
                       others=oth.summary(osnap, await db.kv_get("replicant_profiles", {}) or {}), others_snap=osnap,
                       other_drones=oth.drone_totals(osnap, await db.kv_get("replicant_profiles", {}) or {}),
-                      others_warded=star in oth.warded_by_others(await db.kv_get("stars", {}) or {}, st["devices"]),
+                      others_warded=star in oth.warded_by_others(await db.kv_view("stars", {}) or {}, st["devices"]),
                       surveyed=surveyed, fully_surveyed=full,
                       updated=row["updated_at"] if row else None, reps=reps, res=res, sys_t=sys_t, here=here,
                       CATEGORY_LABEL=CATEGORY_LABEL, game_locs=game_locs, qty=qty,

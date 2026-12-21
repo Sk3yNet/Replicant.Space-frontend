@@ -67,3 +67,23 @@ def test_contract_records_fold_new_events_only(tmp_path):
         assert await gev.load(db) == b
         await db.close()
     asyncio.run(run())
+
+
+def test_kept_and_recent_rows_read_only_new_events(tmp_path):
+    async def run():
+        db = DB(str(tmp_path / "t.sqlite")); await db.open()
+        await db.insert_event({"id": "m1", "event": "megastructure.contributed", "location": "AAA-OBJ-1", "created_at": _now(), "payload": {}})
+        a = await db.kept_rows("t", "event='megastructure.contributed'")
+        await db.insert_event({"id": "m2", "event": "megastructure.contributed", "location": "BBB-OBJ-1", "created_at": _now(), "payload": {}})
+        b = await db.kept_rows("t", "event='megastructure.contributed'")
+        assert len(a) == 1 and [r["location"] for r in b] == ["AAA-OBJ-1", "BBB-OBJ-1"]
+        await db.execute("DELETE FROM events WHERE id='m1'")   # a kept event gone: read again from the start
+        assert [r["location"] for r in await db.kept_rows("t", "event='megastructure.contributed'")] == ["BBB-OBJ-1"]
+        since = "2000-01-01T00:00:00+00:00"
+        await db.insert_event({"id": "d1", "event": "trade.completed", "created_at": _now(), "payload": {"x": 1}})
+        r1 = await db.recent_rows("deals", "event IN ('trade.completed')", (), since)
+        await db.insert_event({"id": "d2", "event": "trade.completed", "created_at": _now(), "payload": {"x": 2}})
+        r2 = await db.recent_rows("deals", "event IN ('trade.completed')", (), since)
+        assert len(r1) == 1 and len(r2) == 2
+        await db.close()
+    asyncio.run(run())

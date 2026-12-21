@@ -491,7 +491,7 @@ async def call(app, name: str, args: dict) -> Any:
             out["waits"] = perf.wait_dump().splitlines()
         return out
     if name == "stars":
-        cat = await db.kv_get("stars", {}) or {}
+        cat = await db.kv_view("stars", {}) or {}
         return star_query(cat.get("stars") or [] if isinstance(cat, dict) else [], await _devices(db), args)
     if name == "kv_keys":
         rows, = await db.side_fetchall([(   # values stored by row (devices, kv_rows dictionaries) count their rows

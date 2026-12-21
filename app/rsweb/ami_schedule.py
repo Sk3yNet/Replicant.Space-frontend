@@ -47,15 +47,16 @@ def is_controller(d: dict) -> bool:
 async def managed_by(db) -> dict[str, str]:
     """device_code -> controller_code, from each controller's latest AMI digest (and adoption events)."""
     # the events part is kept per database and only new ami.* events are folded in: replaying every one of them (and
-    # decoding each payload) on each call held the server seconds per engine pass (sampled live 2026-10-27). A count
-    # that doesn't add up (events deleted, e.g. a simulation's) replays them all again.
-    memo = db.__dict__.setdefault("_managed_memo", {"seq": 0, "n": 0, "out": {}})
+    # decoding each payload) on each call held the server seconds per engine pass (sampled live 2026-10-27). It starts
+    # over only when a delete may have taken kept events (db.gen["kept"]: adoptions and releases are kept for ever).
+    # Until 1.619.0 a COUNT(*) of every ami.* event on each call detected deletes, and each daily clean-up of week-old
+    # digests (about 230,000 rows) then replayed all the rest.
+    gen = getattr(db, "gen", {}).get("kept", 0)
+    memo = db.__dict__.setdefault("_managed_memo", {"seq": 0, "gen": gen, "out": {}})
+    if memo.get("gen") != gen:
+        memo.update(seq=0, gen=gen, out={})
     rows = await db.fetchall("SELECT seq, device_code, event, payload FROM events WHERE (event >= 'ami.' AND event < 'ami/') AND seq > ? "
                              "ORDER BY seq", (memo["seq"],))
-    n = (await db.fetchone("SELECT COUNT(*) AS n FROM events WHERE (event >= 'ami.' AND event < 'ami/')") or {}).get("n") or 0
-    if n != memo["n"] + len(rows):
-        memo.update(seq=0, n=0, out={})
-        rows = await db.fetchall("SELECT seq, device_code, event, payload FROM events WHERE (event >= 'ami.' AND event < 'ami/') ORDER BY seq")
     out: dict[str, str] = memo["out"]
     for r in rows:
         p = json.loads(r["payload"] or "{}")
@@ -73,7 +74,6 @@ async def managed_by(db) -> dict[str, str]:
             for d in p.get("devices") or []:
                 code = d.get("device_code") if isinstance(d, dict) else d
                 out.pop(code, None)
-    memo["n"] = n
     if rows:
         memo["seq"] = rows[-1]["seq"]
     out = dict(out)

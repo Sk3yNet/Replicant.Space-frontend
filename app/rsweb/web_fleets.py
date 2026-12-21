@@ -106,7 +106,7 @@ async def fleets_ctx(request: Request, only: set[str] | None = None) -> dict:
     for f in shown:
         if f.get("home") not in dests:
             async def dl(h=f.get("home")) -> list[dict]:   # the catalog (~14 MB) is read only when the list is made
-                cat = await request.app.state.db.kv_get("stars", {}) or {}
+                cat = await request.app.state.db.kv_view("stars", {}) or {}
                 return destination_systems(cat, scanned | yours, yours, h, limit=300)
             dests[f.get("home")] = await pagecache.get(request, f"dests:{f.get('home')}", dl)
         f["recall_dest"] = fl.recall_target(f, items, st["devices"], lambda a, b: lo_dist(a, b, pos))
@@ -781,7 +781,7 @@ def _int(v, default: int, lo: int, hi: int) -> int:
 async def known_stars(request: Request) -> set[str]:
     """Every system the app knows: the catalog (census stars included), scanned systems, where devices are."""
     db = request.app.state.db
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     out = {s.get("designation") for s in cat.get("stars") or [] if isinstance(s, dict) and s.get("designation")}
     out |= {r["star"] for r in await db.fetchall("SELECT star FROM systems")}
     out |= {star_of(d.get("location")) for d in (await load_state(request))["devices"] if d.get("location")}
@@ -855,7 +855,7 @@ async def fleets_mission(request: Request, fid: str, user: str = Depends(current
     from . import wards
     st0 = await load_state(request)
     warded = sorted({star_of(t) for t in m["targets"] if t}
-                    & wards.foreign(await request.app.state.db.kv_get("stars", {}) or {}, st0["devices"]))
+                    & wards.foreign(await request.app.state.db.kv_view("stars", {}) or {}, st0["devices"]))
     if warded and f["role"] != "trade":
         return HTMLResponse(f'<div class="result err">{html.escape(", ".join(warded))}: another player\'s system ward or hub is '
                             'there, so nothing of yours can mine it. Pick another system (Systems › Mining prospects).</div>')
@@ -1001,7 +1001,7 @@ async def fleets_path(request: Request, fid: str, user: str = Depends(current_us
     f = next((x for x in items if x["id"] == fid), None)
     if not f or f.get("role") not in ("mining", "explore"):
         return HTMLResponse("", status_code=404)
-    cat = await request.app.state.db.kv_get("stars", {}) or {}
+    cat = await request.app.state.db.kv_view("stars", {}) or {}
     pos = {s.get("designation"): s.get("position") for s in cat.get("stars") or [] if isinstance(s, dict)}
     kind = form.get("heading_kind") or "keep"
     # the form shows the saved heading: the same choice sent back unchanged keeps the saved vector (it's fixed when set,

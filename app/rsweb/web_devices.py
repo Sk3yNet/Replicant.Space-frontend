@@ -82,7 +82,7 @@ async def device_detail(request: Request, code: str, user: str = Depends(current
     doing = _fl.device_doing(code, dev, await eng.fleets(), await eng.jobs()) if dev else None
     from . import decommission as _dc
     dq = (await request.app.state.db.kv_get(_dc.KV, {}) or {}).get(code)
-    cat = await request.app.state.db.kv_get("stars", {}) or {}
+    cat = await request.app.state.db.kv_view("stars", {}) or {}
     dfac = [] if dq or "decommission" not in (dev.get("available_commands") or []) or "autofactory" in (dev.get("device_type") or "") \
         else _dc.factories(st["devices"], {s.get("designation"): s for s in cat.get("stars") or [] if isinstance(s, dict)},
                            dev.get("location") or (next((x for x in st["devices"] if x.get("device_code") in
@@ -366,7 +366,7 @@ async def device_command_form(request: Request, code: str, command: str = "", ri
                        sugg=sugg, sys_targets=sugg.get("system"), uid=f"d-{code}", self_code=code, rid=rid)
     if command == "prospect":   # observatory: pick an aim instead of typing a vector
         from .observatory import AIMS
-        cat = await request.app.state.db.kv_get("stars", {}) or {}
+        cat = await request.app.state.db.kv_view("stars", {}) or {}
         return partial(request, "partials/prospect_form.html", code=code, aims=AIMS, here=star_of(dev.get("location")),
                        stars=sorted(s.get("designation") for s in cat.get("stars") or [] if isinstance(s, dict) and s.get("designation")),
                        description=cmdspec.DESCRIPTIONS.get(command, ""), uid=f"c-{code}")
@@ -415,7 +415,7 @@ async def device_command(request: Request, code: str, user: str = Depends(curren
     if command == "prospect" and form.get("aim") and form.get("aim") != "custom":
         from .observatory import aim_vector
         dev = await _device(request, code)
-        cat = await request.app.state.db.kv_get("stars", {}) or {}
+        cat = await request.app.state.db.kv_view("stars", {}) or {}
         pos = {s.get("designation"): s.get("position") for s in cat.get("stars") or [] if isinstance(s, dict)}
         try:
             vec = aim_vector(form.get("aim"), pos.get(star_of(dev.get("location"))),
@@ -676,7 +676,7 @@ async def replicant_detail(request: Request, code: str, near_page: int = 1, user
     explored = {r["star"] for r in await request.app.state.db.fetchall("SELECT star FROM systems")}
     from .census import destination_systems
     yours = {star_of(d.get("location")) for d in st["devices"] if d.get("location")}
-    dest_systems = destination_systems(await request.app.state.db.kv_get("stars", {}) or {}, explored | yours, yours,
+    dest_systems = destination_systems(await request.app.state.db.kv_view("stars", {}) or {}, explored | yours, yours,
                                        rep.get("location") or rep.get("current_location"))
     return await page(request, user, "replicant.html", "fleet", rep=rep, code=code, nearby=nearby, near_page=near_page,
                       dest_systems=dest_systems,

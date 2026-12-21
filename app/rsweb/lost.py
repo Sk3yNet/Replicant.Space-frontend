@@ -207,6 +207,17 @@ DEAL_EVENTS = ("trade.completed", "event.completed", "contract.completed", "prin
                "trade.created", "print.started")   # print.started: component_device_codes (v3.5.2)
 
 
+def _after_or_at(created: Any, since: str) -> bool:
+    """julianday(created_at) >= julianday(since), as the SQL read had it (game times come with or without an offset)."""
+    try:
+        t = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return t >= datetime.fromisoformat(since)
+    except (TypeError, ValueError):
+        return False
+
+
 async def given_away(db, missing: dict[str, tuple[str | None, str | None]], hours: float = 24) -> set[str]:
     """Devices that left your list because a trade or contract took them as payment. `missing`: {code: (last location,
     device type)}. A deal that completed in the last day counts when its payload names the device, or when it paid
@@ -218,11 +229,12 @@ async def given_away(db, missing: dict[str, tuple[str | None, str | None]], hour
     from datetime import timedelta
     from .fleets import device_counts
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
-    # read by arrival time (the last day's rows sit together at the end of the table), never through the event index:
-    # that read every deal ever kept, page by page all over the file (live 2026-12-21: 20+ min on a busy disk after a
-    # restart, every database write waiting behind it). `+event` keeps SQLite off ix_events_event.
-    rows = await db.fetchall(f"SELECT event, payload, location, created_at FROM events WHERE +event IN ({','.join('?' * len(DEAL_EVENTS))}) "
-                             "AND received_at >= ? AND julianday(created_at) >= julianday(?)", (*DEAL_EVENTS, since, since))
+    # the last day's deal events, kept in memory and topped up with only the rows stored since the last call (1.619.0):
+    # each device sync read a whole day of events again (133 s live on 2026-12-21 beside another long read), and before
+    # 1.616.0 every deal ever kept through the event index (20+ min).
+    window = (datetime.now(timezone.utc) - timedelta(hours=max(hours, 24))).isoformat(timespec="seconds")
+    rows = [r for r in await db.recent_rows("deals", f"event IN ({','.join('?' * len(DEAL_EVENTS))})", DEAL_EVENTS, window)
+            if (r.get("received_at") or "") >= since and _after_or_at(r.get("created_at"), since)]
     back = await returned_by_cancel(db, since)   # a canceled print's components came back: not used up
     out: set[str] = set()
     for r in rows:

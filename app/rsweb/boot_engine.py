@@ -24,7 +24,7 @@ class BootstrapMixin:
         from .shapes import normalize_blueprints, normalize_inventory
         devices = devices if devices is not None else await self.devices()
         fleets = fleets if fleets is not None else await self.fleets()
-        cat = await self.db.kv_get("stars", {}) or {}
+        cat = await self.db.kv_view("stars", {}) or {}
         scans = {}
         for r in await self.db.fetchall("SELECT star, data FROM systems"):
             try:

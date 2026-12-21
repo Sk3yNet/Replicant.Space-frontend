@@ -17,7 +17,7 @@ class LoadoutMixin:
         raw = await self.db.kv_get("loadouts", {}) or {}
         items = await self.db.kv_get("fleets", []) or []
         if not raw.get("fleets_migrated"):
-            cat = await self.db.kv_get("stars", {}) or {}
+            cat = await self.db.kv_view("stars", {}) or {}
             pos = {x.get("designation"): x.get("position") or {} for x in (cat.get("stars") or []) if isinstance(x, dict)}
             had = {f.get("id") for f in items}
             raw, items, changed = fl.migrate(raw, items, pos)
@@ -747,8 +747,8 @@ class LoadoutMixin:
                                      {"devices": [e["code"]], "through_hold": True}):
                 busy.add(e["code"])
                 early.append(f"{e['code']}: pinned at {e['to']} for logistics to take it from {e['from']} (impact due)")
-        for line in early:
-            await self.log("evacuate", line, "alert", notify=True)
+        for line in early:   # routine: logged, no notice (an evacuation that can't happen is the error below)
+            await self.log("evacuate", line, "info")
         if not ev.due(objs, warned=warned, pct=pct):
             return early
         try:
@@ -796,8 +796,10 @@ class LoadoutMixin:
         for (loc, why), codes in stuck_new.items():   # one notice per place and reason (was one per device: 7 at once)
             what = codes[0] if len(codes) == 1 else f"{len(codes)} devices ({', '.join(codes)})"
             await self.log("evacuate", f"{what} at {loc} can't be evacuated: {why}", "error", notify=True)
+        # an evacuation under way needs nothing from Joe (error-vs-warning rule): logged, no notice. 1.619.0: these were
+        # the second most common unread notice (45 in two days); a device that can't be evacuated still raises an error.
         for line in out:
-            await self.log("evacuate", line, "alert", notify=True)
+            await self.log("evacuate", line, "info")
         return early + out
 
     async def _evacuate_directives(self, devices: list[dict], hot: dict[str, float], busy: set[str]) -> list[str]:

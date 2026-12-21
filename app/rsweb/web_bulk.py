@@ -303,7 +303,7 @@ async def _known_star(request: Request, star: str, devices: list[dict]) -> bool:
         return True
     if await request.app.state.db.fetchall("SELECT star FROM systems WHERE star = ?", (star,)):
         return True
-    cat = await request.app.state.db.kv_get("stars", {}) or {}
+    cat = await request.app.state.db.kv_view("stars", {}) or {}
     return any(isinstance(s, dict) and s.get("designation") == star for s in cat.get("stars") or [])
 
 

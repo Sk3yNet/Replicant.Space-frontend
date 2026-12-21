@@ -636,7 +636,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             else:
                 fo["tries"] = 0
                 fo.setdefault("visited", []).append(star)
-                cat = await self.db.kv_get("stars", {}) or {}
+                cat = await self.db.kv_view("stars", {}) or {}
                 pos = {x.get("designation"): x.get("position") for x in cat.get("stars") or [] if isinstance(x, dict)}
                 h = tl.next_hop(s, star, pos, fo["visited"])
                 shop = tl.shop_at(s, star)
@@ -2478,10 +2478,12 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         season reset the game names none until a scan)."""
         if not entry:
             return
-        cat = await self.db.kv_get("stars", {}) or {}
-        hit = next((x for x in cat.get("stars") or [] if isinstance(x, dict) and x.get("designation") == star), None)
+        hit = (await self.star_lookup("by")).get(star)   # shared: read here, the copy below is only to change
         if hit is not None and (hit.get("entry_point") != entry or not hit.get("explored")):
-            hit["entry_point"], hit["explored"] = entry, True
+            cat = await self.db.kv_get("stars", {}) or {}
+            for x in cat.get("stars") or []:
+                if isinstance(x, dict) and x.get("designation") == star:
+                    x["entry_point"], x["explored"] = entry, True
             await self.db.kv_set("stars", cat)
 
     async def rule_devices_on_arrival(self, vessel: str, star: str) -> None:

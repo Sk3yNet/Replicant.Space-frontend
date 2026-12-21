@@ -1,6 +1,7 @@
 """SQLite storage: snapshots, full event history, timers, notifications, visits."""
 from __future__ import annotations
 
+import asyncio
 import os
 import hashlib
 import json
@@ -265,6 +266,9 @@ class DB:
         # the kept kinds their memos
         self.star_gen: dict[str, int] = {}    # star -> bumped when an event, a location detail or a scan of it is stored
         self._sim_split: set[str] = set()
+        self._kept: dict[str, dict] = {}      # kept_rows memos
+        self._recent: dict[str, dict] = {}    # recent_rows memos
+        self._kept_locks: dict[str, asyncio.Lock] = {}
 
     async def open(self) -> None:
         self.conn = await aiosqlite.connect(self.path)
@@ -388,6 +392,45 @@ class DB:
             self._busy[id(conn)] -= 1
         perf.note_query((time.perf_counter() - t0) * 1000)
         return rows
+
+    async def kept_rows(self, key: str, where: str, params: Iterable[Any] = (),
+                        cols: str = "seq, event, payload, location, created_at, received_at") -> list[dict]:
+        """Events matching `where` (kinds kept for ever, history.KEEP_*), oldest first: read in full once per process,
+        then only the rows stored since the last call. Shared: don't change the list or its rows.
+
+        Readers that rebuilt their state from every stored event of a kind on each call (asteroids, megastructure
+        contributions, depletion yields, shop sales) held the engine on the 2 GB file: the 1.605–1.618 slowdowns. The
+        rows are read again from the start only when a delete may have taken kept events (gen["kept"])."""
+        async with self._kept_locks.setdefault(key, asyncio.Lock()):
+            memo = self._kept.get(key)
+            if not memo or memo["gen"] != self.gen["kept"]:
+                memo = {"gen": self.gen["kept"], "seq": 0, "rows": []}
+            new = await self.fetchall(f"SELECT {cols} FROM events WHERE ({where}) AND seq > ? ORDER BY seq",
+                                      (*tuple(params), memo["seq"]))
+            if new:
+                memo["rows"] = memo["rows"] + new   # a new list: a caller still walking the old one isn't disturbed
+                memo["seq"] = new[-1]["seq"]
+            if memo["gen"] == self.gen["kept"]:   # nothing kept was deleted while it read
+                self._kept[key] = memo
+            return memo["rows"]
+
+    async def recent_rows(self, key: str, where: str, params: Iterable[Any], since: str,
+                          cols: str = "seq, event, payload, location, created_at, received_at") -> list[dict]:
+        """Events matching `where` received at `since` or later, oldest first, kept in memory: each call reads only the
+        rows stored since the last one (the first finds where `since` starts by the arrival index). Shared."""
+        async with self._kept_locks.setdefault("recent:" + key, asyncio.Lock()):
+            memo = self._recent.get(key)
+            if not memo or memo["gen"] != self.gen["all"]:
+                row = await self.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1", (since,))
+                memo = {"gen": self.gen["all"], "seq": (row["seq"] - 1) if row else
+                        ((await self.fetchone("SELECT COALESCE(MAX(seq), 0) AS s FROM events")) or {}).get("s") or 0, "rows": []}
+            new = await self.fetchall(f"SELECT {cols} FROM events WHERE seq > ? AND ({where}) ORDER BY seq",
+                                      (memo["seq"], *tuple(params)))
+            rows = [r for r in memo["rows"] if (r.get("received_at") or "") >= since] + new
+            memo = {**memo, "rows": rows, "seq": new[-1]["seq"] if new else memo["seq"]}
+            if memo["gen"] == self.gen["all"]:
+                self._recent[key] = memo
+            return rows
 
     async def side_fetchall(self, queries: list[tuple[str, tuple]]) -> list[list[dict]]:
         """Run long reads (whole-table counts and scans for diagnostics) on a connection of their own: on the shared
@@ -899,6 +942,12 @@ class DB:
                 self._cache[key] = src
             self._derived[(key, name)] = fn(src)
         return self._derived[(key, name)]
+
+    async def kv_view(self, key: str, default: Any = None) -> Any:
+        """The saved value itself, shared and never copied: for readers that don't change it (the 13.8 MB star catalog
+        was copied whole by kv_get at 30+ read-only places, each copy tens of milliseconds and as much memory). Callers
+        must not change the result; use kv_get for a copy to change and write back."""
+        return await self.kv_derived(key, "view", lambda v: v, default)
 
     async def kv_updated(self, key: str) -> str | None:
         row = await self.fetchone("SELECT updated_at FROM kv WHERE key=?", (key,))

@@ -459,7 +459,7 @@ async def _candidates(request: Request) -> dict:
         max_ly = None
     covered_only = bool(q.get("covered"))
     st = await load_state(request)
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     pos = {x.get("designation"): x.get("position") for x in cat.get("stars") or [] if isinstance(x, dict)}
     for r in await db.fetchall("SELECT star, data FROM systems"):   # scanned systems carry their own position
         if r["star"] not in pos:

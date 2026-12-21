@@ -114,7 +114,7 @@ def snap_hours(ov: dict | None) -> float:
 async def snapshot(db: Any) -> dict:
     """The state worth comparing after a time skip, small enough for the kv store."""
     devices = await db.kv_get("devices", []) or []
-    cat = await db.kv_get("stars", {}) or {}
+    cat = await db.kv_view("stars", {}) or {}
     reps = await db.kv_get("replicants", {}) or {}
     return {
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

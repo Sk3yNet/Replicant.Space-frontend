@@ -443,7 +443,7 @@ class ChatterMixin:
             if poster in reps:   # our own posts: conversations are chained when a line is sent, not from the feed
                 return
             pname = str(p.get("replicant_name") or "")
-            cat = await self.db.kv_get("stars", {}) or {}
+            cat = await self.db.kv_view("stars", {}) or {}
             stars = {x.get("designation"): x for x in cat.get("stars") or [] if isinstance(x, dict)}
             values = post_values(p, stars)
             opts = [m for m in fillable(npc_replies(pname, str(p.get("message") or ""), cfg), values)
@@ -470,7 +470,7 @@ class ChatterMixin:
             if not reps[who].get("is_npc") or not (await self.chatter_can(reps, state))(who)[0]:
                 return   # not an NPC, or no relay where it is: the line would be refused
             star = str(ev.get("star") or ev.get("location") or "").split("-")[0] or None
-            cat = await self.db.kv_get("stars", {}) or {}
+            cat = await self.db.kv_view("stars", {}) or {}
             region = next((x.get("region") for x in cat.get("stars") or [] if isinstance(x, dict) and x.get("designation") == star), None)
             values = {"star": star, "region": region}
             mine = (who,) if who in own_voice(cfg) else (who, "any")

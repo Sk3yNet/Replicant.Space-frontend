@@ -367,8 +367,7 @@ async def sales(db) -> list[dict]:
     """What Joe's shops sold, per device type, from the saved seller-side trade.completed events (history keeps
     trade.*, so this goes back to the first sale; 1.550.0). A sale names only the trade: its type comes from the
     trade.created escrow of that trade code (devices per unit = escrowed / stock), else from the trade's name."""
-    rows = await db.fetchall("SELECT event, payload, created_at, received_at FROM events "
-                             "WHERE event IN ('trade.completed', 'trade.created') ORDER BY seq")
+    rows = await db.kept_rows("shop_sales", "event IN ('trade.completed', 'trade.created')")   # read once, then only new ones
     made: dict[str, tuple[str, int]] = {}   # trade code -> (device type, devices per unit)
     out: dict[str, dict] = {}
     for r in rows:
