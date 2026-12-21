@@ -392,6 +392,9 @@ def create_manager(ts: TenantSettings | None = None, supervisor_factory: Callabl
                    transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     ts = ts or TenantSettings()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # one INFO line per game request (~20 a second while the device list syncs) rolled the container log over in
+    # minutes, so the stall watchdog's "where everything waits" dump of 2026-12-21 was gone before anyone read it
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     templates = Jinja2Templates(directory=HERE / "templates")
 
     @asynccontextmanager

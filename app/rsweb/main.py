@@ -53,6 +53,9 @@ def _warm(path: str) -> None:
 def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     s = settings or default_settings
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # one INFO line per game request (~20 a second while the device list syncs) rolled the container log over in
+    # minutes, so the stall watchdog's "where everything waits" dump of 2026-12-21 was gone before anyone read it
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

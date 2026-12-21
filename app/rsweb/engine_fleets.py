@@ -345,6 +345,9 @@ class FleetsMixin:
                                              ((await self.db.kv_get(stj.KV_STATIONS, {})) or {}).get("stations") or [])
         from . import shop as sh_, shopstock as ss   # the stockpile at Riker's shop (Joe 2026-12-03), stocked like hub upkeep
         upkeep = upkeep + ss.rows(ss.settings(await self.db.kv_get(ss.KV, {})), await sh_.known_traders(self.db))
+        from . import hubreserve as hr, hubstock as hs   # Joe 2026-12-21: two days of use kept at each printing hub
+        upkeep = upkeep + hr.rows(await self.db.kv_get("hub_inventory_spots", {}) or {},
+                                  await hs.history(self.db, hr.since_iso(), now_iso()), inv)
         # the station jobs carriers (Joe 2026-11-24): a heaven vessel and a cargo ship of the logistics fleet
         jcar = stj.pick_carriers(jcfg, lg.fleet_devices(items, devices), hosts,
                                  stj.contributors(await self.db.kv_get(stj.KV_DETAIL, {}) or {}))

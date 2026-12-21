@@ -119,9 +119,14 @@ class ChaseMixin:
         if j and j["status"] == "done" and run.get("phase") == "moving" and run.get("target"):
             run["arrived"] = run["target"]   # the trip's job ran to the end: the rigs are there, whatever the cached list says
         errs = [str(s.get("error") or "") for s in (j or {}).get("steps") or [] if s.get("status") in ("failed", "skipped")]
-        if j and j["status"] == "failed" and errs and all("already mining" in e.lower() for e in errs):
+        if j and j["status"] == "failed" and errs and all("already mining" in e.lower() or "capacity reached" in e.lower()
+                                                         for e in errs):
+            # "Object mining capacity reached" (live 2026-12-21, Chaser_1 at RENGRELOR-OBJ-39): the slots are taken, the
+            # rigs that got one mine; the rock stays the target (dropping it moved the two mining rigs off)
             if run.get("target"):   # the rigs were mining already (a repeat job): the rock is fine
                 run["arrived"] = run["target"]
+                if any("capacity reached" in e.lower() for e in errs):
+                    ctx["full"][run["target"]] = now_iso()
         elif j and j["status"] == "failed":
             err = next((s.get("error") for s in j["steps"] if s.get("status") == "failed"), "") or "?"
             run["note"] = f"last {run.get('phase') or 'job'} failed: {err}"
@@ -155,6 +160,9 @@ class ChaseMixin:
         elif target and rigs_at:
             run["phase"] = "mining"
             out += await self._chase_mine(f, cfg, run, ctx, k, target)
+            if cfg.get("belt_idle") and not run.get("job"):
+                # rigs the rock has no slot for (and that aren't riding the carrier) mine the home belt meanwhile
+                out += await self._chase_belt(f, cfg, run, ctx, k, need, use_carrier=False)
         else:   # no target, or the trip ended without the rigs there: pick (again)
             run.pop("target", None)
             out += await self._chase_move(f, cfg, run, ctx, k)
@@ -479,16 +487,43 @@ class ChaseMixin:
                 out.append(st)
         return out
 
-    def _arrive_steps(self, k: dict, aboard: list[tuple[str, str]], car: str | None, rock: str, res: str) -> list[dict]:
-        """At the rock: everyone off the carrier, the rigs mine `res`."""
+    def _arrive_steps(self, k: dict, aboard: list[tuple[str, str]], car: str | None, rock: str, res: str,
+                      flown: set[str] | None = None, room: int | None = None) -> list[dict]:
+        """At the rock: everyone off the carrier, the rigs mine `res`. `flown`: without a carrier, the rigs that flew
+        there. `room`: the rock's free mining slots; the rigs beyond it stay aboard (or aren't started): live 2026-12-20/21
+        five rigs got off at medium rocks (2 slots) and the three refusals ("Object mining capacity reached") stopped the
+        chase job six times in a day."""
         from .automations import step
-        steps = self._unload(car, aboard) if car else []
-        on = {c for c, _ in aboard} if car else {d["device_code"] for d in k["rigs"]}
-        for d in k["rigs"]:
-            if d["device_code"] in on:
+        on = {c for c, _ in aboard} if car else (set(flown) if flown is not None else {d["device_code"] for d in k["rigs"]})
+        rigs = [d for d in k["rigs"] if d["device_code"] in on]
+        extra = {d["device_code"] for d in self._best_rigs(rigs)[room:]} if room is not None else set()
+        steps = self._unload(car, [a for a in aboard if a[0] not in extra]) if car else []
+        for d in rigs:
+            if d["device_code"] not in extra:
                 steps.append(step(f"{d['device_code']}: mine {res} at {rock}", f"/devices/{d['device_code']}",
                                   {"command": "start_mining", "resource_type": res}))
         return steps
+
+    @staticmethod
+    def _best_rigs(rigs: list[dict]) -> list[dict]:
+        """The rigs that go to work first: the most operational."""
+        from .upkeep import cap
+        return sorted(rigs, key=lambda d: (-(cap(d.get("operational_capacity")) or 100.0), d["device_code"]))
+
+    @staticmethod
+    def _rock_room(ctx: dict, k: dict, rock: str, coming: set[str] | frozenset = frozenset()) -> int | None:
+        """Free mining slots on `rock` (rm.SLOTS by mass class, shared by every player) for the rigs in `coming`: minus the
+        fleet's rigs already mining there; 0 while the game called it full. None: mass class unknown."""
+        from . import rockmining as rm
+        o = (ctx.get("objs") or {}).get(rock) or {}
+        slots = rm.SLOTS.get(str(o.get("mass_class") or o.get("size_class") or "").lower())
+        if slots is None:
+            return None
+        if rock in (ctx.get("full") or {}):
+            return 0
+        busy = sum(1 for d in k["rigs"] if d.get("location") == rock and d["device_code"] not in coming
+                   and str(d.get("status") or "").lower().startswith("mining"))
+        return max(0, slots - busy)
 
     def _remember(self, run: dict, ctx: dict, k: dict, c: dict, codes: set[str]) -> None:
         for r in (run.pop("arrived", None), run.get("target")):   # its pile is cleared before the new rock's (Joe 2026-11-21)
@@ -532,14 +567,20 @@ class ChaseMixin:
             steps += tour
             steps += [step(f"{cc} → {rock}", f"/devices/{cc}", {"command": "travel", "destination": rock}, critical=True),
                       fl._wait_arrive(cc, rock)]
-            steps += self._arrive_steps(k, aboard, cc, rock, c["resource"])
+            room = self._rock_room(ctx, k, rock, {x for x, _ in aboard})
+            steps += self._arrive_steps(k, aboard, cc, rock, c["resource"], room=room)
             codes = {cc} | {x for x, _ in aboard}
         else:   # in its own system the rigs fly themselves
             fly = [d for d in k["rigs"] + k["surveyors"] if d["device_code"] not in busy and fl.tug(d, devices) is d]
+            rigs = [d for d in fly if d in k["rigs"]]
+            room = self._rock_room(ctx, k, rock, {d["device_code"] for d in rigs})
+            if room is not None:   # only as many rigs as the rock has slots for: the others stay (and may mine the belt)
+                keep = self._best_rigs(rigs)[:room]
+                fly = [d for d in fly if d not in rigs or d in keep]
             steps += [step(f"{d['device_code']} → {rock}", f"/devices/{d['device_code']}",
                            {"command": "travel", "destination": rock}, critical=d in k["rigs"]) for d in fly]
             steps += [fl._wait_arrive(d["device_code"], rock) for d in fly]
-            steps += self._arrive_steps(k, [], None, rock, c["resource"])
+            steps += self._arrive_steps(k, [], None, rock, c["resource"], flown={d["device_code"] for d in fly})
             codes, left = {d["device_code"] for d in fly}, []
         job = await self.create_job("rock_chaser", f"{f['name']}: chase {rock} ({c['resource']})", (car or k["rigs"][0])["device_code"],
                                     steps, {"devices": sorted(codes)})
@@ -553,7 +594,8 @@ class ChaseMixin:
         out += await self._chase_freighters(f, cfg, run, ctx, k, c["star"])
         return out
 
-    async def _chase_belt(self, f: dict, cfg: dict, run: dict, ctx: dict, k: dict, need: list[str]) -> list[str]:
+    async def _chase_belt(self, f: dict, cfg: dict, run: dict, ctx: dict, k: dict, need: list[str],
+                          use_carrier: bool = True) -> list[str]:
         """Joe 2026-11-23: while the fleet has no rock to work, its idle rigs mine the home system's richest belt, the
         resource the stockpile is lowest on first (the supply ferry / logistics takes the belt's pile as any other). When a
         rock comes in, _chase_move stops them and the carrier picks them up at the belt."""
@@ -619,7 +661,7 @@ class ChaseMixin:
                       fl._wait_arrive(code, belt),
                       step(f"{code}: mine {res} at {belt}", f"/devices/{code}", {"command": "start_mining", "resource_type": res})]
             codes.add(code)
-        if ride and car and car["device_code"] not in busy and (car.get("location") or "").split("-")[0] == home:
+        if ride and use_carrier and car and car["device_code"] not in busy and (car.get("location") or "").split("-")[0] == home:
             cc = car["device_code"]
             keep = {d["device_code"] for d in k["surveyors"] + k["sensors"] + k["charges"]} | \
                    {d["device_code"] for d in k["rigs"] if d not in ride}
@@ -1025,16 +1067,26 @@ class ChaseMixin:
             steps += [step(f"{cc} → {dest}", f"/devices/{cc}", {"command": "travel", "destination": dest}, critical=True),
                       fl._wait_arrive(cc, dest)]
             if c:
-                steps += self._arrive_steps(k, aboard, cc, dest, c["resource"])
+                steps += self._arrive_steps(k, aboard, cc, dest, c["resource"],
+                                            room=self._rock_room(ctx, k, dest, {x for x, _ in aboard}))
             codes |= {cc}
             stuck = [d["device_code"] for d in here if d["device_code"] not in seated and not rm_can_fly(d)]
         else:
             fly = [d for d in here if rm_can_fly(d) and (not c or c["star"] == rock.split("-")[0])]
-            steps += [step(f"{d['device_code']} → {dest}", f"/devices/{d['device_code']}",
-                           {"command": "travel", "destination": dest}, critical=d in k["rigs"]) for d in fly]
-            steps += [fl._wait_arrive(d["device_code"], dest) for d in fly]
+            to = {d["device_code"]: dest for d in fly}
+            if c:   # rigs beyond the next rock's free slots go to the safe spot instead of idling on a rock
+                rigs = [d for d in fly if d in k["rigs"]]
+                room = self._rock_room(ctx, k, dest, {d["device_code"] for d in rigs})
+                safe = self._chase_drop(cfg, rock, ctx, run)
+                if room is not None and safe:
+                    for d in self._best_rigs(rigs)[room:]:
+                        to[d["device_code"]] = safe
+            steps += [step(f"{d['device_code']} → {to[d['device_code']]}", f"/devices/{d['device_code']}",
+                           {"command": "travel", "destination": to[d["device_code"]]}, critical=d in k["rigs"]) for d in fly]
+            steps += [fl._wait_arrive(d["device_code"], to[d["device_code"]]) for d in fly]
             if c:
-                steps += self._arrive_steps(k, [], None, dest, c["resource"])
+                steps += self._arrive_steps(k, [], None, dest, c["resource"],
+                                            flown={x for x, t in to.items() if t == dest})
             stuck = [d["device_code"] for d in here if d not in fly]
         lead = car or (here[0] if here else k["rigs"][0])
         job = await self.create_job("rock_chaser", f"{f['name']}: leave {rock} → {dest}", lead["device_code"], steps,

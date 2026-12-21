@@ -26,6 +26,10 @@ RESOURCES = ["structural", "conductive", "silicates", "carbon", "volatiles", "ra
 SLOTS = {"small": 1, "medium": 2, "large": 5}
 FULL_HOLD_S = 1800   # a rock the game called full ("Object mining capacity reached") gets no new start for 30 min
 OPEN = ("active", "off_target", "")
+# Live 2026-12-21: a mined-out rock reads "depleted" yet still flies to its ETA with its pile on it (RENGRELOR-OBJ-38:
+# 8,790 units lost at 15:30Z). It stays an open rock (its pile is shipped, the next launch waits, nobody drops there);
+# it is never minable.
+DEPLETED = "depleted"
 CUTOFF_H = 1.0   # evacuate.EVAC_MINUTES: everything but the propulsors leaves an hour before the ETA
 
 
@@ -85,7 +89,8 @@ def open_rocks(objs: dict[str, dict], now: float | None = None) -> dict[str, dic
     out = {}
     for des, o in (objs or {}).items():
         h = hours_left(o, now)
-        if not o.get("closed") and str(o.get("status") or "") in OPEN and is_object(des) and h is not None and h > 0:
+        if not o.get("closed") and str(o.get("status") or "") in OPEN + (DEPLETED,) and is_object(des) \
+                and h is not None and h > 0:
             out[des] = o
     return out
 
@@ -96,6 +101,8 @@ def minable(objs: dict[str, dict], cfg: dict, now: float | None = None) -> dict[
     now = now if now is not None else datetime.now(timezone.utc).timestamp()
     out = {}
     for des, o in open_rocks(objs, now).items():
+        if str(o.get("status") or "") == DEPLETED:
+            continue
         if (hours_left(o, now) or 0) <= CUTOFF_H + float(cfg.get("min_hours") or 1.0):
             continue
         if pick(o, cfg):

@@ -314,10 +314,20 @@ async def approvals_of(db, life: dict[str, dict] | None = None) -> dict:
     return approvals
 
 
+_BEACON_BODIES: list = [None, None]   # (the device list it was computed from, its result)
+
+
 def beacon_bodies(devices: list[dict]) -> set[str]:
-    """Locations where a beacon of yours is deployed."""
+    """Locations where a beacon of yours is deployed. Remembered for the last device list: approved() asks once per
+    contract and pass with the same list, and each answer walked and sorted all ~3,100 devices (4 % of the engine's
+    time on 2026-12-21)."""
     from .traffic import beacons
-    return {d["location"] for d in beacons(devices or [])}
+    if devices and _BEACON_BODIES[0] is devices:
+        return set(_BEACON_BODIES[1])
+    out = {d["location"] for d in beacons(devices or [])}
+    if devices:
+        _BEACON_BODIES[0], _BEACON_BODIES[1] = devices, frozenset(out)
+    return out
 
 
 async def approved(db, e: dict, life: dict[str, dict] | None = None, approvals: dict | None = None,

@@ -207,7 +207,7 @@ def kinds(ms: list[dict]) -> dict[str, list[dict]]:
             out["rigs"].append(d)
         elif fl.is_carrier(d):
             out["carriers"].append(d)
-        elif "transport" in (d.get("features") or []) or fl._int(d.get("cargo_capacity")) > 0:
+        elif carries_cargo(d):
             # live 2026-11-16: 661BF2A6 ran the fleet controller's ferry (RENGRELOR-3-L4 → SOLARES-BELT-1) while the app
             # gave it rock trips too; a shipper under a controller is the controller's
             out["ferried" if d.get("controller_device_code") else "shippers"].append(d)
@@ -256,7 +256,8 @@ def candidates(objs: dict[str, dict], cfg: dict, stars: set[str], here: str | No
     out = []
     for des, o in rm.open_rocks(objs, now).items():
         star = rm.star_of(des)
-        if star not in stars or des in taken or des in full or not big_enough(o, cfg["min_size"]):
+        if star not in stars or des in taken or des in full or not big_enough(o, cfg["min_size"]) \
+                or str(o.get("status") or "") == rm.DEPLETED:
             continue
         res = rm.pick(o, cfg)
         if not res:
@@ -292,9 +293,19 @@ def due_to_leave(o: dict | None, cfg: dict, now: float | None = None) -> bool:
     return h is None or h <= leave_h(cfg)
 
 
-def ship_take(pile: dict[str, float], shipper: dict, order: list[str] | None = None) -> dict[str, int]:
-    """What one shipper loads from a pile: the wanted resources first (`order`), then the biggest, up to its free room."""
+def carries_cargo(d: dict) -> bool:
+    """A device that loads materials: the transport feature or a cargo hold."""
     from . import fleets as fl
+    return "transport" in (d.get("features") or []) or fl._int(d.get("cargo_capacity")) > 0
+
+
+def ship_take(pile: dict[str, float], shipper: dict, order: list[str] | None = None) -> dict[str, int]:
+    """What one shipper loads from a pile: the wanted resources first (`order`), then the biggest, up to its free room.
+    Nothing for a device that carries no cargo (live 2026-12-21: Chaser_1's five rigs leaving RENGRELOR-OBJ-38 were each
+    told to load the pile, "Device does not have transport capability")."""
+    from . import fleets as fl
+    if not carries_cargo(shipper) and "cargo_capacity" not in shipper:
+        return {}
     free = fl._int(shipper.get("cargo_capacity")) - fl._int(shipper.get("cargo_used"))
     if "cargo_capacity" not in shipper:
         free = 10 ** 6   # capacity unknown: ask for the lot, the game loads what fits
