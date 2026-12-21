@@ -211,22 +211,61 @@ def sample_once(main_ident: int, stage_of) -> None:
         hot["func"][k] = hot["func"].get(k, 0) + 1
 
 
-def wait_dump(limit: int = 6) -> str:
-    """Where every asyncio task and every thread is right now (innermost frame first), for the stall watchdog: a
-    freeze with the CPU idle (2026-12-21, the engine waited 20+ min in dispatch_pass) shows nothing in the samples."""
+_SQL_NOW: dict[str, tuple[str, str, float]] = {}   # database worker thread name -> (connection, statement it last began, when)
+
+
+def sql_tracer(label: str):
+    """A sqlite3 trace callback for one connection, run on its worker thread as each statement begins (db.open sets one
+    on every connection): the wait dump pairs it with that thread, so a stall names the statement it waits on."""
+    import threading
+
+    def trace(sql: str) -> None:
+        _SQL_NOW[threading.current_thread().name] = (label, sql[:400], time.monotonic())   # values come expanded: keep it short
+    return trace
+
+
+def await_chain(coro, limit: int = 12) -> list:
+    """The frames of a suspended coroutine and of everything it awaits, outermost first. Task.get_stack() stops at the
+    task's own coroutine (a suspended coroutine has no f_back), so the 2026-12-21 stall dumps said only
+    "automations.py:178 _tick_loop" and never which await held the engine for 20 minutes."""
+    frames, seen = [], 0
+    while coro is not None and seen < limit:
+        seen += 1
+        f = getattr(coro, "cr_frame", None) or getattr(coro, "gi_frame", None) or getattr(coro, "ag_frame", None)
+        if f is not None:
+            frames.append(f)
+        nxt = getattr(coro, "cr_await", None)
+        if nxt is None:
+            nxt = getattr(coro, "gi_yieldfrom", None)
+        if nxt is None:
+            nxt = getattr(coro, "ag_await", None)
+        coro = nxt
+    return frames
+
+
+def wait_dump(limit: int = 12) -> str:
+    """Where every asyncio task and every thread is right now (innermost frame first), and the statement each database
+    thread is running, for the stall watchdog: a freeze with the CPU idle (2026-12-21, the engine waited 20+ min in
+    dispatch_pass, then in contract_supply_pass) shows nothing in the samples."""
     import sys
     import threading
     import traceback
     out = []
     for t in sorted(asyncio.all_tasks(), key=lambda t: t.get_name()):
-        frames = t.get_stack(limit=limit)
+        frames = await_chain(t.get_coro(), limit)
         where = " < ".join(f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno} {f.f_code.co_name}" for f in reversed(frames))
         out.append(f"task {t.get_name()}: {where or '(not started)'}")
     names = {th.ident: th.name for th in threading.enumerate()}
+    now = time.monotonic()
     for ident, frame in sys._current_frames().items():
-        st = traceback.extract_stack(frame)[-limit:]
+        st = traceback.extract_stack(frame)[-6:]
         where = " < ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(st))
-        out.append(f"thread {names.get(ident, ident)}: {where}")
+        name = names.get(ident, ident)
+        line = f"thread {name}: {where}"
+        if name in _SQL_NOW:
+            label, sql, t0 = _SQL_NOW[name]
+            line += f"\n    {label} connection, last statement began {now - t0:.0f} s ago: {' '.join(str(sql).split())[:300]}"
+        out.append(line)
     return "\n".join(out)
 
 

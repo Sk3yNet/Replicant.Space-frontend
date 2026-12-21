@@ -256,6 +256,7 @@ class DB:
     async def open(self) -> None:
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
+        await self.conn.set_trace_callback(perf.sql_tracer("write"))   # stall dumps name the statement a thread runs
         await self.conn.executescript(SCHEMA)
         await self._system_columns()
         async with self.conn.execute("PRAGMA table_info(events)") as cur:
@@ -272,6 +273,7 @@ class DB:
             c = await aiosqlite.connect(self.path)
             c.row_factory = aiosqlite.Row
             await c.execute("PRAGMA query_only=1")
+            await c.set_trace_callback(perf.sql_tracer(f"read {len(self.rpool) + 1}"))
             self.rpool.append(c)
             self._busy[id(c)] = 0
         self.rconn = self.rpool[0]

@@ -44,6 +44,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         self.task: asyncio.Task | None = None
         self.stage: str | None = None          # what the current tick is doing (for the watchdog / snapshot)
         self._lock_alerted = False
+        self._dumped_at = 0.0   # when the watchdog last logged where everything waits
         self._no_attach_loaded = False   # fleets.NO_ATTACH_TYPES read from kv (devices())
         self.stage_errors: dict[str, str] = {}  # stage -> its last error (announced once)
         self.stage_failing: dict[str, str] = {}  # stage -> when it started failing every tick (cleared on success)
@@ -204,8 +205,13 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         """Alert (once per stall) when the engine lock has been held for over LOCK_ALERT_SECONDS."""
         held = self.lock.held_for()
         if held > LOCK_ALERT_SECONDS:
+            if self._lock_alerted and time.monotonic() - self._dumped_at > LOCK_ALERT_SECONDS:
+                # a stall that lasts: dump again, so a moving wait (one slow read after another) shows as such
+                self._dumped_at = time.monotonic()
+                log.warning("still stalled after %.0f s — where everything waits:\n%s", held, perf.wait_dump())
             if not self._lock_alerted:
                 self._lock_alerted = True
+                self._dumped_at = time.monotonic()
                 # straight to the container log first: the alert below writes to the database, which may be what's stuck
                 log.warning("engine lock held for %.0f s by %s (stage %s)", held, self.lock.holder or "?", self.stage or "-")
                 try:   # what each task and thread is waiting on: a stall with the CPU idle leaves nothing else to go by
