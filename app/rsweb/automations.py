@@ -208,6 +208,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 self._lock_alerted = True
                 # straight to the container log first: the alert below writes to the database, which may be what's stuck
                 log.warning("engine lock held for %.0f s by %s (stage %s)", held, self.lock.holder or "?", self.stage or "-")
+                try:   # what each task and thread is waiting on: a stall with the CPU idle leaves nothing else to go by
+                    log.warning("stalled — where everything waits:\n%s", perf.wait_dump())
+                except Exception:
+                    log.exception("wait dump failed")
                 await self.log("engine", f"automations stalled: the engine has been busy for {held / 60:.0f} min "
                                          f"(held by {self.lock.holder or '?'}, tick stage: {self.stage or '-'}) — "
                                          "nothing runs until it's free; restart the app if this persists", "error", notify=True)

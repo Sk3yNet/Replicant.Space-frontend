@@ -211,6 +211,25 @@ def sample_once(main_ident: int, stage_of) -> None:
         hot["func"][k] = hot["func"].get(k, 0) + 1
 
 
+def wait_dump(limit: int = 6) -> str:
+    """Where every asyncio task and every thread is right now (innermost frame first), for the stall watchdog: a
+    freeze with the CPU idle (2026-12-21, the engine waited 20+ min in dispatch_pass) shows nothing in the samples."""
+    import sys
+    import threading
+    import traceback
+    out = []
+    for t in sorted(asyncio.all_tasks(), key=lambda t: t.get_name()):
+        frames = t.get_stack(limit=limit)
+        where = " < ".join(f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno} {f.f_code.co_name}" for f in reversed(frames))
+        out.append(f"task {t.get_name()}: {where or '(not started)'}")
+    names = {th.ident: th.name for th in threading.enumerate()}
+    for ident, frame in sys._current_frames().items():
+        st = traceback.extract_stack(frame)[-limit:]
+        where = " < ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(st))
+        out.append(f"thread {names.get(ident, ident)}: {where}")
+    return "\n".join(out)
+
+
 def start_sampler(stage_of=None) -> None:
     """Start the sampling thread once (it lives as long as the process)."""
     import threading

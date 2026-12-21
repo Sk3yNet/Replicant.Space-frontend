@@ -308,8 +308,14 @@ class DB:
             await self.conn.close()
 
     def _reader(self) -> aiosqlite.Connection:
-        """The connection for a read: the read-only one inside a page request (perf has a request open), else conn."""
-        if not self.rpool or not perf.in_request():
+        """The connection for a read: the least busy read-only one, for pages and the engine alike.
+
+        Every write runs on `conn`, one statement at a time on its worker thread, and commits at once, so a reader sees
+        it as soon as the write returns. Engine reads used to run on `conn` too: live 2026-12-21, a slow scan of the
+        events table (a day of deals, read through the event index all over a 2 GB file on a busy disk) sat on it for
+        20+ minutes, and every write queued behind it: the stream, every sync and the tick stalled with the CPU idle.
+        On a read connection a slow read only delays itself."""
+        if not self.rpool:   # tests that never opened the read connections
             return self.conn
         return min(self.rpool, key=lambda c: self._busy.get(id(c), 0))   # the least busy one (first on a tie)
 
