@@ -45,6 +45,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         self.stage: str | None = None          # what the current tick is doing (for the watchdog / snapshot)
         self._lock_alerted = False
         self._dumped_at = 0.0   # when the watchdog last logged where everything waits
+        self._bg_tasks: set = set()   # fire-and-forget tasks, held so they aren't collected mid-run
         self._no_attach_loaded = False   # fleets.NO_ATTACH_TYPES read from kv (devices())
         self.stage_errors: dict[str, str] = {}  # stage -> its last error (announced once)
         self.stage_failing: dict[str, str] = {}  # stage -> when it started failing every tick (cleared on success)
@@ -402,7 +403,9 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 except Exception:
                     log.exception("simulation end handling failed")
             if name == "system.object_detected":
-                asyncio.create_task(self._locked_sync_objects())
+                t = asyncio.create_task(self._locked_sync_objects())   # kept until done: the loop's reference is weak
+                self._bg_tasks.add(t)
+                t.add_done_callback(self._bg_tasks.discard)
             if name == "system.impact_warning" and not late:
                 try:
                     await self.evacuate_pass(True)

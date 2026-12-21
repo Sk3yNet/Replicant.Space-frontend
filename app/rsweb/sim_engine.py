@@ -78,7 +78,9 @@ class SimMixin:
                 log.exception("simulation kick failed")
             finally:
                 self._sim_kicking = False
-        asyncio.get_running_loop().create_task(go())
+        # kept: the loop holds only a weak reference to a task, and tests wait on it (test_simulation_prep_run_and_discard
+        # failed about 1 run in 6 when its own pass raced this one)
+        self._sim_kick = asyncio.get_running_loop().create_task(go())
 
     SIM_ADOPT_EVERY = 300   # seconds between checks of the game's active runs while the app knows of none
 

@@ -178,7 +178,7 @@ async def prune_events(db, now: datetime | None = None, max_batches: int = MAX_B
                 break
             left -= 1
             cur = await db.execute("DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE life = ? "
-                                   "AND received_at < ? LIMIT ?)", (life, cut, DEL_CHUNK))
+                                   "AND received_at < ? LIMIT ?)", (life, cut, DEL_CHUNK), expiring=True)
             n = cur.rowcount or 0
             done += n
             if n < DEL_CHUNK:

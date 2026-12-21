@@ -1783,8 +1783,14 @@ def test_simulation_prep_run_and_discard(client):
     client.app.state.api.http._transport.app.state.world.devices.append(dict(core))
     assert "Queue a run" in client.get("/simulations", headers=H).text
     client.post("/simulations/queue", data={"scenario": "mining_rush"}, headers=HX)
-    out = client.portal.call(eng.sim_pass)
-    assert any("CC000001 pinned" in x for x in out)
+    async def kicked():   # the queue starts the prep pass at once, in the background: let it finish first
+        t = getattr(eng, "_sim_kick", None)
+        if t:
+            await t
+    client.portal.call(kicked)
+    client.portal.call(eng.sim_pass)
+    core = next(d for d in client.portal.call(db.kv_get, "devices") if d["device_code"] == "CC000001")
+    assert "at:mirfaka-obj-1" in core.get("tags", [])
     row = client.portal.call(db.fetchone, "SELECT path, body FROM actions ORDER BY id DESC LIMIT 1")
     assert row["path"] == "/devices/CC000001" and "at:mirfaka-obj-1" in row["body"]
     ok, text = client.portal.call(eng.sim_start, "mining_rush", "77F75255")

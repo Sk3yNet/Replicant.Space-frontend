@@ -47,6 +47,16 @@ CREATE INDEX IF NOT EXISTS ix_events_event ON events(event);
 CREATE INDEX IF NOT EXISTS ix_events_star_event ON events(star, event);
 CREATE INDEX IF NOT EXISTS ix_events_loc_event ON events(location, event);
 
+-- the latest life stage a survey scan reported for each planet or moon (traffic.life_bodies keeps it as scans arrive,
+-- so nothing re-reads the ~470,000 stored scans after a restart or a clean-up)
+CREATE TABLE IF NOT EXISTS life_bodies (
+    designation TEXT PRIMARY KEY,
+    stage TEXT NOT NULL,
+    species TEXT,
+    name TEXT,
+    seq INTEGER NOT NULL
+);
+
 -- each (device, kind)'s newest event: kept by the history clean-up (events.life, history.py); dkey '' = no device
 CREATE TABLE IF NOT EXISTS event_latest (
     dkey TEXT NOT NULL,
@@ -249,7 +259,10 @@ class DB:
         self._digest: dict[str, bytes] = {}   # key -> digest of the JSON last written (see _kv_write)
         self._drows: dict[str, dict] = {}     # DICT_ROWS key -> {"obj": {code: entry}, "all": marshaled whole or None}
         self._rows: dict[str, dict] = {}      # ROW_KEYS key -> {"order": [codes], "raw": {code: bytes}, "obj": {code: bytes}}
-        self.gen: dict[str, int] = {"systems": 0, "scans": 0, "all": 0}   # bumped on writes; memo keys for readers of those rows
+        self.gen: dict[str, int] = {"systems": 0, "scans": 0, "all": 0, "kept": 0}   # bumped on writes; memo keys for readers of those rows
+        # "kept": bumped when a delete may take events of the kinds kept for ever (history.KEEP_*: scans, contracts, deals …);
+        # the daily clean-up only takes kinds with a lifetime (execute(..., expiring=True)), so it leaves readers of
+        # the kept kinds their memos
         self.star_gen: dict[str, int] = {}    # star -> bumped when an event, a location detail or a scan of it is stored
         self._sim_split: set[str] = set()
 
@@ -322,7 +335,8 @@ class DB:
         return min(self.rpool, key=lambda c: self._busy.get(id(c), 0))   # the least busy one (first on a tie)
 
     # --- generic helpers -------------------------------------------------
-    async def execute(self, sql: str, params: Iterable[Any] = ()) -> aiosqlite.Cursor:
+    async def execute(self, sql: str, params: Iterable[Any] = (), expiring: bool = False) -> aiosqlite.Cursor:
+        """One write. `expiring`: a delete that takes only events with a lifetime (never the kinds kept for ever)."""
         params = tuple(params)
         if sql.lstrip().upper().startswith("INSERT OR REPLACE INTO SYSTEMS") and params \
                 and str(params[0] or "").upper().startswith("VIRT"):
@@ -342,6 +356,8 @@ class DB:
                 self.touch_star(v)
         if head.startswith("DELETE") and ("EVENTS" in head or " KV" in head or "SYSTEMS" in head):
             self.gen["all"] += 1    # rows gone: every per-star memo starts over
+            if not expiring:
+                self.gen["kept"] += 1
         if "EVENTS" in head:
             self.gen["scans"] += 1
         cur = await self.conn.execute(sql, tuple(params))
@@ -352,6 +368,14 @@ class DB:
             self.gen["scans"] += 1
         perf.note_query((time.perf_counter() - t0) * 1000)
         return cur
+
+    async def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
+        """One write statement for many rows, on the write connection, committed at once (for tables the kv and event
+        memos don't watch: the generations aren't bumped)."""
+        t0 = time.perf_counter()
+        await self.conn.executemany(sql, [tuple(r) for r in rows])
+        await self.conn.commit()
+        perf.note_query((time.perf_counter() - t0) * 1000)
 
     async def fetchall(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
         t0 = time.perf_counter()

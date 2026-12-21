@@ -12,7 +12,9 @@ what's missing, and whether a replicant is there. Fulfill: POST /v1/locations/{l
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import marshal
 from collections import defaultdict
 
 from .shapes import as_amounts
@@ -39,12 +41,13 @@ def _devices_needed(c: dict) -> dict[str, int]:
     return dict(out)
 
 
-async def load(db) -> dict[str, dict]:
-    """designation -> event record, newest info wins; closed ones carry status/rewards/consumed."""
+_LOAD_LOCKS: dict[int, asyncio.Lock] = {}
+_LOAD_MEMO: dict = {}   # "base" -> [db, (reset, gen kept), last seq, {designation: record from the events alone}]
+
+
+def _fold(out: dict[str, dict], rows: list[dict], reset) -> None:
+    """Apply contract events (oldest first) to the records in `out`."""
     from . import season
-    rows = await db.fetchall("SELECT event, payload, created_at, received_at FROM events WHERE (event >= 'event.' AND event < 'event/') ORDER BY seq")
-    reset = await season.reset_at(db)   # contracts end with the season (game docs): last season's are gone
-    out: dict[str, dict] = {}
     for r in rows:
         if season.before(r["created_at"] or r["received_at"], reset):
             continue
@@ -62,6 +65,31 @@ async def load(db) -> dict[str, dict]:
             e["closed_at"] = r["created_at"]
         else:  # event.updated / progress etc.: keep whatever it says
             e.update({k: v for k, v in p.items() if v is not None})
+
+
+async def load(db) -> dict[str, dict]:
+    """designation -> event record, newest info wins; closed ones carry status/rewards/consumed. A copy: callers may
+    change it.
+
+    The records built from the events are kept and only the contract events stored since are read on each call. Before
+    1.618.0 every call (about 20 callers, several per engine pass) read and sorted every contract event ever kept.
+    They are read again from the start only after a season reset or a delete that may take kept events."""
+    from . import season
+    reset = await season.reset_at(db)   # contracts end with the season (game docs): last season's are gone
+    gen = getattr(db, "gen", None)
+    key = (str(reset), gen["kept"]) if gen else None
+    async with _LOAD_LOCKS.setdefault(id(db), asyncio.Lock()):   # one reader folds new events at a time
+        memo = _LOAD_MEMO.get("base")
+        if not key or not memo or memo[0] is not db or memo[1] != key:
+            memo = [db, key, 0, {}]
+        rows = await db.fetchall("SELECT seq, event, payload, created_at, received_at FROM events WHERE (event >= 'event.' "
+                                 "AND event < 'event/') AND seq > ? ORDER BY seq", (memo[2],))
+        if rows:
+            _fold(memo[3], rows, reset)
+            memo[2] = rows[-1]["seq"]
+        if key and gen["kept"] == key[1]:   # nothing kept was deleted while it read
+            _LOAD_MEMO["base"] = memo
+        out: dict[str, dict] = marshal.loads(marshal.dumps(memo[3]))
     for des, at in (await db.kv_get(DONE_KV, {}) or {}).items():
         e = out.get(des)
         if e and e.get("status") == "open":

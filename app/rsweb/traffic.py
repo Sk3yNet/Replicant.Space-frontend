@@ -14,6 +14,7 @@ vessel at the spot, or carry one there in a vessel).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -194,13 +195,74 @@ def scanned_bodies(rows: list[Any]) -> list[dict]:
     return out
 
 
-_life_memo: dict = {}   # "systems" -> (db, key, scans), "bodies" -> (db, key, last seq, bodies)
+_life_memo: dict = {}   # "systems" -> (db, key, scans), "bodies" -> [db, reset, last seq, {designation: body}, list]
+LIFE_KV = "life_bodies_state"   # {"reset", "seq"}: the season the life_bodies table is for, and the last scan it took
+LIFE_CHUNK = 5000
+_life_locks: dict[int, asyncio.Lock] = {}
+
+
+def _life_rows(rows: list[Any], reset: Any) -> list[tuple]:
+    """(designation, stage, species, name, seq) for each planet or moon a scan reports a life stage for, oldest first.
+    Simulated bodies (VIRT…) never count."""
+    from . import season
+    out = []
+    for r in rows:
+        if season.before(r["created_at"] or r["received_at"], reset):
+            continue
+        for b in scanned_bodies([r]):
+            des, stage = b.get("designation"), str(b.get("life_stage") or "").lower()
+            if des and stage and not str(des).upper().startswith("VIRT"):
+                out.append((des, stage, b.get("species") or b.get("species_name"), b.get("name"), r["seq"]))
+    return out
+
+
+async def life_bodies(db, reset: Any) -> list[dict]:
+    """The latest life stage each scanned planet or moon was reported with, for inhabited(). Shared: don't change it.
+
+    Kept in the life_bodies table as scans arrive, so each call reads only the scans stored since the last one. Before
+    1.618.0 the list lived only in memory and was rebuilt from every stored scan (about 470,000 payloads across the
+    2 GB file) after each restart and each events delete, including every chunk of the daily clean-up, which never
+    deletes scans: on 2026-12-21 the engine sat 20+ minutes in contract_supply_pass with the CPU idle."""
+    lock = _life_locks.setdefault(id(db), asyncio.Lock())
+    async with lock:
+        memo = _life_memo.get("bodies")
+        st = await db.kv_get(LIFE_KV, {}) or {}
+        if st.get("reset") != str(reset):   # first use, or a new season: its scans start over
+            await db.execute("DELETE FROM life_bodies")
+            st, memo = {"reset": str(reset), "seq": 0}, None
+            await db.kv_set(LIFE_KV, st)
+        if not memo or memo[0] is not db or memo[1] != str(reset):
+            known = {r["designation"]: r for r in await db.fetchall("SELECT designation, stage, species, name, seq FROM life_bodies")}
+            memo = [db, str(reset), int(st.get("seq") or 0), known, None]
+        while True:
+            rows = await db.fetchall("SELECT seq, payload, created_at, received_at FROM events WHERE event='scan.completed' "
+                                     "AND seq > ? AND payload LIKE '%life_stage%' ORDER BY seq LIMIT ?", (memo[2], LIFE_CHUNK))
+            if not rows:
+                break
+            new = _life_rows(rows, reset)
+            if new:
+                await db.executemany(
+                    "INSERT INTO life_bodies(designation, stage, species, name, seq) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(designation) DO UPDATE SET stage=excluded.stage, species=excluded.species, "
+                    "name=excluded.name, seq=excluded.seq WHERE excluded.seq >= life_bodies.seq", new)
+                for des, stage, species, name, seq in new:
+                    memo[3][des] = {"designation": des, "stage": stage, "species": species, "name": name, "seq": seq}
+                memo[4] = None
+            memo[2] = rows[-1]["seq"]
+            await db.kv_set(LIFE_KV, {"reset": str(reset), "seq": memo[2]})
+            if len(rows) < LIFE_CHUNK:
+                break
+            await asyncio.sleep(0)
+        _life_memo["bodies"] = memo
+        if memo[4] is None:
+            memo[4] = [{"designation": b["designation"], "life_stage": b["stage"], "species": b["species"], "name": b["name"]}
+                       for b in sorted(memo[3].values(), key=lambda b: b["seq"])]
+        return memo[4]
 
 
 async def life_sources(db) -> tuple[dict[str, dict], list[dict]]:
     """(stored system scans, scanned bodies) for inhabited(). Shared: don't change them. The system scans are decoded
-    again only when one is stored; the scanned bodies only grow, so each call reads just the scan events that came in
-    since the last one (every scan was read and decoded on each call, several times a tick)."""
+    again only when one is stored; the scanned bodies come from the life_bodies table (life_bodies)."""
     from . import season
     reset = await season.reset_at(db)   # a season reset makes every system unexplored: older finds start over
     gen = getattr(db, "gen", None)
@@ -213,20 +275,7 @@ async def life_sources(db) -> tuple[dict[str, dict], list[dict]]:
                                      if not season.before(r["updated_at"], reset)])
         if skey and skey[0] == gen["systems"]:
             _life_memo["systems"] = (db, skey, systems)
-    bkey = (gen["all"], str(reset)) if gen else None
-    hit = _life_memo.get("bodies")
-    if bkey and hit and hit[0] is db and hit[1] == bkey:
-        last, bodies = hit[2], hit[3]
-    else:
-        last, bodies = 0, []
-    rows = await db.fetchall("SELECT seq, payload, created_at, received_at FROM events WHERE event='scan.completed' "
-                             "AND seq > ? AND payload LIKE '%life_stage%' ORDER BY seq", (last,))
-    if rows:
-        bodies = bodies + scanned_bodies([r for r in rows if not season.before(r["created_at"] or r["received_at"], reset)])
-        last = rows[-1]["seq"]
-    if bkey and bkey[0] == gen["all"]:
-        _life_memo["bodies"] = (db, bkey, last, bodies)
-    return systems, bodies
+    return systems, await life_bodies(db, reset)
 
 
 def coverage(events: dict[str, dict], devices: list[dict], systems: dict[str, dict],
