@@ -87,3 +87,32 @@ def test_kept_and_recent_rows_read_only_new_events(tmp_path):
         assert len(r1) == 1 and len(r2) == 2
         await db.close()
     asyncio.run(run())
+
+
+def test_life_ready_lets_passes_sit_out_a_slow_first_read(monkeypatch):
+    """1.622.0: after a restart the life tables load in the background; passes that need them skip until they're in."""
+    from rsweb import ops_rules
+    gate = asyncio.Event()
+
+    async def slow(db):
+        await gate.wait()
+        return {}, []
+
+    monkeypatch.setattr(traffic, "life_sources", slow)
+    monkeypatch.setattr(ops_rules, "LIFE_WAIT", 0.01)
+
+    class Eng:
+        db, _bg_tasks, lines = None, set(), []
+        life_ready = ops_rules.OpsRules.life_ready
+
+        def log(self, *a):
+            self.lines.append(a)
+
+    async def run():
+        e = Eng()
+        assert await e.life_ready() is False and await e.life_ready() is False
+        assert len(e.lines) == 1   # said once
+        gate.set()
+        await asyncio.sleep(0)
+        assert await e.life_ready() is True and e._life_ok
+    asyncio.run(run())

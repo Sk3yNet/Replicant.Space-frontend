@@ -18,6 +18,8 @@ class MiningRulesMixin:
         last = _ts(state.get("_last"))
         if not force and last and (_now() - last).total_seconds() < 60 * max(1, int(cfg.get("every_minutes") or 5)):
             return []
+        if not await self.life_ready():
+            return []
         state["_last"] = now_iso()
         devices = await self.devices()
         inv = {i.get("location"): i.get("items") or {} for i in normalize_inventory(await self.db.kv_get("inventory", []))}

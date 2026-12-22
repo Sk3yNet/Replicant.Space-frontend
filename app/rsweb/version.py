@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.621.1"
+VERSION = "1.622.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.622.0", "2026-12-22", "A restart no longer holds every pass behind the life tables (Joe: do that). After a restart the disk is cold, and the first tick after 1.619.0 waited 15+ minutes on one read of the scanned life worlds. Those tables now load in the background; until they are in, contracts, contract supply and civilization beacons sit out and dispatch plans no contract trips, while mining, logistics and evacuations run at once. A pass never works from a half-read table, and no beacon is taken for other jobs until the civilization places are known."),
     ("1.621.1", "2026-12-22", "BobNet feed (Messages): new lines are listed under Highlights at the top and also stay in place in the full feed below, which now keeps every message in time order (new ones marked blue, repeats grayed). Each highlight has an in context link that scrolls to the original among the messages around it (Joe asked)."),
     ("1.621.0", "2026-12-22", "Game v4.1.3: device lists are read 200 a page (the game's new limit, was 50), so a full device list takes 16 game reads instead of 63 and the snapshot's device section covers up to 4,000 devices. The mock server caps pages at 200 like the game."),
     ("1.620.0", "2026-12-22", "Logistics: every trip on its way to a pile counts again. A later trip to the same pile replaced what the others were bringing with its own load, so an idle carrier gathering at a hub with nothing aboard wiped the lot (live: ISOLITHOR's 2-day reserve asked for 6,697 volatiles with about 17,000 on their way and kept sending, tying up most of the 47 carriers). This also hit prints, contracts and upkeep at busy hubs. The 2-day reserve no longer counts what carriers load at a hub as the hub's own use (SOLARES's target had grown to 46k volatiles)."),

@@ -15,6 +15,7 @@ from .engine_base import off_loop
 from .api import ApiError
 from .db import now_iso
 
+LIFE_WAIT = 5.0   # seconds a pass waits for the life tables before it sits out this tick (life_ready)
 log = logging.getLogger("rsweb.auto")
 
 
@@ -1118,6 +1119,36 @@ class OpsRules:
         systems, bodies = await tr.life_sources(self.db)
         return tr.coverage(events, await self.devices(), systems, bodies)
 
+    async def life_ready(self) -> bool:
+        """True once the life tables (scanned life bodies, stored system scans) have been read since the start.
+
+        Until then one background task reads them and the passes that need them (contracts, civilization beacons, the
+        contracts part of dispatch) sit out, while every other pass runs. After a restart the disk is cold: on
+        2026-12-21 the first tick after the 1.619.0 deploy held everything 15+ minutes behind one read of the
+        life_bodies table. A pass waits for the task at most LIFE_WAIT seconds, so a warm start (and the tests) never
+        skips; a half-read table is never used."""
+        if getattr(self, "_life_ok", False):
+            return True
+        t = getattr(self, "_life_warm", None)
+        if t is not None and t.done():
+            err = None if t.cancelled() else t.exception()
+            if t.cancelled() or err:
+                log.warning("reading the life tables failed (%s): trying again", err or "canceled")
+                t = None
+        if t is None:
+            from . import traffic as tr
+            t = self._life_warm = asyncio.get_running_loop().create_task(tr.life_sources(self.db), name="life-tables")
+            self._bg_tasks.add(t)
+            t.add_done_callback(self._bg_tasks.discard)
+        await asyncio.wait({t}, timeout=LIFE_WAIT)
+        if t.done() and not t.cancelled() and not t.exception():
+            self._life_ok = True
+            return True
+        if not getattr(self, "_life_said", False):
+            self._life_said = True
+            self.log("engine", "the life tables are still loading after the restart: contracts and civilization beacons wait for them", "info")
+        return False
+
     async def civ_beacon_pass(self, only_loc: str | None = None, manual: bool = False) -> list[str]:
         """Put a beacon at every event location (discovered or completed) that has none. One line per location."""
         from . import traffic as tr
@@ -1128,6 +1159,8 @@ class OpsRules:
         if not manual:
             last = _ts(await self.db.kv_get("civ_beacons_at", None))
             if not only_loc and last and (_now() - last).total_seconds() < 600:
+                return []
+            if not await self.life_ready():
                 return []
             if not only_loc:
                 await self.db.kv_set("civ_beacons_at", now_iso())

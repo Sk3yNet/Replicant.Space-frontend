@@ -232,9 +232,10 @@ class FleetsMixin:
         locked = wards.foreign(await self.star_lookup("flagged"), devices)
         contracts = []
         from .fleets import device_counts as fl_counts
-        life = await gev.life_map(self.db)
-        approvals = await gev.approvals_of(self.db, life)
-        for des, e in (await gev.load(self.db)).items():
+        ready = await self.life_ready()   # until the life tables load after a restart, contracts wait (life_ready)
+        life = await gev.life_map(self.db) if ready else {}
+        approvals = await gev.approvals_of(self.db, life) if ready else {}
+        for des, e in ((await gev.load(self.db)).items() if ready else ()):
             if e.get("status") != "open" or not e.get("location") or des in taken or star_of(e["location"]) in locked:
                 continue
             if not await gev.approved(self.db, e, life, approvals, devices):
@@ -548,6 +549,8 @@ class FleetsMixin:
         from .shapes import normalize_blueprints, normalize_inventory
         last = _ts(await self.db.kv_get("contract_supply_last", None))
         if not force and last and (_now() - last).total_seconds() < 240:
+            return []
+        if not await self.life_ready():
             return []
         await self.db.kv_set("contract_supply_last", now_iso())
         supply = await self.db.kv_get(cs.KV, {}) or {}
