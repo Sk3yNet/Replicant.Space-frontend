@@ -97,7 +97,7 @@ async def messages(request: Request, user: str = Depends(current_user)):
     channels = sorted(({"name": n, "last_active": (names.get(n) or {}).get("last_active"), "subscribed": n in subscribed,
                         "listed": n in names} for n in set(names) | set(subscribed)),
                       key=lambda c: (not c["subscribed"], -(_ts_num(c["last_active"])), c["name"]))
-    return await page(request, user, "messages.html", "messages", msgs=msgs, err=err, bobnet=bobnet_novel_first(bobnet[:BOBNET_PAGE]),
+    return await page(request, user, "messages.html", "messages", msgs=msgs, err=err, bobnet=bobnet[:BOBNET_PAGE],
                       older=bobnet[BOBNET_PAGE - 1]["seq"] if len(bobnet) > BOBNET_PAGE else None, mentioned=mentioned,
                       unread=sum(1 for m in msgs if m["unread"]), auto_read=await auto_read_cfg(db),
                       my_names=my,
@@ -112,7 +112,7 @@ async def bobnet_older(request: Request, before: int | None = None, q: str = "",
     db = request.app.state.db
     rows = await _bobnet_events(db, await notify.my_names(db), set((await load_state(request))["replicants"]),
                                 BOBNET_PAGE + 1, before, q)
-    return partial(request, "partials/bobnet_rows.html", bobnet=bobnet_novel_first(rows[:BOBNET_PAGE]), before=before, q=q.strip(),
+    return partial(request, "partials/bobnet_rows.html", bobnet=rows[:BOBNET_PAGE], before=before, q=q.strip(),
                    older=rows[BOBNET_PAGE - 1]["seq"] if len(rows) > BOBNET_PAGE else None)
 
 

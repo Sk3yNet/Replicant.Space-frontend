@@ -2096,11 +2096,6 @@ async def _bobnet_first_seen(db) -> dict:
     return keys
 
 
-def bobnet_novel_first(rows: list[dict]) -> list[dict]:
-    """A feed page with its novel messages first (newest first), then the repeats."""
-    return [e for e in rows if not e.get("repeat")] + [e for e in rows if e.get("repeat")]
-
-
 def bobnet_relay(devices: list[dict]) -> dict | None:
     """The relay to ask about BobNet: a relaying one in comms range first, else any FTL relay."""
     relays = [d for d in devices if "relay" in (d.get("device_type") or "") and d.get("device_code")]

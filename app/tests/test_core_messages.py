@@ -302,8 +302,16 @@ def test_bobnet_novel_messages_first_and_repeats_grayed(client):
                                                channel="#general", message=msg))
     page = client.get("/messages", headers=H).text
     feed = page.split('id="bn-feed"')[1]
-    assert feed.index("fresh line one") < feed.index("Repeats") < feed.index("SOL is in the rear-view")
-    assert 'id="bn-repeats"' in page and feed.count('class="bn-repeat"') == 1
+    hl, stream = feed.split("All messages", 1)
+    # highlights: novel lines only, newest first, each linking to its original, which stays in the time-ordered stream
+    assert "fresh line one" in hl and "SOL is in the rear-view" not in hl
+    assert hl.index("fresh line one") < hl.index("NOSOXA is in the rear-view")
+    seq = hl.split("fresh line one")[1].split('href="#bn-')[1].split('"')[0]
+    assert f'id="bn-{seq}"' in stream and "fresh line one" in stream.split(f'id="bn-{seq}"')[1].split("</li>")[0]
+    assert stream.index("SOL is in the rear-view") < stream.index("fresh line one") < stream.index("NOSOXA is in")
+    assert 'id="bn-repeats"' in page and stream.count('class="bn-repeat"') == 1
+    older = client.get("/bobnet/older?before=99999", headers=H).text   # an older page is stream rows only
+    assert "Highlights" not in older and "fresh line one" in older
 def test_automation_notifications_link_to_the_fixing_page(tmp_path):
     async def go():
         db = DB(str(tmp_path / "t.sqlite"))

@@ -40,13 +40,22 @@
       <span class="row small" style="gap:12px">
       <label style="text-transform:none" title="Messages that say what an earlier one said (place names, codes and numbers aside)"><input type="checkbox" id="bn-repeats" onchange="bnFilter()"> hide repeats</label>
       <label style="text-transform:none"><input type="checkbox" id="bn-mentions" onchange="bnFilter()"> mentions only</label></span></div>
-    <p class="muted small" style="margin:2px 0">New lines come first, marked blue; lines BobNet has carried before follow, grayed.</p>
+    <p class="muted small" style="margin:2px 0">Highlights lists the new lines; in context jumps to each one among the messages around it. Below, every message in time order: new lines marked blue, lines BobNet has carried before grayed.</p>
     <script>
       function bnFilter() {
         const rep = document.getElementById('bn-repeats').checked, men = document.getElementById('bn-mentions').checked;
         try { localStorage.setItem('bn-repeats', rep ? '1' : ''); } catch (e) {}
         document.querySelectorAll('#bn-feed li').forEach(li => li.style.display =
           (men && !li.dataset.mention && !li.classList.contains('bn-older')) || (rep && li.dataset.repeat) ? 'none' : '');
+      }
+      function bnShow(seq) {
+        const li = document.getElementById('bn-' + seq);
+        if (!li) return true;
+        if (li.style.display === 'none') li.style.display = '';
+        li.scrollIntoView({behavior: 'smooth', block: 'center'});
+        li.style.transition = 'background .3s'; li.style.background = 'rgba(255,255,255,.12)';
+        setTimeout(() => { li.style.background = ''; }, 1800);
+        return false;
       }
       try { if (localStorage.getItem('bn-repeats')) { document.getElementById('bn-repeats').checked = true; } } catch (e) {}
       document.addEventListener('DOMContentLoaded', bnFilter);
