@@ -282,6 +282,9 @@ class RSClient:
                 yield ev
 
 
+# devices a page on /devices, /devices/tags/{tag} and /replicants/{code}/devices: the game's max, 50 until v4.1.3
+# (2026-12-22) raised it to 200, so a full device list (~3,100) takes 16 reads instead of 63
+DEVICE_PAGE = 200
 LONG_RETRY = 120.0   # a Retry-After beyond this is an endpoint's own limit: the shared budget isn't held for it
 
 

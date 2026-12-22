@@ -11,14 +11,14 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from .api import ApiError, RSClient
+from .api import DEVICE_PAGE, ApiError, RSClient
 from .config import Settings
 from .db import DB, now_iso
 from .hub import Hub
 from . import notify
 from .shapes import normalize_blueprints, normalize_inventory
 
-# 50 devices a page (the game's max). Was 40 pages: from 2,000 devices on, every newer device (fresh prints for the
+# api.DEVICE_PAGE devices a page (the game's max: 50 until v4.1.3, 200 since). Was 40 pages: from 2,000 devices on, every newer device (fresh prints for the
 # trade post, 2026-11-17) was missing from the list. A full read costs one GET per page.
 MAX_DEVICE_PAGES = 200
 
@@ -1016,7 +1016,7 @@ class Worker:
         cursor = None
         try:
             for _ in range(max_pages):
-                body = await self.api.get("/devices", background=False, limit=50, cursor=cursor, location=location) or {}
+                body = await self.api.get("/devices", background=False, limit=DEVICE_PAGE, cursor=cursor, location=location) or {}
                 pages += 1
                 got.extend(body.get("devices") or [])
                 cursor = body.get("next_cursor")
@@ -1036,7 +1036,7 @@ class Worker:
             fresh = {}
             for t in tags:
                 try:
-                    body = await self.api.get(f"/devices/tags/{quote(t, safe='')}", background=False, limit=50) or {}
+                    body = await self.api.get(f"/devices/tags/{quote(t, safe='')}", background=False, limit=DEVICE_PAGE) or {}
                 except ApiError:
                     continue
                 pages += 1
@@ -1188,7 +1188,7 @@ class Worker:
         devices, cursor, partial = [], None, False
         t0 = time.time()
         for _ in range(MAX_DEVICE_PAGES):
-            body = await self.api.get("/devices", background=True, limit=50, cursor=cursor) or {}
+            body = await self.api.get("/devices", background=True, limit=DEVICE_PAGE, cursor=cursor) or {}
             page = body.get("devices") or []
             cursor = body.get("next_cursor")
             if not page and cursor:

@@ -2175,7 +2175,7 @@ CONSOLE_PRESETS = [
     ("Replicants", "POST", "/replicants/{replicant}/transfer", '{"target": "{device}"}', "Move the replicant into another matrix at the same location"),
     ("Replicants", "POST", "/replicants/{replicant}/teleport", '{"target": "{device}"}', "Teleport the replicant into a distant matrix"),
     ("Replicants", "POST", "/replicants/{replicant}/message", '{"channel": "{channel}", "text": ""}', "Post on a relay channel as the replicant"),
-    ("Devices", "GET", "/devices?limit=50", "", "Your devices, one page at a time"),
+    ("Devices", "GET", "/devices?limit=200", "", "Your devices, one page at a time (200 at most)"),
     ("Devices", "GET", "/devices/{device}", "", "One device: status, location, configuration"),
     ("Devices", "GET", "/devices/{device}/logs", "", "A device's recent log lines"),
     ("Devices", "GET", "/devices/{device}/permissions", "", "Who may command or use a device"),

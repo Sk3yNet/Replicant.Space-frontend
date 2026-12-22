@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import sim
-from .api import ApiError
+from .api import DEVICE_PAGE, ApiError
 from .db import now_iso
 
 log = logging.getLogger("rsweb.sim")
@@ -482,7 +482,7 @@ class SimMixin:
                for j in await self.jobs()):
             return []   # one job at a time, like the bootstrap
         try:
-            devs = (await self.api.get(f"/replicants/{rep}/devices", background=True) or {}).get("devices") or []
+            devs = (await self.api.get(f"/replicants/{rep}/devices", background=True, limit=DEVICE_PAGE) or {}).get("devices") or []
             # the game lists the replicant's real devices too: only the virtual galaxy's belong to the run
             devs = sim.split_devices(devs)[1] or sim.split_devices(await self.db.kv_get("sim:devices", []) or [])[1]
         except ApiError as e:

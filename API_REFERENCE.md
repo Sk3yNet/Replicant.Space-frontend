@@ -33,7 +33,7 @@ Actions typically return `{"status": "<verb_state>", ...}` (e.g. `travel_initiat
    - Integer device-ID cursors: `/devices`, `/replicants/{code}/devices`, `/scan/devices`, `/devices/tags/{tag}`, `/messages`, `/replicants` directory, legacy replicant events, device logs, beacon audit, BobNet messages.
    - String cursors: `/v1/events` (stream-style id `"1784292762940-0"`), `/v1/inventory` (location code, e.g. `"TARAZEDAR-BELT-1"`).
    - `latest=true` (newest first) is **incompatible with `cursor`** on endpoints that support it.
-   - Default `limit` 20, max 50 for device lists; `/v1/events` default & max 100; `/devices/tags/{tag}` default 10.
+   - Default `limit` 20, max 200 for device lists (`/devices`, `/devices/tags/{tag}`, `/replicants/{code}/devices`; 50 before v4.1.3); `/v1/events` default & max 100; `/devices/tags/{tag}` default 10.
 2. **Page-based** — `/replicants/{code}/stars`: `page` (default 1), `per_page` (1–50, default 10); response echoes `page`, `per_page`.
 3. **Unpaginated** — `/v1/stars` (full catalog), `/v1/blueprints`, `/v1/locations`, `/v1/achievements`.
 
@@ -1069,6 +1069,14 @@ this copy (`info.version` still v1). Docs: /docs/stations/, /factions/, /influen
   paging), the taxi flag on surge plate blueprints. `SwoopSchema` ({command, action: boost / dodge / dive / roll /
   brake}) is now in the spec.
 - New admin-only `POST /v1/admin/storyline/advance`.
+
+## Game v4.1.3, reviewed 2026-12-22
+Live spec unchanged against the repo copy (only `MessageSettingsSchema.subscribed` enum order). From the changelog:
+- Device lists take `limit` up to 200 (was 50) on `/devices`, `/devices/tags/{tag}` and `/replicants/{code}/devices`.
+  The app reads 200 a page (`api.DEVICE_PAGE`, 1.621.0): a full ~3,100-device sync is 16 reads instead of 63.
+- The TWAFFY equipment locker is closed now that the DELTA wormhole is open (the app had none stored).
+- Players who finished terraforming training get its blueprints automatically.
+- Announced: a bigger release on 2026-12-23 (the Gamma region, "put those resource stockpiles to work").
 
 ## Game v4.0.0–v4.1.0, reviewed 2026-11-21
 Live spec against the 2026-11-16 copy: `openapi.json` is now the 2026-11-21 copy.

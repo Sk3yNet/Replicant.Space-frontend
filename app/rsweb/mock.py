@@ -729,7 +729,7 @@ def create_mock(event_interval: float = 4.0) -> FastAPI:
 
     @app.get("/v1/devices")
     async def devices(limit: int = 20, cursor: int | None = None, location: str | None = None):
-        start = cursor or 0
+        start, limit = cursor or 0, min(limit, 200)   # the game caps device lists at 200 a page (v4.1.3, was 50)
         # the game's location filter: a star code filters by system, any other code by exact location
         if getattr(world, "ignore_location", False):   # tests: a game that doesn't apply the filter
             location = None
@@ -742,7 +742,7 @@ def create_mock(event_interval: float = 4.0) -> FastAPI:
     @app.get("/v1/devices/tags/{tag}")
     async def devices_by_tag(tag: str, limit: int = 10, cursor: int | None = None):
         pool = [d for d in world.devices if tag in (d.get("tags") or [])]
-        start = cursor or 0
+        start, limit = cursor or 0, min(limit, 200)
         nxt = start + limit if start + limit < len(pool) else None
         return ok({"devices": pool[start:start + limit], "next_cursor": nxt})
 

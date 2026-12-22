@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-from .api import ApiError
+from .api import DEVICE_PAGE, ApiError
 from .sim import is_virtual, split_devices
 
 TTL = 60
@@ -45,7 +45,7 @@ async def world(app: Any, sid: str, force: bool = False) -> dict:
     devices, stars = w.get("devices") or [], w.get("stars") or []
     if rep:
         try:
-            devices = (await app.state.api.get(f"/replicants/{rep}/devices", background=True) or {}).get("devices") or []
+            devices = (await app.state.api.get(f"/replicants/{rep}/devices", background=True, limit=DEVICE_PAGE) or {}).get("devices") or []
             stars = (await app.state.api.get(f"/replicants/{rep}/stars", background=True, per_page=50) or {}).get("stars") or []
         except ApiError:
             pass

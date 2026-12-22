@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .ami_schedule import is_controller, kind_of, reserved
-from .api import ApiError
+from .api import DEVICE_PAGE, ApiError
 
 SNAPSHOT_VERSION = 1
 
@@ -118,7 +118,7 @@ async def capture(api, db, eng, stars: set[str] | None = None, max_requests: int
     # 1. every device (page by hand, like the sync: an empty first page with a cursor = partial snapshot)
     devices, cursor, partial = [], None, False
     for _ in range(20):
-        body = await get("/devices", limit=50, cursor=cursor) or {}
+        body = await get("/devices", limit=DEVICE_PAGE, cursor=cursor) or {}
         page = body.get("devices") or []
         cursor = body.get("next_cursor")
         partial = partial or (not page and bool(cursor))
