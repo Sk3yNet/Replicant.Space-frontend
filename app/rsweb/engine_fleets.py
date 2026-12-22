@@ -6,6 +6,15 @@ from __future__ import annotations
 from .engine_base import *  # noqa: F401,F403
 
 
+def _on_way(incoming: dict[str, dict], to: str, carry: dict | None) -> None:
+    """Add a trip's load to what is on its way to `to`. Each trip adds to what the others bring: before 1.620.0 a later
+    trip there replaced the sum with its own load (live 2026-12-22: an idle carrier gathering at ISOLITHOR-BELT-1 with
+    nothing aboard wiped about 17,000 volatiles on their way, and the 2-day reserve kept sending more)."""
+    cur = incoming.setdefault(to, {})
+    for r, q in as_amounts(carry or {}).items():
+        cur[r] = cur.get(r, 0) + q
+
+
 class FleetsMixin:
     # --- fleets ---------------------------------------------------------------------------------------
     async def fleets(self) -> list[dict]:
@@ -177,13 +186,13 @@ class FleetsMixin:
                 # followed by another load in the pass before the stockpile list caught up)
                 fin = _ts(j.get("finished_at"))
                 if j["status"] == "done" and t and t.get("to") and fin and (not inv_at or fin > inv_at):
-                    incoming[t["to"]] = {r: incoming.get(t["to"], {}).get(r, 0) + q for r, q in (t.get("carry") or {}).items()}
+                    _on_way(incoming, t["to"], t.get("carry"))
                 continue
             if t and any(str(st.get("desc") or "").startswith(("fulfill ", "execute ")) for st in j["steps"][j.get("idx", 0):]):
                 # live 2026-10-25: three replicant carriers left for Geothermal Surplus at ELUSORYR-3 within two hours
                 fulfilling |= {str(x).split(":", 1)[1] for x in (t.get("fulfils") or [t.get("req")]) if x and ":" in str(x)}
             if t and t.get("to"):
-                incoming[t["to"]] = {r: incoming.get(t["to"], {}).get(r, 0) + q for r, q in (t.get("carry") or {}).items()}
+                _on_way(incoming, t["to"], t.get("carry"))
                 if t.get("req") and t.get("carry"):   # carriers on a delivery: back for the rest sooner than far ones
                     serving.setdefault(t["req"], set()).update((j.get("meta") or {}).get("devices") or [])
             # what any job (logistics run, fleet mission, relocation) is still going to pick up is spoken for, and so is
@@ -295,7 +304,7 @@ class FleetsMixin:
             if age > 600 and (co.free_controller(d, devices, set()) or age > 3 * 3600):
                 sent.pop(c)
             elif e.get("to"):
-                incoming[e["to"]] = {r: incoming.get(e["to"], {}).get(r, 0) + q for r, q in (e.get("carry") or {}).items()}
+                _on_way(incoming, e["to"], e.get("carry"))
                 for g in e.get("legs") or []:   # the controller hasn't finished: its pick-up is spoken for too
                     lg.take_from(inv, g["pile"], g["take"])
         ami = [c for c in devices if co.free_controller(c, devices, busy) and c["device_code"] not in sent]
@@ -346,8 +355,9 @@ class FleetsMixin:
         from . import shop as sh_, shopstock as ss   # the stockpile at Riker's shop (Joe 2026-12-03), stocked like hub upkeep
         upkeep = upkeep + ss.rows(ss.settings(await self.db.kv_get(ss.KV, {})), await sh_.known_traders(self.db))
         from . import hubreserve as hr, hubstock as hs   # Joe 2026-12-21: two days of use kept at each printing hub
-        upkeep = upkeep + hr.rows(await self.db.kv_get("hub_inventory_spots", {}) or {},
-                                  await hs.history(self.db, hr.since_iso(), now_iso()), inv)
+        hub_spots = await self.db.kv_get("hub_inventory_spots", {}) or {}
+        upkeep = upkeep + hr.rows(hub_spots, await hs.history(self.db, hr.since_iso(), now_iso()), inv,
+                                  loaded=await hr.loaded(self.db, hub_spots, hr.since_iso()))
         # the station jobs carriers (Joe 2026-11-24): a heaven vessel and a cargo ship of the logistics fleet
         jcar = stj.pick_carriers(jcfg, lg.fleet_devices(items, devices), hosts,
                                  stj.contributors(await self.db.kv_get(stj.KV_DETAIL, {}) or {}))
