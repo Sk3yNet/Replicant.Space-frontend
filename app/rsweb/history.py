@@ -292,8 +292,14 @@ async def thin_history(db, now: datetime | None = None) -> None:
                      "SELECT substr(ts, 1, 10) || ?, metric, AVG(value) FROM metric_history WHERE ts < ? "
                      "GROUP BY substr(ts, 1, 10), metric", (noon, cut))
     await db.execute("DELETE FROM metric_history WHERE ts < ? AND substr(ts, 11) != ?", (cut, noon))
+    # saved game messages (Messages search): salvage notices kept SALVAGE_MESSAGE_DAYS (Joe 2026-12-23: most of the
+    # bulk, each names its own site); rows saved before 1.627.0 still carry a raw copy nothing reads
+    msg_cut = _iso((now or datetime.now(timezone.utc)) - timedelta(days=SALVAGE_MESSAGE_DAYS))
+    await db.execute("DELETE FROM game_messages WHERE title LIKE 'Salvage discovered:%' AND created_at < ?", (msg_cut,))
+    await db.execute("UPDATE game_messages SET payload = NULL WHERE payload IS NOT NULL")
 
 
+SALVAGE_MESSAGE_DAYS = 30
 COMPACT_KV = "history_compacted"
 COMPACT_TRIES = 8
 

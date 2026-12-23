@@ -185,3 +185,20 @@ def test_old_rows_are_stamped_in_steps_then_dropped_by_range(tmp_path):
             history.STAMP_ROWS, history.STAMP_STEPS, history.DEL_CHUNK, history.BATCH = old
         await db.close()
     asyncio.run(go())
+
+
+def test_old_salvage_messages_dropped_and_raw_copies_cleared(tmp_path):
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite"))
+        await db.open()
+        rows = [("1", "Salvage discovered: Mineral Deposit", "2026-10-01T09:00:00-05:00"),   # old salvage: dropped
+                ("2", "Salvage discovered: Habitat", "2026-11-10T09:00:00-05:00"),          # recent salvage: kept
+                ("3", "Message from Ledger: Project Assignment", "2026-10-01T09:00:00-05:00")]   # old story: kept
+        for i, title, at in rows:
+            await db.execute("INSERT INTO game_messages(id, title, body, created_at, payload) VALUES(?,?,?,?,?)",
+                             (i, title, "x", at, '{"raw": 1}'))
+        await history.thin_history(db, NOW)
+        left = await db.fetchall("SELECT id, payload FROM game_messages ORDER BY id")
+        assert left == [{"id": "2", "payload": None}, {"id": "3", "payload": None}]
+        await db.close()
+    asyncio.run(go())

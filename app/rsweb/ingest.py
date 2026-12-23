@@ -1427,7 +1427,7 @@ class Worker:
                 continue
             rows.append((str(message_id(m)), m.get("message_type"), m.get("category"),
                          m.get("title"), m.get("body") or m.get("text") or m.get("message"),
-                         m.get("created_at") or m.get("sent_at"), json.dumps(m, separators=(",", ":"))))
+                         m.get("created_at") or m.get("sent_at"), None))   # no raw copy: nothing reads it (1.627.0)
         if rows:
             await self.db.executemany(
                 "INSERT INTO game_messages(id, message_type, category, title, body, created_at, payload) "
