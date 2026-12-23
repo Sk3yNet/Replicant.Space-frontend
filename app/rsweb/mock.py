@@ -1289,12 +1289,15 @@ def create_mock(event_interval: float = 4.0) -> FastAPI:
         older = getattr(world, "older_unread", [])   # unread messages past the latest page (tests set them)
         if unread_only:
             return ok({"messages": older, "next_cursor": None})
-        hist = getattr(world, "message_history", None)   # the whole list oldest first, paged by position (tests set it)
+        # the whole list oldest first (tests set it); next_cursor is the last id given, like the game (live 2026-12-23)
+        hist = getattr(world, "message_history", None)
         if hist is not None and not latest:
-            start = cursor or 0
-            page = hist[start:start + min(limit, 100)]
-            return ok({"messages": page, "next_cursor": start + len(page) if start + len(page) < len(hist) else None,
+            rest = [m for m in hist if cursor is None or m["id"] > cursor]
+            page = rest[:min(limit, 100)]
+            return ok({"messages": page, "next_cursor": page[-1]["id"] if len(rest) > len(page) else None,
                        "unread_message_count": 0})
+        if hist is not None and getattr(world, "latest_messages", None) is not None:
+            return ok({"messages": world.latest_messages, "next_cursor": None, "unread_message_count": 0})
         return ok({"messages": [{"id": 1, "message_type": "alert", "title": "Welcome to the galaxy", "body": "Your matrix is online.",
                                  "created_at": iso(), "read": False}], "next_cursor": None,
                    "unread_message_count": 1 + len(older)})

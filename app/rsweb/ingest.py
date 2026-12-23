@@ -175,7 +175,8 @@ async def auto_read_notices(db, now: datetime | None = None) -> int:
     return int(getattr(cur, "rowcount", 0) or 0)
 
 
-MESSAGE_BACKFILL_PAGES = 5   # pages of 100 older game messages read per messages poll (every 5 min) until all are in
+MESSAGE_BACKFILL_PAGES = 20   # pages of 100 older game messages read per messages poll (every 5 min) until all are in
+RECENT_FILL_IDS = 15000   # message ids read back first: ids are shared by all players, about 8,000 a day (2026-12-23)
 
 
 def message_id(m: dict):
@@ -1436,14 +1437,48 @@ class Worker:
         return len(rows)
 
     async def backfill_messages(self) -> None:
-        """Read the game's whole message list once, oldest first (cursor paging, 100 a page), a few pages each poll,
-        so the Messages search covers messages from before the app saved them. Done once next_cursor runs out;
-        kv messages_backfill keeps the place across restarts."""
+        """Read back game messages from before the app saved them, so the Messages search covers them. The game lists
+        them oldest first only (latest can't page), and next_cursor is a message id. Two passes, MESSAGE_BACKFILL_PAGES
+        pages of 100 each poll, places kept in kv messages_backfill across restarts:
+        1. recent: the last RECENT_FILL_IDS ids before the first message the app saved itself, so today's and
+           yesterday's messages are in within minutes (live 2026-12-23: the latest 50 cover about an hour, and the
+           oldest-first pass alone would take hours to reach today);
+        2. the whole list from the first message, until it reaches where the recent pass began."""
         st = await self.db.kv_get("messages_backfill", {}) or {}
         if st.get("done"):
             return
-        cursor = st.get("cursor")
-        for _ in range(MESSAGE_BACKFILL_PAGES):
+        budget = MESSAGE_BACKFILL_PAGES
+        rec = st.get("recent") or {}
+        if not rec.get("done"):
+            if "until" not in rec:
+                # the first message saved by the live sync: everything newer than the oldest-first pass's place
+                row = await self.db.fetchone("SELECT min(CAST(id AS INTEGER)) AS n FROM game_messages "
+                                             "WHERE CAST(id AS INTEGER) > ?", (int(st.get("cursor") or 0),))
+                if not row or row["n"] is None:
+                    return   # nothing saved by the live sync yet: wait for it
+                rec = {"until": int(row["n"]), "cursor": max(int(st.get("cursor") or 0), int(row["n"]) - RECENT_FILL_IDS)}
+                rec["from"] = rec["cursor"]
+            budget, rec["cursor"], reached, n = await self._read_messages_forward(rec["cursor"], rec["until"], budget)
+            st["saved"] = int(st.get("saved") or 0) + n
+            if reached:
+                rec["done"] = True
+                log.info("game messages read back to id %s (recent pass)", rec["from"])
+            st["recent"] = rec
+        if budget > 0 and rec.get("done"):
+            budget, cur, reached, n = await self._read_messages_forward(st.get("cursor"), rec["from"], budget)
+            st["saved"] = int(st.get("saved") or 0) + n
+            st["cursor"] = cur
+            if reached:
+                st.update(done=True, at=now_iso())
+                log.info("game messages read back to the first: %s saved", st["saved"])
+        await self.db.kv_set("messages_backfill", st)
+
+    async def _read_messages_forward(self, cursor, until, pages: int):
+        """Page GET /messages oldest first from `cursor` until an id at or past `until` (None: the list's end) or out
+        of pages. Returns (pages left, cursor to resume from, reached, saved)."""
+        saved = 0
+        while pages > 0:
+            pages -= 1
             params = {"limit": 100}
             if cursor is not None:
                 params["cursor"] = cursor
@@ -1451,16 +1486,16 @@ class Worker:
                 body = await self.api.get("/messages", background=True, **params) or {}
             except ApiError as e:
                 log.warning("reading older game messages failed: %s", e.message)
-                break
+                return 0, cursor, False, saved
             got = [m for m in body.get("messages") or [] if isinstance(m, dict)]
-            st["saved"] = int(st.get("saved") or 0) + await self.archive_messages(got)
+            saved += await self.archive_messages(got)
             nxt = body.get("next_cursor")
-            if nxt is None or nxt == cursor or not got:
-                st.update(done=True, at=now_iso())
-                log.info("game messages read back to the first: %s saved", st["saved"])
-                break
-            cursor = st["cursor"] = nxt
-        await self.db.kv_set("messages_backfill", st)
+            ids = [int(message_id(m)) for m in got if str(message_id(m) or "").isdigit()]
+            if (nxt is None or nxt == cursor or not got
+                    or (until is not None and (max(ids, default=0) >= until or (isinstance(nxt, int) and nxt >= until)))):
+                return pages, nxt if nxt is not None else cursor, True, saved
+            cursor = nxt
+        return 0, cursor, False, saved
 
     async def on_prospect(self, ev: dict) -> None:
         """An observatory's prospect finished: put the stars it found on the map (merged like census stars) and re-read

@@ -375,25 +375,35 @@ def test_impact_warning_names_the_struck_body_not_the_envelope_location(monkeypa
 
 
 def test_game_messages_search_covers_saved_and_backfilled(client, monkeypatch):
-    """Every game message read is saved; older ones are read back once (cursor paging) and the search finds them."""
+    """Every game message read is saved; older ones are read back (cursor = last id, oldest first): the ids just before
+    the first live-saved one first (today's), then the whole list from the start, and the search finds them."""
     from rsweb import ingest
     monkeypatch.setattr(ingest, "MESSAGE_BACKFILL_PAGES", 2)
+    monkeypatch.setattr(ingest, "RECENT_FILL_IDS", 100)
     world = client.app.state.api.http._transport.app.state.world
     world.message_history = [{"id": 1000 + i, "message_type": "story", "title": f"Log {i}",
-                              "body": "Bill moved his shop to NOSOXA" if i == 7 else f"routine note {i}",
+                              "body": {7: "Bill moved his shop to NOSOXA", 200: "Riker opened today"}.get(i, f"routine note {i}"),
                               "created_at": f"2026-09-{1 + i % 28:02d}T00:00:00Z", "is_read": True} for i in range(250)]
+    world.latest_messages = world.message_history[-10:]          # the live sync sees only ids 1240..1249
     w = client.app.state.worker
-    client.portal.call(w.poll_messages)          # latest page + 2 pages of 100 older ones
-    st = client.portal.call(client.app.state.db.kv_get, "messages_backfill")
-    assert st == {"saved": 200, "cursor": 200}
-    client.portal.call(w.poll_messages)          # the last 50, then done
-    st = client.portal.call(client.app.state.db.kv_get, "messages_backfill")
-    assert st["done"] and st["saved"] == 250
+    db = client.app.state.db
+    count = lambda: client.portal.call(db.fetchone, "SELECT count(*) AS n FROM game_messages")["n"]
     w.sync_messages = lambda: asyncio.sleep(0)
+    client.portal.call(w.backfill_messages)      # nothing saved live yet: waits
+    assert count() == 0
+    del w.sync_messages
+    client.portal.call(w.poll_messages)          # live 10; recent pass 1141..1240 (1 page); oldest pass 1000..1099
+    st = client.portal.call(db.kv_get, "messages_backfill")
+    assert st["recent"]["done"] and st["recent"]["from"] == 1140 and st["cursor"] == 1099 and not st.get("done")
+    assert count() == 209   # 1000..1099 and 1141..1249
+    w.sync_messages = lambda: asyncio.sleep(0)
+    assert "Riker opened today" in client.get("/messages/search", params={"q": "riker"}, headers=H).text
+    client.portal.call(w.poll_messages)          # 1100..1199 reaches the recent pass's start: done
+    st = client.portal.call(db.kv_get, "messages_backfill")
+    assert st["done"] and count() == 250
+    client.portal.call(w.poll_messages)          # done: no more reads
     r = client.get("/messages/search", params={"q": "nosoxa BILL"}, headers=H).text
-    assert "Bill moved his shop to NOSOXA" in r and "1 match " in r and "251 saved" in r and "still being" not in r
-    r = client.get("/messages/search", params={"q": "galaxy"}, headers=H).text   # the latest-page message
-    assert "Welcome to the galaxy" in r
+    assert "Bill moved his shop to NOSOXA" in r and "1 match " in r and "250 saved" in r and "still being" not in r
     assert "No match" in client.get("/messages/search", params={"q": "50%_off"}, headers=H).text
     assert client.get("/messages/search", params={"q": "  "}, headers=H).text == ""
     assert 'hx-get="/messages/search"' in client.get("/messages", headers=H).text
