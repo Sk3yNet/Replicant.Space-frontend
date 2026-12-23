@@ -921,6 +921,15 @@ class FleetsMixin:
         if phase == "work":
             if fleet["role"] == "explore" and m.get("skip_survey") and m["skip_survey"] == star_of(target or ""):
                 return [], []
+            m.pop("rescan_star", None)
+            if fleet["role"] == "explore" and target:
+                todo = (await self.life_rescan_pending()).get(star_of(target))
+                if todo:   # planets surveyed before a release that revealed hidden worlds (liferescan.py)
+                    steps, problems = fl.rescan_steps(fleet, devices, todo)
+                    if steps:
+                        m["rescan_star"] = star_of(target)
+                        self._mlog(m, f"rescanning {len(todo)} planet(s) in {star_of(target)} for new life: {', '.join(todo)}")
+                        return steps, problems
             if fleet["role"] == "explore":
                 from . import placement as pl
                 geo = pl.geography(target or "", devices, await self.system_scan(target) if target else None,
@@ -1718,7 +1727,12 @@ class FleetsMixin:
                             self._mlog(m, f"drones held by another controller — {len(fix)} step(s) to take them back")
                             changed = True
                             continue
-                done, why, upd = fl.watch_done(fleet, m, devices, now_iso(), self.busy_devices(others))
+                tgt = (m.get("targets") or [None])[m.get("idx", 0)] if m.get("targets") else None
+                if m.get("rescan_star") and m["rescan_star"] == star_of(tgt or ""):
+                    # the work phase's job scanned each planet in turn (life rescan): nothing runs on after it
+                    done, why, upd = True, "planets rescanned", {}
+                else:
+                    done, why, upd = fl.watch_done(fleet, m, devices, now_iso(), self.busy_devices(others))
                 m.update(upd)
                 if m.get("watch_note") != why:
                     m["watch_note"] = why

@@ -349,3 +349,39 @@ async def location_detail(request: Request, code: str, user: str = Depends(curre
 
 
 __all__ = [n for n in dir() if not n.startswith("__")]   # everything, underscore helpers too
+
+
+@router.get("/rescan", response_class=HTMLResponse)
+async def life_rescan_page(request: Request, user: str = Depends(current_user)):
+    """The life rescan (liferescan.py): planets surveyed before a release that revealed hidden worlds, surveyed again
+    by the survey fleets, a trial first."""
+    from . import liferescan as lr
+    db, eng = request.app.state.db, request.app.state.worker.automations
+    st = lr.state(await db.kv_get(lr.KV, None))
+    pend = await eng.life_rescan_pending(whole=True)
+    found = await eng.life_found(st) if st.get("seq0") else []
+    return await page(request, user, "rescan.html", "systems", st=st, pend=sorted(pend.items()), found=found,
+                      left=sum(len(v) for v in pend.values()))
+
+
+@router.post("/rescan", response_class=HTMLResponse)
+async def life_rescan_action(request: Request, action: str = Form(""), user: str = Depends(current_user)):
+    """pause / resume, or run: the whole region now (skips or overrides the trial's verdict)."""
+    from . import liferescan as lr
+    db, eng = request.app.state.db, request.app.state.worker.automations
+    st = lr.state(await db.kv_get(lr.KV, None))
+    if action == "pause":
+        st["paused"] = now_iso()
+    elif action == "resume":
+        st.pop("paused", None)
+    elif action == "run" and st["phase"] in ("new", "trial", "stopped", "done"):
+        if not st.get("seq0"):
+            row = await db.fetchone("SELECT MAX(seq) AS m FROM events")
+            st["seq0"], st["started"] = int(row["m"] or 0) if row else 0, now_iso()
+        st["phase"] = "run"
+        st.pop("paused", None)
+    else:
+        return HTMLResponse("", status_code=400)
+    await db.kv_set(lr.KV, st)
+    await eng.log("survey", f"life rescan: {action} ({user})")
+    return HTMLResponse("", headers={"HX-Refresh": "true"})

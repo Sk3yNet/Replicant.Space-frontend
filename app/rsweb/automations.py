@@ -523,7 +523,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             for stage in ("season_snapshot_pass", "evacuate_pass", "rock_mining_pass", "rock_chase_pass", "terraformer_pass", "run_fleets", "auto_deals_pass", "trade_post_pass", "autobuy_pass", "mega_order_pass", "contract_supply_pass", "dispatch_pass", "component_pass", "print_reroute_pass", "fill_fleets", "matrix_pickup_pass", "fleet_owners", "dispatch_new_prints", "rule_contracts", "refresh_known_belts", "track_viability",
                           "rule_consolidate", "rule_reopen_sites", "rule_salvage", "rest_dry_controllers", "rule_restart_idle_miners",
                           "run_due_schedules", "run_due_repeats", "civ_beacon_pass", "maintenance_pass",
-                          "decommission_queue_pass", "trail_follow_pass", "trail_pass", "fleet_rename_pass", "place_tag_pass", "rider_pass", "stray_pass", "pathing_pass", "observatory_pass", "auto_scout_pass", "repair_return_pass", "hub_watch_pass", "hub_stand_down_pass", "bootstrap_pass", "pending_home_pass", "ward_orders_pass", "relay_rollout_pass", "relay_target_pass", "dark_relay_pass", "season_rescan_pass", "station_swap_pass", "news_pass", "station_jobs_pass", "sim_pass", "prospector_pass", "stock_pass", "vqueue_pass", "chatter_pass", "shop_rollcall_pass", "info_beacon_pass"):
+                          "decommission_queue_pass", "trail_follow_pass", "trail_pass", "fleet_rename_pass", "place_tag_pass", "rider_pass", "stray_pass", "pathing_pass", "observatory_pass", "auto_scout_pass", "repair_return_pass", "hub_watch_pass", "hub_stand_down_pass", "bootstrap_pass", "pending_home_pass", "ward_orders_pass", "relay_rollout_pass", "relay_target_pass", "dark_relay_pass", "season_rescan_pass", "life_rescan_pass", "station_swap_pass", "news_pass", "station_jobs_pass", "sim_pass", "prospector_pass", "stock_pass", "vqueue_pass", "chatter_pass", "shop_rollcall_pass", "info_beacon_pass"):
                 every, at = SPREAD.get(stage, (1, 0))
                 if self.tick_n and self.tick_n % every != at:
                     continue   # a heavy pass that runs every few ticks, on a tick of its own (all run on the first)
@@ -1830,6 +1830,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             return None, f"{home or 'its home'} has no position in the star catalog"
         scans = {r["star"]: r["data"] for r in await self.db.fetchall("SELECT star, data FROM systems")}
         surveyed = await self.db.kv_get("surveyed", {}) or {}
+        rescan = await self.life_rescan_pending()   # planets to survey again count as not surveyed (liferescan.py)
         # only where another fleet is or is still heading: the targets it already left behind are done with (Surveyor 10
         # had 124 targets on its list, so every other survey fleet found nothing left to scout, 2026-11-11)
         busy = {star_of(t) for g in items if g.get("id") != f.get("id") and (g.get("mission") or {}).get("status") in ("running", "stalled")
@@ -1844,6 +1845,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
 
         def pick() -> str | None:   # pure: every catalog star against local copies, so it runs in a thread
             def done(star: str) -> bool:
+                if star in rescan:
+                    return False
                 if star not in scans:
                     return False
                 try:
@@ -1871,6 +1874,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
     async def system_surveyed(self, star: str) -> bool:
         """Every body but the belts surveyed (scout_next's test), or an AMI survey_system reported nothing left."""
         star = star_of(star)
+        if star in await self.life_rescan_pending():   # planets to survey again (liferescan.py)
+            return False
         if star in (await self.db.kv_get("ami_surveyed", {}) or {}):
             return True
         row = await self.db.fetchone("SELECT data FROM systems WHERE star=?", (star,))

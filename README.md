@@ -180,6 +180,7 @@ Rules run in the app container, so they keep going with the browser closed. The 
   ([Logistics](docs/FEATURES.md#logistics)); a print short of materials moves to a printing hub that has them when shipping the device is cheaper.
 - **Travel** waits on the game's ETA, routes via hubs and surge hops (the DELTA ⇄ TWAFFY wormhole gate both ways, automated trips too),
   and never sends an automated trip over a day ([Sector range](docs/FEATURES.md#activity-and-tools)).
+- **Life rescans** survey again the planets a game release revealed life on (Gamma's Waiolani, v4.2.0), a trial first ([Life rescans](docs/FEATURES.md#life-rescans)).
 - **Season changes** pause every automation until you resume, and scheduled game outages pause and resume them by themselves; the engine watchdog flags a stalled engine, and late
   replayed events trigger nothing.
 

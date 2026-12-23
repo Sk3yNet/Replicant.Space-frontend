@@ -1176,6 +1176,17 @@ ends every sign-in. nginx passes `/mcp/` and the `/.well-known/oauth-*/mcp/` dis
   **automations stalled**.
 - Events that arrive more than 30 min late (a replay after downtime) go into the history only; they trigger no rules.
 
+### Life rescans
+A game release can reveal life on planets we already surveyed (v4.2.0, 2026-12-23: the Waiolani's communities across
+Gamma). `liferescan.py` keeps one campaign (kv `life_rescan`): habitable-zone terrestrial and super earth planets of the
+region whose survey mark predates the release count as not surveyed, so the survey fleets' auto-scout picks their
+systems, the deploy phase unloads there, and the work phase sends the fleet's deployed drones (released by any
+controller) to each planet to `scan` it; the watch phase ends once that job does. A planet is done once a scan of it
+lands after the release. A trial of up to 3 systems (6 planets) nearest the region's survey fleets runs first: a new
+find of the species there opens the whole region, none stops the campaign (with a notice). **Systems › Life rescan**
+(`/rescan`) shows the phase, the planets left and the finds, with Pause / Resume and Rescan the whole region now.
+Unverified live: whether the game lets a drone scan a planet twice (a trial stuck 24 h is reported).
+
 ### Season changes
 A season ends in a time skip (devices may move, events end, AMI directives pause).
 - When `/overview` reports a new season number, automations pause: no engine passes, no new automated jobs, and

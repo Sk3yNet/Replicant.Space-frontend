@@ -743,6 +743,114 @@ class OpsRules:
             out.append(title)
         return out
 
+    async def life_rescan_pending(self, whole: bool = False) -> dict[str, list[str]]:
+        """{star: [planets to survey again]} of the running life rescan (liferescan.py), {} when none runs. The
+        qualifying planets are worked out again only when a system scan is stored; the survey marks every call.
+        `whole`: the whole region, whatever the phase (picking the trial)."""
+        from . import liferescan as lr
+        from . import season
+        from . import traffic
+        st = lr.state(await self.db.kv_get(lr.KV, None))
+        if not whole and not lr.active(st):
+            return {}
+        gen = getattr(self.db, "gen", {}).get("systems")
+        memo = getattr(self, "_rescan_memo", None)
+        key = (gen, st["region"])
+        if gen is None or not memo or memo[0] != key:
+            scans = {}
+            for r in await self.db.fetchall("SELECT star, data FROM systems"):
+                try:
+                    scans[r["star"]] = json.loads(r["data"] or "{}")
+                except (TypeError, ValueError):
+                    continue
+            by = await self.star_lookup("by")
+            region_of = {k: (v or {}).get("region") for k, v in by.items()}
+            memo = (key, await off_loop(lr.candidates, scans, region_of, st["region"]))
+            self._rescan_memo = memo
+        known = {b["designation"] for b in await traffic.life_bodies(self.db, await season.reset_at(self.db))
+                 if lr.species_match(b.get("species"), st["species"])}
+        only = set(st.get("trial") or []) if st["phase"] == "trial" and not whole else None
+        return lr.pending(memo[1], await self.db.kv_get("surveyed", {}) or {}, known, st["before"], only)
+
+    async def life_found(self, st: dict, bodies: set[str] | None = None) -> list[str]:
+        """Planets newly found with the species since the life rescan started (life_bodies rows past its seq0)."""
+        from . import liferescan as lr
+        from . import season
+        from . import traffic
+        await traffic.life_bodies(self.db, await season.reset_at(self.db))   # brings the table up to date
+        rows = await self.db.fetchall("SELECT designation, species FROM life_bodies WHERE seq > ?", (int(st.get("seq0") or 0),))
+        return sorted(r["designation"] for r in rows if lr.species_match(r["species"], st["species"])
+                      and (bodies is None or r["designation"] in bodies))
+
+    async def life_rescan_pass(self) -> list[str]:
+        """Runs the life rescan (liferescan.py): picks the trial, judges it once its planets are rescanned (a new find
+        opens the whole region, none stops it), and ends the run when nothing is left."""
+        from . import liferescan as lr
+        import math
+        st = lr.state(await self.db.kv_get(lr.KV, None))
+        if st.get("paused") or st["phase"] in ("done", "stopped"):
+            return []
+        url = "/rescan"
+        if st["phase"] == "new":
+            pend = await self.life_rescan_pending(whole=True)
+            if not pend:
+                return []
+            xyz = await self.star_lookup("xyz")
+            by = await self.star_lookup("by")
+            homes = [xyz[f["home"]] for f in await self.fleets() if f.get("role") == "explore" and f.get("home")
+                     and xyz.get(f["home"]) and lr._norm((by.get(f["home"]) or {}).get("region")) == lr._norm(st["region"])]
+            if not homes:
+                return []   # no survey fleet based in the region yet: nobody to do it
+
+            def dist(s: str):
+                p = xyz.get(s)
+                return min(math.dist(p, h) for h in homes) if p else None
+            trial = lr.pick_trial(pend, dist)
+            row = await self.db.fetchone("SELECT MAX(seq) AS m FROM events")
+            st.update(phase="trial", trial=trial, trial_bodies=sorted(b for s_ in trial for b in pend[s_]),
+                      started=now_iso(), seq0=int(row["m"] or 0) if row else 0,
+                      total=sum(len(v) for v in pend.values()))
+            await self.db.kv_set(lr.KV, st)
+            await self.log("survey", f"life rescan ({st['why']}): {st['total']} habitable-zone rocky planet(s) in "
+                                     f"{len(pend)} {st['region'].title()} system(s) were surveyed before the release. "
+                                     f"Trial first: the survey fleets rescan {len(st['trial_bodies'])} planet(s) in "
+                                     f"{', '.join(trial)} ({url})", notify=True)
+            return [f"life rescan trial: {', '.join(trial)}"]
+        pend = await self.life_rescan_pending()
+        if st["phase"] == "trial":
+            if pend:
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(st["started"])).total_seconds() / 3600
+                if age > lr.STUCK_HOURS and not st.get("stuck_told"):
+                    st["stuck_told"] = now_iso()
+                    await self.db.kv_set(lr.KV, st)
+                    await self.log("survey", f"life rescan trial: {sum(len(v) for v in pend.values())} planet(s) in "
+                                             f"{', '.join(sorted(pend))} still not rescanned after {lr.STUCK_HOURS} h: "
+                                             "check the survey fleets' logs (the game may refuse to scan a planet "
+                                             f"twice) ({url})", "warning", notify=True)
+                return []
+            found = await self.life_found(st, set(st.get("trial_bodies") or []))
+            st["trial_found"], st["judged"] = found, now_iso()
+            if found:
+                st["phase"] = "run"
+                await self.db.kv_set(lr.KV, st)
+                await self.log("survey", f"life rescan trial found {st['species'].title()} on {', '.join(found)}: the "
+                                         f"survey fleets now rescan the rest of {st['region'].title()} ({url})", notify=True)
+                return ["life rescan: trial confirmed"]
+            st["phase"] = "stopped"
+            await self.db.kv_set(lr.KV, st)
+            await self.log("survey", f"life rescan trial: {len(st.get('trial_bodies') or [])} planet(s) rescanned, no new "
+                                     f"{st['species'].title()} found, so the rescan stopped. Run it for the whole region "
+                                     f"anyway on {url}", "warning", notify=True)
+            return ["life rescan: trial found nothing"]
+        if not pend:   # the run: nothing left
+            st["phase"], st["finished"] = "done", now_iso()
+            st["found"] = await self.life_found(st)
+            await self.db.kv_set(lr.KV, st)
+            await self.log("survey", f"life rescan of {st['region'].title()} finished: {len(st['found'])} new "
+                                     f"{st['species'].title()} world(s) found ({url})", notify=True)
+            return ["life rescan finished"]
+        return []
+
     async def relay_prints_paused(self) -> bool:
         from . import relayroll as rr
         return bool(rr.state(await self.db.kv_get(rr.KV, {}))["paused"])

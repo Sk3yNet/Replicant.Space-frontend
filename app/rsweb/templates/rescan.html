@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Life rescan{% endblock %}
+{% block content %}
+<h1>Life rescan <span class="muted small">{{ st.region | title }}, {{ st.species | title }}</span></h1>
+<p class="muted small">{{ st.why }}. Habitable-zone terrestrial and super earth planets surveyed before
+  {{ st.before | local }} are surveyed again by the survey fleets based in the region: a system with such planets counts
+  as not surveyed, and the fleet's drones fly to each planet and scan it. A trial of a few systems comes first; a new
+  find opens the whole region, none stops it.</p>
+<div class="card">
+  <div><b>{{ {'new': 'Waiting for a survey fleet in the region', 'trial': 'Trial', 'run': 'Running', 'done': 'Finished', 'stopped': 'Stopped'}[st.phase] or st.phase }}</b>{% if st.paused %} <span class="warn">paused</span>{% endif %}
+    <span class="muted small">{% if st.started %}since {{ st.started | local }}{% endif %}</span></div>
+  {% if st.trial %}<div class="small">Trial systems: {% for s in st.trial %}<a href="/systems/{{ s }}">{{ s }}</a>{{ ', ' if not loop.last }}{% endfor %}
+    ({{ (st.trial_bodies or []) | length }} planets){% if st.judged %}, judged {{ st.judged | local }}: {{ (st.trial_found or []) | join(', ') or 'nothing new' }}{% endif %}</div>{% endif %}
+  <div class="small">{{ left }} planet(s) in {{ pend | length }} system(s) left to rescan; {{ found | length }} new {{ st.species | title }} world(s) found{% if found %}: {{ found | join(', ') }}{% endif %}</div>
+  <form hx-post="/rescan" style="margin-top:8px">
+    {% if st.paused %}<button name="action" value="resume">Resume</button>{% elif st.phase in ('trial', 'run') %}<button class="ghost" name="action" value="pause">Pause</button>{% endif %}
+    {% if st.phase != 'run' %}<button class="ghost" name="action" value="run">Rescan the whole region now</button>{% endif %}
+  </form>
+</div>
+<div class="card"><h2>Left to rescan <span class="muted small">{{ pend | length }} systems</span></h2>
+  {% for s, bodies in pend[:300] %}<div class="small"><a href="/systems/{{ s }}">{{ s }}</a>: <span class="mono">{{ bodies | join(', ') }}</span></div>
+  {% else %}<p class="muted small">Nothing left.</p>{% endfor %}
+  {% if pend | length > 300 %}<p class="muted small">… and {{ pend | length - 300 }} more.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1320,6 +1320,26 @@ def explore_work_steps(fleet: dict, devices: list[dict], spot: str | None = None
     return steps, []
 
 
+def rescan_steps(fleet: dict, devices: list[dict], bodies: list[str]) -> tuple[list[dict], list[str]]:
+    """A survey fleet's work in a system with planets to survey again (liferescan.py): its deployed survey drones,
+    let go by any controller first, fly to each planet in turn and `scan` it. An AMI survey_system would skip them:
+    the game counts them as scanned. No deployed drone: no steps (the ordinary survey runs)."""
+    ms = [d for d in members(fleet, devices) if not is_carrier(d)]
+    drones = [d["device_code"] for d in ms if is_survey_drone(d) and kind(d) != "survey_controller"
+              and not d.get("stowed_in_device_code") and not d.get("attached_to_device_code")
+              and not str(d.get("status") or "").startswith("stowed")]
+    if not drones or not bodies:
+        return [], []
+    steps = release_from_others(ms, drones, "")
+    for i, b in enumerate(bodies):
+        c = drones[i % len(drones)]
+        steps.append(step(f"{c} → {b} (rescan)", f"/devices/{c}", {"command": "travel", "destination": b},
+                          wait=["travel.arrived"], match={"destination": b}))
+        steps.append(step(f"{c}: scan {b}", f"/devices/{c}", {"command": "scan"},
+                          wait=["scan.completed"], match={"scan_target": b}))
+    return steps, []
+
+
 def release_from_others(ms: list[dict], drones: list[str], own: str) -> list[dict]:
     """Steps that let go of `drones` still run by a controller other than `own`, so `own` can adopt them: the game
     won't adopt a device another controller runs (live 2026-11-12: Surveyor 6's 8 survey drones stayed under the old

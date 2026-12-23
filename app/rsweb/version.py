@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.627.0"
+VERSION = "1.628.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.628.0", "2026-12-23", "Life rescan for the Waiolani (Joe: game v4.2.0 revealed over a thousand of their communities across Gamma). Habitable-zone terrestrial and super earth planets in Gamma surveyed before the release count as not surveyed again: the survey fleets based in Gamma pick those systems, and their drones fly to each planet and scan it (an AMI survey would skip planets the game says are scanned). A trial of a few systems nearest the fleets comes first: a new Waiolani find opens the whole region, none stops it and says so. Systems › Life rescan shows the progress and the planets left, with Pause and Rescan the whole region now. Unverified live: whether the game lets a drone scan a planet twice."),
     ("1.627.0", "2026-12-23", "Saved game messages take about half the space (Joe: both). Each message was also stored as an unused raw copy; that copy is gone (old rows are cleared at the next daily clean-up). Salvage discovery notices, most of the volume, are removed from the search once they are 30 days old; every other message is kept."),
     ("1.626.0", "2026-12-23", "Bookmarks for systems and pages (Joe). The galaxy map's panel (the Galaxy info window on the desk, now called Bookmarks) opens on your bookmarks instead of the catalog summary and in-transit list; a picked star still shows its info there, and clicking empty space goes back to the bookmarks. Bookmark a system with ☆ bookmark in its info and a page with ☆ in its window bar (or the classic header); hover a bookmark to move, rename or remove it. Saved on the server (kv bookmarks)."),
     ("1.625.0", "2026-12-23", "Messages search finds today's older messages within minutes (Joe couldn't find one from this morning). The game lists messages oldest first only, and its latest 50 cover about an hour of salvage news, so the read-back started at the very first message and would have taken many hours to reach today. It now reads the last two days before the app's first saved message first, then carries on with the rest from the start, 2,000 messages a poll (was 500)."),
