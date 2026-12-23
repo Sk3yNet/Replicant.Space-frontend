@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.628.0"
+VERSION = "1.629.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.629.0", "2026-12-23", "Idle printers and duplicate component prints (Joe: many prints queued at FALQUORYX while printers stood idle). Factories at one spot now share a neighbor's kept prints whenever that neighbor can't hold them itself (its next print and one waiting); before, they shared only once its game queue was full, so ~600 prints kept for one FALQUORYX autofactory left 7 of 10 idle between feeds. Components printed for a contract or megastructure delivery (they keep its tag) now count as there at their factory: 175 compute cores for the EILAIWO-OBJ-1 delivery were invisible, so another ~20 were ordered every few minutes. Queued component prints beyond what the prints there need are dropped when the spares are already there, not only when they're on their way."),
     ("1.628.0", "2026-12-23", "Life rescan for the Waiolani (Joe: game v4.2.0 revealed over a thousand of their communities across Gamma). Habitable-zone terrestrial and super earth planets in Gamma surveyed before the release count as not surveyed again: the survey fleets based in Gamma pick those systems, and their drones fly to each planet and scan it (an AMI survey would skip planets the game says are scanned). A trial of a few systems nearest the fleets comes first: a new Waiolani find opens the whole region, none stops it and says so. Systems › Life rescan shows the progress and the planets left, with Pause and Rescan the whole region now. Unverified live: whether the game lets a drone scan a planet twice."),
     ("1.627.0", "2026-12-23", "Saved game messages take about half the space (Joe: both). Each message was also stored as an unused raw copy; that copy is gone (old rows are cleared at the next daily clean-up). Salvage discovery notices, most of the volume, are removed from the search once they are 30 days old; every other message is kept."),
     ("1.626.0", "2026-12-23", "Bookmarks for systems and pages (Joe). The galaxy map's panel (the Galaxy info window on the desk, now called Bookmarks) opens on your bookmarks instead of the catalog summary and in-transit list; a picked star still shows its info there, and clicking empty space goes back to the bookmarks. Bookmark a system with ☆ bookmark in its info and a page with ☆ in its window bar (or the classic header); hover a bookmark to move, rename or remove it. Saved on the server (kv bookmarks)."),

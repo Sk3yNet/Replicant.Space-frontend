@@ -294,13 +294,32 @@ def plan(real: list[dict], kept: list[dict], keep: int | None = None,
     return k, back, send
 
 
-def shared(kept: list[dict], code: str, waiting: dict[str, int], keep: int | None = None) -> list[dict]:
-    """What factory `code` may take of a spot's pooled orders (best first): its own, and a neighbor's only when that
-    neighbor's game queue is already full (`waiting` {factory: waiting prints in the game's queue}), so the order would
-    wait behind it. Before (live 2026-11-17), the first factories fed took everyone's orders: 10 matrices split over 5
-    autofactories by hand went 4/4/2/0/0."""
+def shared(kept: list[dict], code: str, waiting: dict[str, int], keep: int | None = None,
+           idle: set[str] | frozenset = frozenset()) -> list[dict]:
+    """What factory `code` may take of a spot's pooled orders (best first): its own, and of a neighbor's what that
+    neighbor can't hold now. A neighbor holds its current print (when `idle`, the print it starts next) and `keep`
+    waiting ones behind it (`waiting` {factory: waiting prints in the game's queue}), CHUNK units each: those orders stay
+    its own, so 10 matrices split over 5 autofactories by hand don't go 4/4/2/0/0 (live 2026-11-17). Before 1.629.0 a
+    neighbor's orders were shared only once its game queue was full, so whenever the factory that kept them was between
+    feeds the rest stood idle (live 2026-12-23: 20 orders, ~600 prints, kept for 04BB8FE4 at FALQUORYX-BELT-1 while 7
+    of its 10 autofactories had empty queues)."""
     keep = KEEP if keep is None else keep
-    return [o for o in kept if o.get("factory") == code or waiting.get(o.get("factory"), keep) >= keep]
+    room: dict[str, int] = {}
+    out = []
+    for o in kept:
+        f = o.get("factory")
+        if f == code:
+            out.append(o)
+            continue
+        if f not in room:
+            room[f] = max(0, keep + (1 if f in idle else 0) - waiting.get(f, keep)) * CHUNK
+        q = max(1, int((o.get("body") or {}).get("quantity") or 1))
+        if room[f] >= q:
+            room[f] -= q   # all of it fits the neighbor's own queue: it stays the neighbor's
+            continue
+        room[f] = 0
+        out.append(o)
+    return out
 
 
 def refused(refusals: dict, printer_type: str | None, print_type: str | None) -> bool:

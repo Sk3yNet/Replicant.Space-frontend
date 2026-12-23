@@ -586,3 +586,18 @@ def test_a_contracts_printer_is_no_destination_for_prints(client):  # noqa: F811
     out = feed(client)
     assert any("AF00C0DE can't print now" in x for x in out), out
     assert client.portal.call(client.app.state.api.vq.orders, "AF00C0DE") == [] and world.queues["AF00C0DE"] == []
+
+
+def test_idle_neighbors_share_a_factorys_long_kept_queue():
+    """Live 2026-12-23: 20 orders (~600 prints) kept for 04BB8FE4 at FALQUORYX-BELT-1, which had nothing waiting in the
+    game's queue between feeds, so its 7 idle neighbors were never given any. What the factory can hold itself (its
+    next print and KEEP waiting, CHUNK units each) stays its own; the rest is anyone's."""
+    from rsweb import vqueue as vqm
+    o = lambda seq, q, f="A": {"factory": f, "seq": seq, "prio": 3, "body": {"device_type": "x", "quantity": q}}  # noqa: E731
+    big = [o(1, 20), o(2, 4), o(3, 19)]
+    assert vqm.shared(big, "B", {"A": 0}, idle={"A"}) == big                # too much for A alone
+    small = [o(1, 2), o(2, 2), o(3, 2), o(4, 9)]
+    assert vqm.shared(small, "B", {"A": 0}, idle={"A"}) == [small[3]]      # A's next two chunks stay A's
+    assert vqm.shared(small, "B", {"A": 0}) == small[1:]                    # A printing: one waiting slot
+    assert vqm.shared(small, "B", {"A": 1}) == small                        # A's queue full
+    assert vqm.shared(small, "A", {"A": 0}, idle={"A"}) == small            # its own

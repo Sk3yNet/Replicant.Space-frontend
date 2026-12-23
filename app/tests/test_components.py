@@ -470,3 +470,28 @@ def test_one_ward_per_system_stays_on_and_isnt_spare():
     assert [d["device_code"] for d in unspare] == ["A1"]           # B2 is BBB's primary already
     assert [d["device_code"] for d in off] == ["B1", "B3"]
     assert wh.ward_tidy(devs, {"A1", "B3"}) == ([], [devs[1]])
+
+
+def test_contract_components_at_their_factory_count_as_there():
+    """Live 2026-12-23: compute cores printed for the EILAIWO-OBJ-1 delivery's processing arrays keep its contract tag,
+    so 175 of them idle at FALQUORYX-BELT-1 were neither free nor coming, and backfill ordered ~20 more every few
+    minutes (175 extra by 20:20). Contract goods that aren't components still don't count."""
+    from rsweb.loadouts import at_tag
+    bps = {"processing_array": {"device_type": "processing_array", "components": {"compute_core": 5}},
+           "compute_core": {"device_type": "compute_core"}}
+    loc = "FALQUORYX-BELT-1"
+    mega = "contract:mega:eilaiwo-obj-1"
+    af = {"device_code": "AF1", "device_type": "autofactory", "features": ["print"], "location": loc, "status": "idle",
+          "print_queue": [{"device_type": "processing_array", "quantity": 2,
+                           "tags": comp.component_tags([mega], loc, {"device_type": "x"})}]}
+    core = lambda c, tags: {"device_code": c, "device_type": "compute_core", "location": loc, "status": "idle", "tags": tags}  # noqa: E731
+    cores = [core(f"C{i}", [mega, "component", "to:falquoryx", at_tag(loc), "prio:3"]) for i in range(10)]
+    assert comp.free_here([af] + cores, {"location": loc}, "compute_core", {}) == 10
+    assert comp.backfill([af] + cores, bps) == []
+    assert comp.backfill([af] + cores[:7], bps)[0]["short"] == 3
+    goods = [core(f"G{i}", [mega, "to:eilaiwo", "at:eilaiwo-obj-1"]) for i in range(10)]
+    assert comp.free_here([af] + goods, {"location": loc}, "compute_core", {}) == 0
+    extra = {**af, "device_code": "AF2", "print_queue": [{"device_type": "compute_core", "quantity": 5,
+                                                          "tags": ["component", "to:falquoryx", at_tag(loc), "prio:3"]}]}
+    (g,) = comp.surplus([af, extra] + cores, bps, {})
+    assert g["excess"] == 5 and g["here"] == 10 and not g["pins"]

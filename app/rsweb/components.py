@@ -89,7 +89,7 @@ def claimable(devices: list[dict]) -> list[tuple[dict, list[str]]]:
     """Devices at a factory waiting for components of their type that aren't tagged as its components yet:
     [(device, tags)], at most what the factory still needs."""
     from . import printqueue as pq
-    from .loadouts import for_contract, is_component, pinned_at
+    from .loadouts import is_component
     out = []
     for f in devices:
         wf = (f.get("waiting_for") or {}).get("components") or {}
@@ -99,10 +99,7 @@ def claimable(devices: list[dict]) -> list[tuple[dict, list[str]]]:
         for t, x in sorted(wf.items()):
             if not isinstance(x, dict):
                 continue
-            here = [d for d in devices if d.get("device_type") == t and d.get("location") == f["location"]
-                    and not d.get("stowed_in_device_code") and not str(d.get("status") or "").startswith(("stowed", "compact"))
-                    and not any(str(g).startswith("fleet:") for g in d.get("tags") or []) and not for_contract(d)
-                    and pinned_at(d) in (None, f["location"])]
+            here = [d for d in devices if d.get("device_type") == t and usable_at(d, f["location"])]
             mine = sum(1 for d in here if is_component(d))
             for d in sorted((d for d in here if not is_component(d)), key=lambda d: d.get("device_code") or "")[
                     :max(0, int(x.get("need") or 0) - mine)]:
@@ -255,18 +252,29 @@ async def _note(db: Any, text: str) -> None:
     await db.kv_set("automation_log", entries[-MAX_LOG:])
 
 
+def usable_at(d: dict, loc: str | None) -> bool:
+    """A device deployed at `loc` that a print there may use up. Fleet members, contract goods and other places' pins
+    working there aren't (snapshot 2026-11-01 20:41: the fleet drones mining at SOLARES-BELT-1 counted, so 10 rigs each
+    were queued there without a drone). A component pinned there is, whatever contract its parent print serves: it
+    keeps that print's contract tag (component_tags), and before 1.629.0 that hid it, so 175 compute cores printed for
+    the EILAIWO-OBJ-1 delivery sat idle at FALQUORYX-BELT-1 while backfill ordered ~20 more every few minutes (live
+    2026-12-23). The game uses whatever is deployed there anyway."""
+    from .loadouts import for_contract, is_component, pinned_at
+    if not loc or d.get("location") != loc or d.get("stowed_in_device_code") \
+            or str(d.get("status") or "").startswith(("stowed", "compact")):
+        return False
+    pin = pinned_at(d)
+    if is_component(d) and pin == loc:
+        return True
+    return not any(str(g).startswith("fleet:") for g in d.get("tags") or []) and not for_contract(d) and pin in (None, loc)
+
+
 def free_here(devices: list[dict], fac: dict, device_type: str, bps: dict[str, dict]) -> int:
     """Components of a type the factory can use for a new print: deployed at its location, plus the ones its queue is
     printing, minus what the prints already in its queue will use up."""
     from . import printqueue as pq
-    from .loadouts import for_contract, pinned_at
     loc = fac.get("location")
-    # fleet members, contract devices and other places' pins working there aren't free (snapshot 2026-11-01 20:41: the
-    # fleet drones mining at SOLARES-BELT-1 counted, so 10 rigs each were queued there without a drone)
-    n = sum(1 for d in devices if d.get("device_type") == device_type and d.get("location") == loc
-            and not d.get("stowed_in_device_code") and not str(d.get("status") or "").startswith(("stowed", "compact"))
-            and not any(str(g).startswith("fleet:") for g in d.get("tags") or []) and not for_contract(d)
-            and pinned_at(d) in (None, loc))
+    n = sum(1 for d in devices if d.get("device_type") == device_type and usable_at(d, loc))
     queued = list(pq.items(fac)) if pq.has_queue(fac) else []
     if isinstance(fac.get("printing"), dict):
         queued.append(fac["printing"])
@@ -398,9 +406,7 @@ def surplus(devices: list[dict], bps: dict[str, dict], pos: dict | None = None) 
             started[(loc, pr.get("device_type"))] = started.get((loc, pr.get("device_type")), 0) + 1
     out = []
     for (loc, t), n in sorted(need.items()):
-        here = [d for d in devices if d.get("device_type") == t and d.get("location") == loc
-                and not d.get("stowed_in_device_code") and not any(str(g).startswith("fleet:") for g in d.get("tags") or [])
-                and pinned_at(d) in (None, loc)]
+        here = [d for d in devices if d.get("device_type") == t and usable_at(d, loc)]
         pins = [d for d in devices if d.get("device_type") == t and is_component(d) and pinned_at(d) == loc
                 and (d.get("location") != loc or d.get("stowed_in_device_code"))]
         ps = prints.get((loc, t), [])
@@ -410,7 +416,7 @@ def surplus(devices: list[dict], bps: dict[str, dict], pos: dict | None = None) 
             continue
         home = star_of(loc)
         pins.sort(key=lambda d: (-min(_dist(star_of(d.get("location") or ""), home, pos or {}), 1e8), d.get("device_code") or ""))
-        out.append({"location": loc, "type": t, "excess": total - n, "prints": ps[::-1], "pins": pins})
+        out.append({"location": loc, "type": t, "excess": total - n, "prints": ps[::-1], "pins": pins, "here": len(here)})
     return out
 
 

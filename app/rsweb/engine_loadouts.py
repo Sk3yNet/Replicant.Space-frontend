@@ -240,15 +240,15 @@ class LoadoutMixin:
             left = g["excess"]   # pins are never released here: Joe pins spares by hand too (2026-11-13)
             for f, it in g["prints"]:   # spares beat prints: a print not started yet comes off first
                 q = max(1, int(it.get("quantity") or 1))
-                if q > left or not g["pins"]:
-                    continue
+                if q > left or not (g["pins"] or g.get("here")):
+                    continue   # (1.629.0: also when the cover is already there, live 2026-12-23: 175 cores queued over 175 idle)
                 body = ({"command": "dequeue_print", "order": it["extra"]["order"]} if it["extra"].get("virtual")
                         else {"command": "dequeue_print", "index": it["api_index"]})
                 ok, _, _ = await self.send("POST", f"/devices/{f['device_code']}", body,
-                                           f"components: {g['type']} print for {g['location']} dropped (spares are on their way)")
+                                           f"components: {g['type']} print for {g['location']} dropped (" + ("spares are on their way)" if g["pins"] else "spares are there)"))
                 if ok:
                     left -= q
-                    out.append(f"{g['location']}: a queued {g['type'].replace('_', ' ')} print dropped, spares are on their way")
+                    out.append(f"{g['location']}: a queued {g['type'].replace('_', ' ')} print dropped, spares are " + ("on their way" if g["pins"] else "there"))
                     await self.log("components", out[-1])
         if getattr(self.api, "vq", None) is not None:   # every queued print's components, not just the first one's
             from .shapes import normalize_blueprints
@@ -407,13 +407,14 @@ class LoadoutMixin:
         # prints behind the current one: a print waiting for resources is the game queue's first item (the current one)
         in_game = {d["device_code"]: max(0, sum(1 for x in pq.items(d) if not x["extra"].get("virtual")) - vqm.head_waits(d))
                    for d in devs if d.get("device_code") in printers}
+        idle = {d["device_code"] for d in devs if d.get("device_code") in printers and vqm.idle_printer(d)}
         for d in devs:
             code = d.get("device_code")
             if not code or code not in printers or code in off or not d.get("location") or now - fed.get(code, -1e9) < 150:
                 continue
             if vqm.queueless(d):
                 kept = vqm.shared(vqm.takeable(await vq.orders(codes=group.get(lom.queue_pool(d)) or [code]),
-                                               refusals, d.get("device_type")), code, in_game, keep=1)
+                                               refusals, d.get("device_type")), code, in_game, keep=1, idle=idle)
                 line = await self.vq_feed_one(vq, code, d, kept, refusals, [by_code[c] for c in group.get(lom.queue_pool(d)) or []]) \
                     if kept else None
                 fed[code] = now
@@ -423,7 +424,7 @@ class LoadoutMixin:
                     await self.log("print queue", line, "info")
                 continue
             kept = vqm.shared(vqm.takeable(await vq.orders(codes=group.get(lom.queue_pool(d)) or [code]),
-                                           refusals, d.get("device_type")), code, in_game)
+                                           refusals, d.get("device_type")), code, in_game, idle=idle)
             real = [x for x in pq.items(d) if not x["extra"].get("virtual")]
             k, back, send = vqm.plan(real, kept, keep=vqm.KEEP + vqm.head_waits(d),
                                      prios=vqm.real_prios(await vq.state(), code, real))
