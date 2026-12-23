@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # the release job moves the deploy branch
   packages: write
 
 jobs:
@@ -44,3 +44,22 @@ jobs:
             ghcr.io/sk3ynet/${{ matrix.name }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # Portainer deploys the `deploy` branch, which moves here only once both images are in GHCR. Following `main`
+  # directly raced the build: a Git poll could land between the push and the finished image and redeploy the old
+  # one, with nothing to deploy again until the next push (1.624.0 on 2026-12-23).
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    concurrency: deploy-branch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the deploy branch to this commit
+        run: |
+          # never move it backward: an older run finishing late leaves a newer deploy in place
+          if git fetch -q origin deploy 2>/dev/null && ! git merge-base --is-ancestor FETCH_HEAD "$GITHUB_SHA"; then
+            echo "deploy is already past $GITHUB_SHA"; exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/deploy"

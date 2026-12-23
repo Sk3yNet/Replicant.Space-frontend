@@ -2,7 +2,8 @@
 
 Self-hosted web client and automation engine for the game Replicant Space (FastAPI + htmx + Jinja2, aiosqlite kv store).
 Code is in `app/rsweb`, tests in `app/tests`, docs in `README.md` and `API_REFERENCE.md`. The owner deploys with
-Portainer, which follows `main`: **a push to `main` is a deploy.**
+Portainer: **a push to `main` is a deploy.** GitHub Actions builds the images and only then moves the `deploy` branch,
+which Portainer follows (since 1.624.1, so a Git poll never redeploys before the new image is ready).
 
 ## Standing rules from the owner
 

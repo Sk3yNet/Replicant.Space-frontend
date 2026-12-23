@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.624.0"
+VERSION = "1.624.1"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.624.1", "2026-12-23", "Deploys no longer miss a new version (Joe: 1.624.0 wasn't deployed). Portainer polled main 8 seconds before the new image finished building, redeployed the old image, and saw nothing new after that. The build now moves a deploy branch once the images are published, and Portainer follows that branch instead of main."),
     ("1.624.0", "2026-12-23", "Messages: a search box over the game messages (Joe asked). Every game message the app reads is now saved, and the whole older message list is read in once from the game, 500 a poll (every 5 minutes) until it reaches the first one. The search matches title, text and type; every word must match, newest first, up to 100 shown. Unverified live that the game's message list pages oldest first by cursor."),
     ("1.623.0", "2026-12-23", "Game v4.2.0 (Gamma Expedition) and fewer engine stalls (Joe: build both). Survey drone variants such as the new signal loom work wherever survey drones do (belt searches, survey fleets, belt counts, outposts): the app knows them by their features, not only the type name. The terraformer steers the new harmonic dampener on worlds whose tectonic is too high (tectonic −0.5, pressure −0.02), and the Terraforming console lists it. Just-printed devices that are not on the device list yet are now read by their code instead of re-reading the whole device list (about 3,100 devices) under the engine lock, which was behind most of the 10-minute stalls. The last 6 stall dumps are kept in memory for the Claude connector's performance tool."),
     ("1.622.0", "2026-12-22", "A restart no longer holds every pass behind the life tables (Joe: do that). After a restart the disk is cold, and the first tick after 1.619.0 waited 15+ minutes on one read of the scanned life worlds. Those tables now load in the background; until they are in, contracts, contract supply and civilization beacons sit out and dispatch plans no contract trips, while mining, logistics and evacuations run at once. A pass never works from a half-read table, and no beacon is taken for other jobs until the civilization places are known."),

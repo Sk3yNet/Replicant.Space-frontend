@@ -194,7 +194,7 @@ Rules run in the app container, so they keep going with the browser closed. The 
 
 ### 3. Deploy in Portainer
 1. Push this folder to a Git repo (a private GitHub repo is fine). No secrets live in it.
-2. In Portainer: **Stacks ▸ Add stack ▸ Repository**. Enter the repo URL (plus credentials if it's private), and use compose path `docker-compose.yml`. That's the multi-user stack; with only your own address in `ALLOWED_EMAIL` it serves just you. For the original single-user stack, use `docker-compose.single.yml`.
+2. In Portainer: **Stacks ▸ Add stack ▸ Repository**. Enter the repo URL (plus credentials if it's private), use the reference `refs/heads/deploy` and compose path `docker-compose.yml`. That's the multi-user stack; with only your own address in `ALLOWED_EMAIL` it serves just you. For the original single-user stack, use `docker-compose.single.yml`.
 3. Under **Environment variables**, add every variable from `.env.example`:
 
    | Variable | Value |
@@ -210,7 +210,7 @@ Rules run in the app container, so they keep going with the browser closed. The 
 4. **Deploy the stack.** Portainer pulls the `app` and `nginx` images from GHCR, where GitHub Actions (`.github/workflows/images.yml`) publishes them on every push. If the packages are private, add **Registries ▸ Add registry ▸ Custom registry** first: `ghcr.io`, your GitHub username and a classic token with only `read:packages`.
 5. Open `https://<PUBLIC_HOST>`, sign in with Google, and the dashboard fills in within a minute.
 
-**Updating:** push to `main`; Actions publishes new images in a few minutes. With GitOps polling on, Portainer pulls them on its next poll (`pull_policy: always`); otherwise open the stack and choose **Pull and redeploy**. The SQLite volume `rsweb-data` survives redeploys.
+**Updating:** push to `main`; Actions publishes new images in a few minutes and then moves the `deploy` branch to that commit. With GitOps polling on, Portainer pulls them on its next poll of `deploy`, so it never redeploys before the image is ready (`pull_policy: always`); otherwise open the stack and choose **Pull and redeploy**. The SQLite volume `rsweb-data` survives redeploys.
 
 **Rotating the game token:** use account recovery on replicant.space, paste the new token into the stack's `RS_API_TOKEN`, and choose **Update the stack**.
 
