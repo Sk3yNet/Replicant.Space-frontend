@@ -105,6 +105,29 @@ async def messages(request: Request, user: str = Depends(current_user)):
                       relay=bobnet_relay(st["devices"]))
 
 
+MESSAGE_SEARCH_LIMIT = 100
+
+
+@router.get("/messages/search", response_class=HTMLResponse)
+async def messages_search(request: Request, q: str = "", user: str = Depends(current_user)):
+    """Search every saved game message (game_messages: what the app has read, plus the one-time read-back of older
+    ones) by title, text, type and category. Every word must match; newest first. Empty q: nothing (the list shows)."""
+    words = q.split()
+    if not words:
+        return HTMLResponse("")
+    db = request.app.state.db
+    where = " AND ".join(["(coalesce(title,'') || ' ' || coalesce(body,'') || ' ' || coalesce(message_type,'') || ' ' "
+                          "|| coalesce(category,'')) LIKE ? ESCAPE '\\'"] * len(words))
+    args = ["%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for w in words]
+    total = (await db.fetchone(f"SELECT count(*) AS n FROM game_messages WHERE {where}", args))["n"]
+    rows = await db.fetchall(f"SELECT id, message_type, category, title, body, created_at FROM game_messages "
+                             f"WHERE {where} ORDER BY created_at DESC LIMIT {MESSAGE_SEARCH_LIMIT}", args)
+    saved = (await db.fetchone("SELECT count(*) AS n FROM game_messages"))["n"]
+    back = await db.kv_get("messages_backfill", {}) or {}
+    return partial(request, "partials/message_search.html", rows=rows, total=total, saved=saved, words=words,
+                   backfill_done=bool(back.get("done")), limit=MESSAGE_SEARCH_LIMIT)
+
+
 @router.get("/bobnet/older", response_class=HTMLResponse)
 async def bobnet_older(request: Request, before: int | None = None, q: str = "", user: str = Depends(current_user)):
     """A page of saved BobNet messages (the app keeps every one it has received) as feed rows: the next one older

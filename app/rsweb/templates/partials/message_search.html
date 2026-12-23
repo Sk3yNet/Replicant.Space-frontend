@@ -1,0 +1,10 @@
+<div data-live-hold>{# results stay put: no live redraw of the card while a search is shown #}
+<p class="small muted" style="margin:4px 0">{% if total %}{{ total }} match{{ 'es' if total != 1 }}{% if total > limit %}, newest {{ limit }} shown{% endif %}{% else %}No match{% endif %} among {{ saved }} saved game messages{% if not backfill_done %} (older ones are still being read in from the game){% endif %}.</p>
+{% for m in rows %}
+  <div class="msg" style="border-bottom:1px solid var(--line);padding:8px 0">
+    <div class="row between"><strong>{{ m.title or m.message_type or 'message' }}</strong>
+      <span class="small muted">{% if m.message_type %}{{ m.message_type }} · {% endif %}{{ m.created_at | local }}</span></div>
+    <div style="white-space:pre-wrap">{{ m.body }}</div>
+  </div>
+{% endfor %}
+</div>

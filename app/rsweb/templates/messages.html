@@ -23,6 +23,10 @@
       <label style="text-transform:none"><input type="checkbox" name="civ" value="1"{% if auto_read.civ %} checked{% endif %}> civilizations' requests for help</label>
       <label style="text-transform:none" title="every game message that doesn't name one of your replicants"><input type="checkbox" name="all" value="1"{% if auto_read.all %} checked{% endif %}> everything else (not naming your replicants)</label>
     </form>
+    <input type="search" name="q" placeholder="Search all saved game messages (title, text, type)" style="width:100%;margin:4px 0"
+           hx-get="/messages/search" hx-trigger="input changed delay:400ms, search" hx-target="#msg-search">
+    <div id="msg-search"></div>
+    <style>#msg-search:not(:empty) + #msg-list { display: none }</style>
     <div id="msg-list">
     {% for m in msgs %}
       {% if loop.index0 and not m.unread and loop.previtem.unread %}<div class="msg small muted" style="padding:10px 0 2px;text-transform:uppercase;letter-spacing:.05em">Read</div>{% endif %}

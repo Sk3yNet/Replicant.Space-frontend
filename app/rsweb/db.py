@@ -161,6 +161,19 @@ CREATE TABLE IF NOT EXISTS systems (
     updated_at TEXT NOT NULL
 );
 
+-- Every game message (GET /messages) the app has read, for the Messages page search: the game's list is read 50 at a
+-- time, so the page alone shows only the latest ones. Older ones are read in once, oldest first (ingest.backfill_messages).
+CREATE TABLE IF NOT EXISTS game_messages (
+    id TEXT PRIMARY KEY,
+    message_type TEXT,
+    category TEXT,
+    title TEXT,
+    body TEXT,
+    created_at TEXT,
+    payload TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_game_messages_created ON game_messages(created_at);
+
 -- Every command issued through the UI.
 CREATE TABLE IF NOT EXISTS actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

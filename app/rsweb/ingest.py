@@ -175,6 +175,9 @@ async def auto_read_notices(db, now: datetime | None = None) -> int:
     return int(getattr(cur, "rowcount", 0) or 0)
 
 
+MESSAGE_BACKFILL_PAGES = 5   # pages of 100 older game messages read per messages poll (every 5 min) until all are in
+
+
 def message_id(m: dict):
     return m.get("id") if m.get("id") is not None else m.get("message_id")
 
@@ -300,7 +303,7 @@ class Worker:
             asyncio.create_task(self._poll_loop("account", self.s.poll_account, self.sync_account), name="p-account"),
             asyncio.create_task(self._poll_loop("devices", self.s.poll_devices, self.sync_devices), name="p-devices"),
             asyncio.create_task(self._poll_loop("inventory", self.s.poll_inventory, self.sync_inventory), name="p-inv"),
-            asyncio.create_task(self._poll_loop("messages", self.s.poll_messages, self.sync_messages), name="p-msg"),
+            asyncio.create_task(self._poll_loop("messages", self.s.poll_messages, self.poll_messages), name="p-msg"),
             asyncio.create_task(self._poll_loop("blueprints", self.s.poll_blueprints, self.sync_blueprints), name="p-bp"),
             asyncio.create_task(self._poll_loop("catalogue", self.s.poll_catalogue, self.sync_catalogue), name="p-cat"),
             asyncio.create_task(self._poll_loop("traffic", self.traffic_interval, self.automations.sync_traffic), name="p-traffic"),
@@ -1409,6 +1412,55 @@ class Worker:
             except ApiError as e:
                 log.warning("marking messages read failed: %s", e.message)
         await self.db.kv_set("messages", msgs)
+        await self.archive_messages(msgs)
+
+    async def poll_messages(self) -> None:
+        await self.sync_messages()
+        await self.backfill_messages()
+
+    async def archive_messages(self, msgs: list) -> int:
+        """Save game messages to the game_messages table (searched on the Messages page); returns how many rows."""
+        rows = []
+        for m in msgs:
+            if not isinstance(m, dict) or message_id(m) is None:
+                continue
+            rows.append((str(message_id(m)), m.get("message_type"), m.get("category"),
+                         m.get("title"), m.get("body") or m.get("text") or m.get("message"),
+                         m.get("created_at") or m.get("sent_at"), json.dumps(m, separators=(",", ":"))))
+        if rows:
+            await self.db.executemany(
+                "INSERT INTO game_messages(id, message_type, category, title, body, created_at, payload) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET message_type=excluded.message_type, "
+                "category=excluded.category, title=excluded.title, body=excluded.body, "
+                "created_at=excluded.created_at, payload=excluded.payload", rows)
+        return len(rows)
+
+    async def backfill_messages(self) -> None:
+        """Read the game's whole message list once, oldest first (cursor paging, 100 a page), a few pages each poll,
+        so the Messages search covers messages from before the app saved them. Done once next_cursor runs out;
+        kv messages_backfill keeps the place across restarts."""
+        st = await self.db.kv_get("messages_backfill", {}) or {}
+        if st.get("done"):
+            return
+        cursor = st.get("cursor")
+        for _ in range(MESSAGE_BACKFILL_PAGES):
+            params = {"limit": 100}
+            if cursor is not None:
+                params["cursor"] = cursor
+            try:
+                body = await self.api.get("/messages", background=True, **params) or {}
+            except ApiError as e:
+                log.warning("reading older game messages failed: %s", e.message)
+                break
+            got = [m for m in body.get("messages") or [] if isinstance(m, dict)]
+            st["saved"] = int(st.get("saved") or 0) + await self.archive_messages(got)
+            nxt = body.get("next_cursor")
+            if nxt is None or nxt == cursor or not got:
+                st.update(done=True, at=now_iso())
+                log.info("game messages read back to the first: %s saved", st["saved"])
+                break
+            cursor = st["cursor"] = nxt
+        await self.db.kv_set("messages_backfill", st)
 
     async def on_prospect(self, ev: dict) -> None:
         """An observatory's prospect finished: put the stars it found on the map (merged like census stars) and re-read
