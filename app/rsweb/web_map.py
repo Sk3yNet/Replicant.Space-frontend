@@ -317,6 +317,29 @@ async def map_markers_save(request: Request, user: str = Depends(current_user)):
     return JSONResponse({"shapes": list(mapmarks.SHAPES), "markers": markers, "msg": msg})
 
 
+@router.get("/api/bookmarks.json")
+async def bookmarks_list(request: Request, user: str = Depends(current_user)):
+    from . import bookmarks
+    return JSONResponse({"items": bookmarks.normalize(await request.app.state.db.kv_get(bookmarks.KV))})
+
+
+@router.post("/api/bookmarks")
+async def bookmarks_save(request: Request, user: str = Depends(current_user)):
+    """Bookmarked systems and pages: {"add": {kind, ref, label}}, {"remove": {kind, ref}}, {"rename": {kind, ref,
+    label}} or {"move": {kind, ref}, "by": -1|1}."""
+    from . import bookmarks
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "expected a JSON object"}, status_code=400)
+    db = request.app.state.db
+    items, msg = bookmarks.apply(bookmarks.normalize(await db.kv_get(bookmarks.KV)), body)
+    await db.kv_set(bookmarks.KV, {"items": items})
+    return JSONResponse({"items": items, "msg": msg})
+
+
 MAP_FRESH = {"overlay": 20.0, "core": 120.0, "all": 60.0, "deals": 120.0}   # seconds a map answer is served again before a rebuild
 
 

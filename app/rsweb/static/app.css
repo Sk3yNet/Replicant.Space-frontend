@@ -133,6 +133,17 @@ svg.system .marker:hover circle { stroke: #fff; }
 #map-marks .mark-list { max-height: 9em; overflow-y: auto; font-size: 12px; }
 #map-marks .mark-list span.go { cursor: pointer; text-decoration: underline dotted; }
 #map-marks .mark-list button { padding: 0 5px; margin-left: 4px; }
+/* bookmarks (map panel, 1.626.0): systems and pages, tools on hover */
+[data-bookmarks] .bm-group { margin: 2px 0 6px; }
+[data-bookmarks] .bm-list { list-style: none; margin: 2px 0 0; padding: 0; max-height: 16em; overflow-y: auto; font-size: 13px; }
+[data-bookmarks] .bm-list li { display: flex; align-items: center; gap: 4px; padding: 1px 0; }
+[data-bookmarks] .bm-list li a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-bookmarks] .bm-tools { visibility: hidden; white-space: nowrap; }
+[data-bookmarks] li:hover .bm-tools, [data-bookmarks] li:focus-within .bm-tools { visibility: visible; }
+[data-bookmarks] .bm-tools button { padding: 0 4px; font-size: 11px; }
+[data-bookmarks] .bm-edit { flex: 1; font-size: 12px; padding: 1px 4px; }
+#map-bookmarks:not(:empty) + #map-info { border-top: 1px solid rgba(255,255,255,.08); margin-top: 4px; padding-top: 4px; }
+.bm-star.on, .dw-bm.on { color: #ffd54f; }
 #map-tools { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; flex-wrap: wrap; max-width: 60%; }
 #map-tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); padding: 3px 8px; border-radius: 6px; font-size: 12px; display: none; }
 .legend { position: absolute; bottom: 10px; left: 10px; font-size: 12px; color: var(--muted); background: rgba(11,15,23,.8); padding: 6px 10px; border-radius: 6px; }

@@ -177,6 +177,11 @@ your relays / wards / beacons / devices, fleet homes, trade posts); the rest dro
 approved shop trade (two arrows, upper left), colored by the worst state there: red held (the shop said it's closed),
 amber waiting (the last logistics pass couldn't serve it, with its reason), blue on its way, green approved, gray not
 approved. The star's info lists each one. *Only systems with › contract or trade* keeps just those systems.
+**Bookmarks**: the map's panel (a window called Bookmarks on the desk) lists bookmarked systems and pages. Press ☆
+bookmark in a picked star's info, or ☆ in any page's title bar (the classic header has one too); hover a bookmark to
+move it up, rename it or remove it. A system bookmark flies to its star and shows its info; clicking empty space goes
+back to the bookmarks. They're kept on the server, so every browser sees the same list.
+
 *markers* marks a pasted list of systems: for now (green rings, gone on reload) or saved on the server with a shape,
 color and note; either kind shows at any distance and wins the hover.
 

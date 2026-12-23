@@ -301,3 +301,89 @@ document.addEventListener("htmx:afterSettle", () => fixDatalists());
     });
   });
 })();
+
+// Bookmarks (Joe 2026-12-23): systems and pages kept on the server (/api/bookmarks.json). The galaxy map's Bookmarks
+// panel lists them ([data-bookmarks]); a ☆ in each window bar, or in the classic header, bookmarks the page shown
+// ([data-bm-page]); a picked star's details have one for its system ([data-bm-system]).
+(() => {
+  let items = null, loading = null;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const has = (kind, ref) => !!(items || []).find(b => b.kind === kind && b.ref === ref);
+  function set(list) { items = list; render(); document.dispatchEvent(new CustomEvent("bookmarks:changed", { detail: items })); }
+  function load() {
+    return loading = loading || fetch("/api/bookmarks.json", { credentials: "same-origin" })
+      .then(r => r.ok ? r.json() : { items: [] }).then(d => set(d.items || [])).catch(() => {});
+  }
+  async function post(body) {
+    try {
+      const r = await fetch("/api/bookmarks", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "HX-Request": "true" }, body: JSON.stringify(body) });
+      if (r.ok) set((await r.json()).items || []);
+    } catch (e) { /* offline: the list stays as it was */ }
+  }
+  function pageOf(btn) {
+    const w = btn.closest(".desk-win");
+    if (w) return { ref: w.dataset.url || "", label: (w.querySelector(".dw-title") || {}).textContent || "" };
+    return { ref: location.pathname + location.search, label: document.title.replace(/\s·\sReplicant Space$/, "") };
+  }
+  const tools = b => `<span class="bm-tools"><button type="button" class="ghost" data-bm-move="-1" title="Move up">↑</button>` +
+    `<button type="button" class="ghost" data-bm-rename title="Rename">✎</button><button type="button" class="ghost" data-bm-del title="Remove">✕</button></span>`;
+  const row = b => `<li data-kind="${esc(b.kind)}" data-ref="${esc(b.ref)}">` +
+    (b.kind === "system" ? `<a href="/systems/${encodeURIComponent(b.ref)}" data-star="${esc(b.ref)}">${esc(b.label)}</a>`
+                         : `<a href="${esc(b.ref)}">${esc(b.label)}</a>`) + tools(b) + "</li>";
+  function listHtml() {
+    if (!items) return `<p class="muted small">Loading bookmarks…</p>`;
+    const sys = items.filter(b => b.kind === "system"), pg = items.filter(b => b.kind === "page");
+    if (!sys.length && !pg.length) return `<p class="muted small">No bookmarks yet. Pick a star and press ☆ bookmark, or press ☆ in a page's title bar.</p>`;
+    return (sys.length ? `<div class="bm-group"><b class="small muted">Systems</b><ul class="bm-list">${sys.map(row).join("")}</ul></div>` : "") +
+           (pg.length ? `<div class="bm-group"><b class="small muted">Pages</b><ul class="bm-list">${pg.map(row).join("")}</ul></div>` : "");
+  }
+  function render() {
+    if (items === null) return;
+    document.querySelectorAll("[data-bm-page]").forEach(b => {
+      const p = pageOf(b), on = has("page", p.ref);
+      b.hidden = !p.ref || /^\/map(\?|$)/.test(p.ref) || p.ref === "/";
+      b.textContent = on ? "★" : "☆";
+      b.title = on ? "Bookmarked: click to remove" : "Bookmark this page";
+      b.classList.toggle("on", on);
+    });
+    document.querySelectorAll("[data-bm-system]").forEach(b => {
+      const on = has("system", b.dataset.bmSystem);
+      b.textContent = on ? "★ bookmarked" : "☆ bookmark";
+      b.title = on ? "Click to remove the bookmark" : "Add this system to your bookmarks";
+    });
+    document.querySelectorAll("[data-bookmarks]").forEach(el => { if (!el.querySelector("input")) el.innerHTML = listHtml(); });
+  }
+  window.bookmarksRender = render;
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest("[data-bm-page], [data-bm-system], [data-bm-move], [data-bm-del], [data-bm-rename]");
+    if (!t) return;
+    e.preventDefault();
+    if (t.hasAttribute("data-bm-page")) {
+      const p = pageOf(t);
+      if (p.ref) post(has("page", p.ref) ? { remove: { kind: "page", ref: p.ref } } : { add: { kind: "page", ref: p.ref, label: p.label } });
+      return;
+    }
+    if (t.dataset.bmSystem) {
+      const ref = t.dataset.bmSystem;
+      post(has("system", ref) ? { remove: { kind: "system", ref } } : { add: { kind: "system", ref, label: t.dataset.label || ref } });
+      return;
+    }
+    const li = t.closest("li[data-ref]"); if (!li) return;
+    const it = { kind: li.dataset.kind, ref: li.dataset.ref };
+    if (t.hasAttribute("data-bm-del")) post({ remove: it });
+    else if (t.dataset.bmMove) post({ move: it, by: +t.dataset.bmMove });
+    else if (t.hasAttribute("data-bm-rename")) {   // the label turns into a box: Enter saves, Escape or leaving it cancels
+      const a = li.querySelector("a"), inp = document.createElement("input");
+      inp.value = a.textContent; inp.maxLength = 80; inp.className = "bm-edit";
+      a.replaceWith(inp); inp.focus(); inp.select();
+      const done = save => { if (inp.dataset.done) return; inp.dataset.done = "1"; inp.remove();
+        if (save && inp.value.trim()) post({ rename: Object.assign(it, { label: inp.value }) }); else render(); };
+      inp.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); done(true); } else if (ev.key === "Escape") done(false); });
+      inp.addEventListener("blur", () => done(false));
+    }
+  });
+  document.addEventListener("win:loaded", render);
+  window.addEventListener("popstate", () => setTimeout(render, 0));
+  document.addEventListener("DOMContentLoaded", () => { if (document.querySelector("[data-bm-page], [data-bookmarks]")) load(); });
+})();

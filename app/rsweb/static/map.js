@@ -1138,14 +1138,17 @@ function dealRows(s, kind, head, href) {
     ` · <b>${esc(DEAL_WORD[x.state] || x.state)}</b>${x.why ? `<br><span class="muted">${esc(x.why)}</span>` : ""}`).join("<br>")}` +
     ` <a class="small" href="${href}">→</a></dd>`;
 }
+// the selected star's bookmark toggle (app.js keeps the list and sets its words)
+const bmButton = s => `<button type="button" class="small ghost" data-bm-system="${esc(s.designation)}" data-label="${esc(s.name ? `${s.designation} (${s.name})` : s.designation)}">☆ bookmark</button>`;
 function show(s) {
   const from = repStar();
   const dist = from ? pos(from).distanceTo(pos(s)).toFixed(2) : null;
   const rep = fromSel?.value;
   lineGroup.clear();   // no line on a left-click: lines are the right-click measuring tool's
+  selecting(true);
   openInfo();
   info.innerHTML = `
-    <div class="row between"><h2>${esc(s.designation)}</h2><a class="small" href="/systems/${esc(s.designation)}">open system →</a></div>
+    <div class="row between"><h2>${esc(s.designation)}</h2><span>${bmButton(s)} <a class="small" href="/systems/${esc(s.designation)}">open system →</a></span></div>
     ${s.name ? `<div>${esc(s.name)}</div>` : ""}
     <dl class="kv small">
       <dt>Spectral</dt><dd>${esc(s.spectral_type || "?")} · ${esc(s.color || "")}</dd>
@@ -1173,6 +1176,7 @@ function show(s) {
       <button class="small" hx-post="/replicants/${encodeURIComponent(rep)}/travel" hx-vals='${esc(JSON.stringify({ destination: s.designation, dry_run: "1" }))}' hx-target="#route-out">preview route</button>
     </div><div id="route-out"></div>` : ""}`;
   if (window.htmx) htmx.process(info);
+  window.bookmarksRender?.();
 }
 
 // Markers (Joe 2026-11-20): systems marked for now (pasted on the markers panel, gone on reload) and saved markers
@@ -1299,6 +1303,11 @@ $("mark-save")?.addEventListener("click", () => {
   savePins({ add: found.map(s => ({ star: s.designation, shape: $("mark-shape").value, color: $("mark-color").value, note: $("mark-note").value })) })
     .then(() => { if (missing.length) pinList("mark-out").textContent += ` · not found: ${missing.join(", ")}`; });
 });
+$("map-bookmarks")?.addEventListener("click", ev => {   // a bookmarked system: fly there and show it
+  const a = ev.target.closest("a[data-star]"); if (!a || ev.button || ev.metaKey || ev.ctrlKey) return;
+  const s = byName[a.dataset.star]; if (!s) return;   // not in the catalog (yet): the link opens the system page
+  ev.preventDefault(); focus(s); show(s);
+});
 $("map-marks")?.addEventListener("click", ev => {
   const t = ev.target;
   if (t.dataset?.star) { const s = byName[t.dataset.star]; if (s) { focus(s); show(s); } }
@@ -1364,7 +1373,8 @@ function measureButtons(s) {
 function clearMeasure() { measure = []; measureGroup.clear(); }
 function rightClick(ev) {
   const s = pick(ev);
-  if (!s) { if (measure.length) { clearMeasure(); info.innerHTML = `<p class="muted">Measurement cleared.</p>`; } return; }
+  if (!s) { if (measure.length) { clearMeasure(); showDefault(); } return; }
+  selecting(true);
   openInfo();
   let head = "";
   if (measure.length === 1 && measure[0] !== s) {   // the second star: finish the measurement
@@ -1374,10 +1384,11 @@ function rightClick(ev) {
                                     new THREE.LineBasicMaterial({ color: 0x4fd18b })));
     head = `<h2>Measure</h2><p>${esc(a.designation)} ↔ ${esc(b.designation)}: <b>${pos(a).distanceTo(pos(b)).toFixed(2)} ly</b></p>`;
   } else {
-    head = `<div class="row between"><h2>${esc(s.designation)}</h2><a class="small" href="/systems/${esc(s.designation)}">open system →</a></div>`;
+    head = `<div class="row between"><h2>${esc(s.designation)}</h2><span>${bmButton(s)} <a class="small" href="/systems/${esc(s.designation)}">open system →</a></span></div>`;
   }
   info.innerHTML = head + measureButtons(s) + actionsHtml(s);
   if (window.htmx) htmx.process(info);
+  window.bookmarksRender?.();
 }
 info.addEventListener("click", ev => {
   const t = ev.target;
@@ -1393,7 +1404,7 @@ renderer.domElement.addEventListener("pointerup", ev => {
   if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) return;
   if (ev.button === 2) { rightClick(ev); return; }
   if (ev.button !== 0) return;
-  const s = pick(ev); if (!s) return;
+  const s = pick(ev); if (!s) { if (selected) showDefault(); return; }   // empty space: back to the bookmarks
   show(s);
 });
 
@@ -1552,19 +1563,22 @@ function fetchPart(part, scope) {
   return fetch(partUrl(part, scope), { credentials: "same-origin", headers: OPTS.headers || {} })
     .then(r => { if (!r.ok) throw new Error(`${r.status} ${r.statusText}`); return r.json(); });
 }
+// the panel's default (Joe 2026-12-23): the bookmarks with one quiet catalog line; a picked star or a measurement takes
+// its place until empty space is clicked
+let selected = false;
+function selecting(on) { selected = on; const bm = $("map-bookmarks"); if (bm) bm.hidden = on; }
+let idleHtml = "";
 function infoText(d, loadingOverlay) {
-  const mv = (d.moving || []).map(m => `<li>${esc(m.label)}: ${esc(m.origin)} → ${esc(m.destination)}</li>`).join("");
   const src = d.sources || {};
   const parts = [src.catalogue != null && `${src.catalogue} from the game's catalogue` +
                    (src.catalogue_total != null && src.catalogue_total !== src.catalogue ? ` (it says ${src.catalogue_total})` : ""),
                  src.census && `${src.census} from censuses`, src.observatory && `${src.observatory} found by your observatories`,
                  (src.observatory_unplaced || []).length && `${src.observatory_unplaced.length} found without a position yet`].filter(Boolean);
-  info.innerHTML = `<p>${d.stars.length} stars · catalog generated ${esc(d.generated_at || "?")}.</p>` +
-    (parts.length ? `<p class="small muted">${esc(parts.join(" · "))}</p>` : "") +
-    (loadingOverlay ? `<p class="small muted">Loading fleets, ships in transit and mining…</p>` : "") +
-    (mv ? `<p class="small"><b>In transit between stars</b></p><ul class="small">${mv}</ul>` : "") +
-    `<p class="muted small">Drag to orbit, scroll to zoom, click a star for details.</p>`;
+  idleHtml = `<p class="muted small" title="${esc(parts.join(" · "))}">${d.stars.length} stars · click a star for details` +
+    (loadingOverlay ? " · loading fleets and mining…" : "") + `.</p>`;
+  if (!selected) info.innerHTML = idleHtml;
 }
+function showDefault() { selecting(false); lineGroup.clear(); if (measure.length) clearMeasure(); info.innerHTML = idleHtml; }
 let dealsAt = 0, dealsBy = {};
 const putDeals = s => { if (dealsBy[s.designation]) s.deals = dealsBy[s.designation]; else delete s.deals; };
 function applyDeals(d) {

@@ -47,7 +47,7 @@
     const w = document.createElement("section");
     w.className = "desk-win metal";
     w.innerHTML = '<div class="dw-bar plate"><span class="dw-title">…</span><span class="spacer"></span>'
-      + '<button type="button" class="dw-fold" title="Collapse">▁</button><button type="button" class="dw-max" title="Full size">⤢</button>'
+      + '<button type="button" class="dw-bm" data-bm-page>☆</button><button type="button" class="dw-fold" title="Collapse">▁</button><button type="button" class="dw-max" title="Full size">⤢</button>'
       + '<button type="button" class="dw-x" title="Close">✕</button></div><div class="dw-body"></div>';
     desk().appendChild(w);
     return w;
@@ -331,14 +331,16 @@
     if (m) m.open = false;
   });
 
-  // the galaxy map's info panel (selected star, measurements) becomes a window like the pages: moved, resized, folded
+  // the galaxy map's Bookmarks panel (bookmarks, then the selected star or a measurement) becomes a window like the pages: moved, resized, folded
   function infoWindow() {
     const panel = $("map-panel"), info = $("map-info");
     if (!panel || !info) return;
     const w = frame();
     w.dataset.panel = "map-info";
     w.classList.add("dw-info");
-    w.querySelector(".dw-title").textContent = "Galaxy info";
+    w.querySelector(".dw-title").textContent = "Bookmarks";
+    w.querySelector(".dw-bm").remove();
+    w.querySelector(".dw-body").appendChild($("map-bookmarks"));
     w.querySelector(".dw-x").title = "Collapse";
     w.querySelector(".dw-body").appendChild(info);
     panel.hidden = true;

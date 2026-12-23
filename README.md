@@ -105,6 +105,11 @@ the star's info says why. Ships in transit carrying resources or devices are col
 part-loaded, gray empty); a teal pallet (lower right) marks idle logistics carriers. A leg through a wormhole gate is
 drawn as a short magenta stub into an aperture at each end ("via gate" in the label), not a line across the galaxy.
 
+**Bookmarks**: the map's panel (a window called Bookmarks on the desk) lists bookmarked systems and pages. Press ☆
+bookmark in a picked star's info, or ☆ in any page's title bar (the classic header has one too); hover a bookmark to
+move it up, rename it or remove it. A system bookmark flies to its star and shows its info; clicking empty space goes
+back to the bookmarks. They're kept on the server, so every browser sees the same list.
+
 *markers* takes a pasted list of systems (designations, names, or body and spot codes; one per line or separated by
 commas). *mark for now* rings each in bright green until the page reloads; *save markers* keeps a chosen shape (circle,
 ring, square, diamond, triangle, star, cross, flag, pin), color and note on each, on the server, until removed (the
