@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from .automations import STEP_TIMEOUT, step
+from .devkinds import is_survey_drone
 from .salvage import belt_of
 
 WORKING = ("tracking", "searching")
@@ -32,7 +33,7 @@ SURVEYORS = (BELT_SURVEYOR, "survey_drone")
 def is_surveyor(d: dict) -> bool:
     """A device that searches belts and scans: a belt surveyor or a survey drone."""
     t = d.get("device_type") or ""
-    return t == BELT_SURVEYOR or "survey_drone" in t
+    return t == BELT_SURVEYOR or is_survey_drone(d)
 
 
 def surveyors_first(ds: list[dict]) -> list[dict]:

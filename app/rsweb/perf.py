@@ -243,6 +243,20 @@ def await_chain(coro, limit: int = 12) -> list:
     return frames
 
 
+# the last stall dumps, kept in memory (not the database, which may be what's stuck) for the Claude connector's
+# `performance` tool: the container log keeps only the last few hundred lines, so a dump was gone within minutes
+STALL_DUMPS: deque = deque(maxlen=6)
+
+
+def keep_dump(text: str, **meta) -> None:
+    STALL_DUMPS.append({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **meta,
+                        "waits": text.splitlines()[:200]})
+
+
+def stall_dumps() -> list[dict]:
+    return list(STALL_DUMPS)
+
+
 def wait_dump(limit: int = 12) -> str:
     """Where every asyncio task and every thread is right now (innermost frame first), and the statement each database
     thread is running, for the stall watchdog: a freeze with the CPU idle (2026-12-21, the engine waited 20+ min in

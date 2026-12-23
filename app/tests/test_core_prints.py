@@ -259,6 +259,58 @@ def test_new_print_bound_elsewhere_is_dispatched_at_once(client):
     assert client.portal.call(db.kv_get, "dispatch_pending", {}) == {}
 
 
+def test_unlisted_new_print_is_read_by_code_not_by_a_full_device_sync(client):
+    """1.623.0: a print not yet on the device list is fetched by its code (GET /devices/{code}); the full device list read
+    under the engine lock was the lead cause of the 10-min stalls (12-22/23)."""
+    eng = client.app.state.worker.automations
+    db = client.app.state.db
+
+    async def enable():
+        s = await eng.settings()
+        s["rules"]["loadouts"]["enabled"] = True
+        await eng.save_settings(s)
+    client.portal.call(enable)
+    devices = [
+        {"device_code": "AF1", "device_type": "autofactory", "location": "FAL-BELT-1", "status": "printing (mining_drone)",
+         "available_commands": ["enqueue_print"], "tags": ["home:fal"]},
+        {"device_code": "PL1", "device_type": "surge_plate", "location": "FAL-1-L4", "status": "idle", "attach_capacity": 1,
+         "features": ["surge", "attach", "taxi"], "taxi_mode": "taxi", "available_commands": ["attach", "detach", "travel"],
+         "tags": ["home:fal", "taxi"]},
+        {"device_code": "NEW1", "device_type": "mining_drone", "location": "FAL-BELT-1", "status": "idle",
+         "available_commands": ["travel", "stow", "deploy"], "tags": ["to:ith"]},
+        # ITH is commandable: its relay links to the one in FAL (1 ly away), where a replicant is — an active network
+        {"device_code": "RLF", "device_type": "ftl_relay", "location": "FAL-1-L4", "status": "relaying", "tags": []},
+        {"device_code": "RLI", "device_type": "ftl_relay", "location": "ITH-2-L4", "status": "relaying", "tags": []},
+    ]
+    new1 = next(d for d in devices if d["device_code"] == "NEW1")
+    client.portal.call(db.kv_set, "devices", [d for d in devices if d["device_code"] != "NEW1"])
+    w = client.app.state.worker
+    asked = []
+
+    async def by_code(codes):
+        asked.append(set(codes))
+        await db.kv_set("devices", devices)
+
+    async def full_sync():
+        raise AssertionError("no full device sync for a pending print")
+    w.refresh_devices_now, w.sync_devices = by_code, full_sync
+    reps = client.portal.call(db.kv_get, "replicants") or {}
+    client.portal.call(db.kv_set, "replicants", {**reps, "RX": {"name": "rx", "location": "FAL-1-L4"}})
+    cat = {"stars": [{"designation": "FAL", "position": {"x": 0, "y": 0, "z": 0}, "entry_point": "FAL-1-L4"},
+                     {"designation": "ITH", "position": {"x": 1, "y": 0, "z": 0}, "entry_point": "ITH-2-L4"}]}
+    client.portal.call(db.kv_set, "stars", cat)
+    client.portal.call(client.app.state.worker.handle_event,
+                       _ev(950, "print.completed", device_code="AF1", device_type="mining_drone", new_device_code="NEW1",
+                           tags=["to:ith"], location="FAL-BELT-1"))
+    assert "NEW1" in client.portal.call(db.kv_get, "dispatch_pending", {})
+    started = client.portal.call(eng.dispatch_new_prints)
+    assert asked == [{"NEW1"}] and new1
+    assert started == ["PL1 carries NEW1 to ITH"]
+    job = [j for j in client.portal.call(eng.jobs) if j["rule"] == "loadouts"][-1]
+    assert job["title"].endswith("(just printed)") and job["device"] == "PL1"
+    assert client.portal.call(db.kv_get, "dispatch_pending", {}) == {}
+
+
 def test_split_prints_evenly_by_print_time():
     from rsweb import printqueue as pq
     bps = {"survey_drone": {"print_time": 240}, "mining_drone": {"print_time": 180}, "relay": {"print_time": 600}}

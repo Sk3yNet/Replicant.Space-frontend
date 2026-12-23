@@ -14,7 +14,7 @@ from typing import Any
 ATTRS = ["temperature", "pressure", "oxygen", "toxicity", "hydrosphere", "tectonic", "biosphere"]
 UNITS = {"temperature": "K", "pressure": "atm", "oxygen": "%", "hydrosphere": "%"}
 DEVICES = ["terraform_monitor", "orbital_mirror", "thermal_lance", "orbital_shade", "cryo_disperser", "atmo_processor",
-           "gas_separator", "filtration_array", "aquifer_tap", "bio_seeder", "atmospheric_regulator"]
+           "gas_separator", "filtration_array", "aquifer_tap", "harmonic_dampener", "bio_seeder", "atmospheric_regulator"]
 ROCK_TOOLS = ["vector_charge", "propulsor", "trajectory_deflector", "sensor_array"]
 # which settings a device takes (docs: configuration; dropping rocks)
 DIRECTIONS = {"atmo_processor": ["increase", "decrease"], "gas_separator": ["increase", "decrease"],
@@ -25,7 +25,8 @@ EFFECTS = {   # docs' quick reference (per tick at full strength)
     "thermal_lance": "temp +0.4; tectonic +0.1, pressure +0.02", "orbital_shade": "temp −0.15",
     "cryo_disperser": "temp −0.4; pressure +0.05", "atmo_processor": "pressure +0.08; temp +0.03 (reversible)",
     "gas_separator": "oxygen +0.5; toxicity −0.1 (reversible)", "filtration_array": "toxicity −0.8; oxygen +0.05, pressure −0.01",
-    "aquifer_tap": "hydrosphere +0.6; pressure +0.02 (reversible)", "bio_seeder": "biosphere +0.3; oxygen +0.1",
+    "aquifer_tap": "hydrosphere +0.6; pressure +0.02 (reversible)",
+    "harmonic_dampener": "tectonic −0.5; pressure −0.02 (v4.2.0, harmonic blueprint)", "bio_seeder": "biosphere +0.3; oxygen +0.1",
     "atmospheric_regulator": "stabilization", "vector_charge": "launches a Kuiper object (single use)",
     "propulsor": "diversion / speed (increase, decrease) of a rock", "trajectory_deflector": "approach angle (steepen, shallow)",
     "sensor_array": "detect_object: finds Kuiper objects (24 h)"}
@@ -89,7 +90,8 @@ PUSHES = {"orbital_mirror": [("temperature", 1)], "thermal_lance": [("temperatur
           "orbital_shade": [("temperature", -1)], "cryo_disperser": [("temperature", -1), ("pressure", 1)],
           "atmo_processor": [("pressure", 0), ("temperature", 1)], "gas_separator": [("oxygen", 0), ("toxicity", -1)],
           "filtration_array": [("toxicity", -1), ("oxygen", 1), ("pressure", -1)],
-          "aquifer_tap": [("hydrosphere", 0), ("pressure", 1)], "bio_seeder": [("biosphere", 1), ("oxygen", 1)]}
+          "aquifer_tap": [("hydrosphere", 0), ("pressure", 1)], "harmonic_dampener": [("tectonic", -1), ("pressure", -1)],
+          "bio_seeder": [("biosphere", 1), ("oxygen", 1)]}
 CONTROL = ("terraform_monitor", "atmospheric_regulator")   # one switch each: shown together in one Control card
 
 
@@ -105,7 +107,7 @@ def needs(status: dict, targets: dict | None = None) -> dict[str, int]:
 
 # the console's fixed order, by what each kind primarily does (the habitable attributes in ATTRS order): it never moves
 ORDER = ["orbital_mirror", "orbital_shade", "thermal_lance", "cryo_disperser", "atmo_processor", "gas_separator",
-         "filtration_array", "aquifer_tap", "bio_seeder"]
+         "filtration_array", "aquifer_tap", "harmonic_dampener", "bio_seeder"]
 
 
 def priority(device_type: str) -> tuple[int, int]:
@@ -143,7 +145,8 @@ RATES = {"orbital_mirror": {"temperature": 0.15}, "thermal_lance": {"temperature
          "orbital_shade": {"temperature": 0.15}, "cryo_disperser": {"temperature": 0.4, "pressure": 0.05},
          "atmo_processor": {"pressure": 0.08, "temperature": 0.03}, "gas_separator": {"oxygen": 0.5, "toxicity": 0.1},
          "filtration_array": {"toxicity": 0.8, "oxygen": 0.05, "pressure": 0.01},
-         "aquifer_tap": {"hydrosphere": 0.6, "pressure": 0.02}, "bio_seeder": {"biosphere": 0.3, "oxygen": 0.1}}
+         "aquifer_tap": {"hydrosphere": 0.6, "pressure": 0.02},
+         "harmonic_dampener": {"tectonic": 0.5, "pressure": 0.02}, "bio_seeder": {"biosphere": 0.3, "oxygen": 0.1}}
 # what an active coupling rule adds per tick (COUPLING's effect text in numbers), for the cascade a report lists
 CASCADE = {"Greenhouse runaway": {"temperature": 1.0}, "Evaporation": {"hydrosphere": -1.5, "pressure": 0.05},
            "Freezing": {"hydrosphere": -0.8, "pressure": -0.03}, "CO₂ condensation": {"pressure": -0.1},

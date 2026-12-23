@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from statistics import median
 from typing import Any
 
+from .devkinds import is_survey_drone
+
 BELT_RE = re.compile(r"^([A-Z0-9]+-BELT-\d+)")
 WATCH, MOVE = 1.0, 2.5      # ratio thresholds: search time ÷ site life
 MAX_SEARCHES, MAX_CLOSED = 20, 30
@@ -122,7 +124,7 @@ def observe(state: dict, devices: list[dict], details: dict[str, dict], now: str
         here = [d for d in devices if belt_of(d.get("location")) == b and d.get("device_type") == "mining_drone"]
         rec["miners"] = len(here)
         rec["mining"] = sum(1 for d in here if str(d.get("status") or "").startswith("mining"))
-        rec["survey"] = sum(1 for d in devices if belt_of(d.get("location")) == b and d.get("device_type") in ("survey_drone", "belt_surveyor"))
+        rec["survey"] = sum(1 for d in devices if belt_of(d.get("location")) == b and (d.get("device_type") == "belt_surveyor" or is_survey_drone(d)))
         rec["seen_at"] = now
     return state, notes
 

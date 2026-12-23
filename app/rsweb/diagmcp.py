@@ -254,7 +254,8 @@ TOOLS: list[dict] = [
          "failed": _prop("boolean", "Only answers with status 400 or more."), "limit": LIMIT}}},
     {"name": "performance", "description": "Server timings: slow requests, engine stage timings, lock waits, loop lag, "
      "storage sizes, and the game read budget (requests per minute, held endpoints, reads by path). While the engine "
-     "has been busy over 2 min, also `waits`: where every task waits and the statement each database thread runs.",
+     "has been busy over 2 min, also `waits`: where every task waits and the statement each database thread runs. `stall_dumps`: the same "
+     "for the last 6 stalls since the app started.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "stars", "description": "The star catalog, filtered: name, region, position and distance. For picking "
      "places: stars near another star or a point, in a region, without your devices, and spread apart.",
@@ -489,6 +490,8 @@ async def call(app, name: str, args: dict) -> Any:
         out = {"perf": await perf.report(db), "game_budget": app.state.api.rate_status(), "reads": perf.reads_report()}
         if eng.lock.held_for() > 120:   # a stall: where each task waits and what each database thread runs, live
             out["waits"] = perf.wait_dump().splitlines()
+        if perf.stall_dumps():   # the last stalls' dumps (newest last), kept since the app started
+            out["stall_dumps"] = perf.stall_dumps()
         return out
     if name == "stars":
         cat = await db.kv_view("stars", {}) or {}

@@ -678,3 +678,13 @@ def test_recall_is_the_terraformers_own_return_home(client):  # noqa: F811
     assert any("attach MIR" in x for x in descs) and any("CAR →" in x for x in descs)
     html = client.get("/fleets/details?fleet=tf", headers=H).text
     assert "recalling" in html
+
+
+def test_harmonic_dampener_lowers_high_tectonic_only():
+    """v4.2.0: the harmonic dampener (tectonic -0.5, pressure -0.02) is the terraformer's tool for tectonic."""
+    kit = KIT + [dev("DAM", "harmonic_dampener")]
+    p = tr.plan(report(tectonic=55), tr.HUMANS, kit, CFG)
+    assert p["set"]["DAM"]["on"] and p["why"]["harmonic_dampener"] == "tectonic down"
+    p = tr.plan(report(tectonic=15), tr.HUMANS, kit, CFG)
+    assert not p["set"]["DAM"]["on"]
+    assert tr.tf.RATES["harmonic_dampener"] == {"tectonic": 0.5, "pressure": 0.02}

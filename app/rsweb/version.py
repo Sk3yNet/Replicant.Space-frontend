@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.622.0"
+VERSION = "1.623.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.623.0", "2026-12-23", "Game v4.2.0 (Gamma Expedition) and fewer engine stalls (Joe: build both). Survey drone variants such as the new signal loom work wherever survey drones do (belt searches, survey fleets, belt counts, outposts): the app knows them by their features, not only the type name. The terraformer steers the new harmonic dampener on worlds whose tectonic is too high (tectonic −0.5, pressure −0.02), and the Terraforming console lists it. Just-printed devices that are not on the device list yet are now read by their code instead of re-reading the whole device list (about 3,100 devices) under the engine lock, which was behind most of the 10-minute stalls. The last 6 stall dumps are kept in memory for the Claude connector's performance tool."),
     ("1.622.0", "2026-12-22", "A restart no longer holds every pass behind the life tables (Joe: do that). After a restart the disk is cold, and the first tick after 1.619.0 waited 15+ minutes on one read of the scanned life worlds. Those tables now load in the background; until they are in, contracts, contract supply and civilization beacons sit out and dispatch plans no contract trips, while mining, logistics and evacuations run at once. A pass never works from a half-read table, and no beacon is taken for other jobs until the civilization places are known."),
     ("1.621.1", "2026-12-22", "BobNet feed (Messages): new lines are listed under Highlights at the top and also stay in place in the full feed below, which now keeps every message in time order (new ones marked blue, repeats grayed). Each highlight has an in context link that scrolls to the original among the messages around it (Joe asked)."),
     ("1.621.0", "2026-12-22", "Game v4.1.3: device lists are read 200 a page (the game's new limit, was 50), so a full device list takes 16 game reads instead of 63 and the snapshot's device section covers up to 4,000 devices. The mock server caps pages at 200 like the game."),

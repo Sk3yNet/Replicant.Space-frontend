@@ -1347,12 +1347,15 @@ class LoadoutMixin:
         codes = {d.get("device_code") for d in await self.devices()}
         if not set(pend) <= codes and self.worker:
             last = _ts(await self.db.kv_get("dispatch_sync_at", None))
-            if not last or (now - last).total_seconds() >= 20:   # the new device isn't listed yet: re-read (≤ every 20 s)
+            if not last or (now - last).total_seconds() >= 20:   # the new device isn't listed yet: read it (≤ every 20 s)
                 await self.db.kv_set("dispatch_sync_at", now.isoformat(timespec="seconds"))
+                # only the missing prints, by code (GET /devices/{code}): a full device list (~3,100 devices, 16 pages)
+                # under the engine lock on every tick with a print pending was the lead cause of the 10-min stalls
+                # (12-22/23: 48 /devices reads per 10 min from this stage, max 28 min)
                 try:
-                    await self.worker.sync_devices()
+                    await self.worker.refresh_devices_now(set(pend) - codes)
                 except Exception as e:  # noqa: BLE001 — try again next tick
-                    log.info("dispatch: device sync failed: %s", e)
+                    log.info("dispatch: device read failed: %s", e)
                 codes = {d.get("device_code") for d in await self.devices()}
         ready = {c for c in pend if c in codes}
         if not ready:

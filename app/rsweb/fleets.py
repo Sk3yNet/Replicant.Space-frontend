@@ -32,6 +32,7 @@ from typing import Any
 
 from .automations import SHORT_TIMEOUT, STEP_TIMEOUT, step
 from .shapes import as_amounts
+from .devkinds import is_survey_drone
 
 ROLES = ("mining", "explore", "logistics", "prospector", "rock_chaser", "trade_post", "terraformer")   # terraformer: one planet until it is habitable (terraformer.py)   # trade_post: a shop listing devices for sale (tradepost.py)
 #   # rock_chaser: asteroid mining (rockchase.py)   # prospector: an observatory touring nearby stars (prospector_pass)   # logistics: no missions — it runs the logistics service (logistics.py). Trade fleets are retired
@@ -1200,9 +1201,10 @@ def mining_work_steps(fleet: dict, devices: list[dict], belt: str | None, delive
         # belt surveyors go first (about 4x faster, owner 2026-10-24): the survey controller adopts them with its
         # drones (live 2026-10-24); with no controller they search on their own
         from .sites import BELT_SURVEYOR, WORKING
+        looms = {d["device_code"] for d in ms if is_survey_drone(d)}
         sc = ctrl["survey_controller"]
         if sc:
-            put_to_work(sc, free(BELT_SURVEYOR, sc) + free("survey_drone", sc), "belt_search", {})
+            put_to_work(sc, free(BELT_SURVEYOR, sc) + [c for c in free("", sc) if c in looms], "belt_search", {})
         else:
             for d in ms:
                 if d.get("device_type") == BELT_SURVEYOR and not str(d.get("status") or "").startswith(WORKING):
@@ -1270,7 +1272,7 @@ def explore_work_steps(fleet: dict, devices: list[dict], spot: str | None = None
     # belt surveyors first; a survey controller adopts them too (live 2026-10-24)
     drones = [d["device_code"] for d in ms if d.get("device_type") == "belt_surveyor"
               and (not ctrl or d.get("controller_device_code") != ctrl["device_code"])] + \
-             [d["device_code"] for d in ms if "survey_drone" in (d.get("device_type") or "")
+             [d["device_code"] for d in ms if is_survey_drone(d)
               and (not ctrl or d.get("controller_device_code") != ctrl["device_code"])]
     if not ctrl:
         # no controller: each drone just scans where it is (the system scan already maps the bodies) — from a body or

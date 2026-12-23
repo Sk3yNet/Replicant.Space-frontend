@@ -10,6 +10,7 @@ Dry run: every rule plans its job as usual but no command is sent; the plan is l
 from __future__ import annotations
 
 from .engine_base import *  # noqa: F401,F403
+from .devkinds import is_survey_drone
 from .ops_rules import OpsRules
 from .boot_engine import BootstrapMixin
 from .sim_engine import SimMixin
@@ -209,14 +210,18 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if self._lock_alerted and time.monotonic() - self._dumped_at > LOCK_ALERT_SECONDS:
                 # a stall that lasts: dump again, so a moving wait (one slow read after another) shows as such
                 self._dumped_at = time.monotonic()
-                log.warning("still stalled after %.0f s — where everything waits:\n%s", held, perf.wait_dump())
+                dump = perf.wait_dump()
+                perf.keep_dump(dump, held_s=round(held), holder=self.lock.holder, stage=self.stage)
+                log.warning("still stalled after %.0f s — where everything waits:\n%s", held, dump)
             if not self._lock_alerted:
                 self._lock_alerted = True
                 self._dumped_at = time.monotonic()
                 # straight to the container log first: the alert below writes to the database, which may be what's stuck
                 log.warning("engine lock held for %.0f s by %s (stage %s)", held, self.lock.holder or "?", self.stage or "-")
                 try:   # what each task and thread is waiting on: a stall with the CPU idle leaves nothing else to go by
-                    log.warning("stalled — where everything waits:\n%s", perf.wait_dump())
+                    dump = perf.wait_dump()
+                    perf.keep_dump(dump, held_s=round(held), holder=self.lock.holder, stage=self.stage)
+                    log.warning("stalled — where everything waits:\n%s", dump)
                 except Exception:
                     log.exception("wait dump failed")
                 await self.log("engine", f"automations stalled: the engine has been busy for {held / 60:.0f} min "
@@ -2641,14 +2646,14 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                       wait=["device.deployed"], timeout=SHORT_TIMEOUT, critical=True)
             st["wait_device"] = code
             steps.append(st)
-        drones = [i["device_code"] for i in stowed if "survey_drone" in (i.get("device_type") or "") and i["device_code"] not in busy]
+        drones = [i["device_code"] for i in stowed if is_survey_drone(i) and i["device_code"] not in busy]
         for dcode in drones:
             st = step(f"deploy {dcode}", f"/devices/{dcode}", {"command": "deploy"}, wait=["device.deployed"], timeout=SHORT_TIMEOUT)
             st["wait_device"] = dcode
             steps.append(st)
         here = ctrl.get("location") if not carried_ctrl else vessel_loc
         if cfg.get("use_idle", True):   # idle belt surveyors here too: a survey controller adopts them (live 2026-10-24)
-            drones += [d["device_code"] for d in devices if ("survey_drone" in (d.get("device_type") or "")
+            drones += [d["device_code"] for d in devices if (is_survey_drone(d)
                                                             or d.get("device_type") == "belt_surveyor")
                        and d.get("location") == here
                        and str(d.get("status", "")).startswith("idle") and d["device_code"] not in busy | set(drones)]

@@ -11,6 +11,7 @@ from typing import Any
 from . import bootstrap as bt
 from .db import now_iso
 from .wardhub import WARD_CAP
+from .devkinds import is_survey_drone
 
 
 def star_of(loc: str | None) -> str:
@@ -475,7 +476,7 @@ class BootstrapMixin:
                                        key=lambda d: (not str(d.get("status") or "").startswith("idle"), d["device_code"]))[:k]
             # survey drones go along to open the sites (owner 2026-10-23), as many per miner as the hub has
             # belt surveyors go first (about 4x faster; carriers attach them, they don't stow)
-            surveyors = sorted((d for d in pool if d.get("device_type") in ("belt_surveyor", "survey_drone")
+            surveyors = sorted((d for d in pool if (d.get("device_type") == "belt_surveyor" or is_survey_drone(d))
                                 and not d.get("stowed_in_device_code")),
                                key=lambda d: (d.get("device_type") != "belt_surveyor",
                                               not str(d.get("status") or "").startswith("idle"), d["device_code"]))

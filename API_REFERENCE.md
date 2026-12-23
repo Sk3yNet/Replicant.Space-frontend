@@ -1070,6 +1070,19 @@ this copy (`info.version` still v1). Docs: /docs/stations/, /factions/, /influen
   brake}) is now in the spec.
 - New admin-only `POST /v1/admin/storyline/advance`.
 
+## Game v4.2.0 "resonance" (2026-12-23), reviewed 2026-12-23
+
+Gamma Expedition content drop. Live spec diff: no change (an enum order in `MessageSettingsSchema` only), so
+everything new arrives as data.
+- The Waiolani surfaced on 1000+ worlds in central Gamma: 16 new location event types there (seen 12-22:
+  `resonance_fragment`, `drift_echo`, `deep_harmonic`; same `location_event` shape as before). Completing them unlocks
+  11 harmonic blueprints (3 useful to replicants) that the megastructures need (story 12-23: Habitat Stabiliser at EILAIWO).
+- New devices: **harmonic dampener** (terraform: tectonic −0.5, pressure −0.02 per tick; docs' terraforming
+  components page), **harmonic barge** (heavy transport), **signal loom** (faster survey drone). Type names other
+  than `harmonic_dampener` are unverified live; the app recognizes a survey drone variant by its features
+  (survey + stow, not modular: `devkinds.is_survey_drone`) and a barge by its capacities.
+- All non-harmonic terraform devices unlock on completing the training simulation.
+
 ## Game v4.1.3, reviewed 2026-12-22
 Live spec unchanged against the repo copy (only `MessageSettingsSchema.subscribed` enum order). From the changelog:
 - Device lists take `limit` up to 200 (was 50) on `/devices`, `/devices/tags/{tag}` and `/replicants/{code}/devices`.

@@ -1159,3 +1159,16 @@ def test_rock_scans_read_incrementally(client):
     scan(4, "SOL-3-1", moon={"designation": "SOL-3-1"})
     assert set(client.portal.call(eng.rock_scans)) == {"SOL-OBJ-1", "SOL-OBJ-2"}
     assert eng._rock_scan_cache["seq"] > seen
+
+
+def test_signal_loom_counts_as_a_survey_drone():
+    """v4.2.0: the signal loom, a faster survey drone variant, is a surveyor wherever survey drones are; the modular
+    planetary surveyor and survey controllers are not."""
+    from rsweb.devkinds import is_survey_drone
+    from rsweb.sites import is_surveyor
+    assert is_survey_drone({"device_type": "signal_loom"})
+    assert is_survey_drone({"device_type": "fast_scout", "features": ["cruise", "survey", "stow"]})
+    assert not is_survey_drone({"device_type": "planetary_surveyor", "features": ["cruise", "survey", "modular"]})
+    assert not is_survey_drone({"device_type": "ami_survey_controller", "features": ["ami", "cruise", "stow"]})
+    assert not is_survey_drone({"device_type": "belt_surveyor", "features": ["cruise", "survey"]})
+    assert is_surveyor({"device_type": "signal_loom"}) and is_surveyor({"device_type": "belt_surveyor"})
