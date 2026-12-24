@@ -26,6 +26,14 @@ STOCK_TAG = "stock"
 SPARE_TAG = "spare"
 ORDERS_KV = "stock_orders"   # {factory code: iso} — when a stock print was last queued there (the device list lags)
 ORDER_GAP_S = 900
+# {"<home>|<type>": iso} — when a hub's stock of a type was last ordered (a print, or a partner's spare sent over). The
+# shortfall is worked out from the device list, which doesn't show that order until the next full read: until a read
+# has finished after it, that hub's stock of that type isn't ordered again (live 2026-12-23 22:21-23:09Z: the device
+# read hung from 22:13 to 23:27Z, and every pass, ~2 min apart, ordered another vector charge for SOLARES on another
+# idle factory, 17 in 48 min against a stock of 2; ORDERS_KV only kept each factory from a second order)
+HUB_ORDERS_KV = "stock_hub_orders"
+SYNC_KV = "sync:devices"   # the last full device read ({"ok", "at"}, ingest._poll_loop)
+HUB_ORDER_MAX_S = 6 * 3600   # a reading that never comes back doesn't hold a hub's stock forever
 
 
 def star_of(loc: str | None) -> str:
@@ -118,6 +126,23 @@ def shortfall(fleet: dict, devices: list[dict], partners: list[dict] | None = No
             if t in have and mine(tags, home):   # tags unknown: counted at home, so it's never printed twice
                 have[t] += 1
     return {t: n - have[t] for t, n in want.items() if n > have[t]}
+
+
+def unseen(orders: dict, key: str, synced: str | None, now: datetime) -> bool:
+    """An order for `key` ("<home>|<type>") placed after the device list was last read in full (`synced`, iso): the list
+    can't show it yet, so the shortfall it gives is out of date."""
+    try:
+        at = datetime.fromisoformat(orders[key])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if (now - at).total_seconds() > HUB_ORDER_MAX_S:
+        return False
+    if not synced:
+        return False   # no full read recorded (yet): nothing to judge by
+    try:
+        return datetime.fromisoformat(str(synced)) <= at
+    except (TypeError, ValueError):
+        return False
 
 
 def home_tag(star: str) -> str:
@@ -307,6 +332,8 @@ class StockMixin:
                 await self.log("stock", line)
             return out
         orders = await self.db.kv_get(ORDERS_KV, {}) or {}
+        hub_orders = await self.db.kv_get(HUB_ORDERS_KV, {}) or {}
+        synced = ((await self.db.kv_get(SYNC_KV, {})) or {}).get("at")
         t_now = datetime.now(timezone.utc)
 
         def recent(code: str) -> bool:
@@ -331,6 +358,10 @@ class StockMixin:
                     out.append(f"{fac['device_code']}: stock prints moved to the back — {msg}")
             short = shortfall(f, devices, mates)
             for t, n in sorted(short.items(), key=lambda kv: (-kv[1], kv[0])):
+                key = f"{f['home']}|{t}"
+                if unseen(hub_orders, key, synced, t_now):
+                    continue   # the last order for it isn't on the device list yet: the shortfall can't be trusted
+                sent_any = False
                 # a partner hub's spares beyond its own stock come over first: a carrier brings them (`to:` the home,
                 # `gather` so they stay spare there); only what's still missing is printed
                 for d in [d for p in mates for d in surplus(p, t, devices, busy)][:n]:
@@ -340,7 +371,10 @@ class StockMixin:
                     if ok:
                         d["tags"] = list(d.get("tags") or []) + add
                         n -= 1
+                        sent_any = True
                         out.append(f"{d['device_code']}: spare {t} at {star_of(d.get('location'))} sent to keep in stock at {f['home']}")
+                if sent_any:
+                    hub_orders[key] = now_iso()
                 if n <= 0:
                     continue
                 cost = as_amounts((bps.get(t) or {}).get("resources"))
@@ -364,10 +398,12 @@ class StockMixin:
                                             fac["device_code"],
                                             [self._stock_step(fac["device_code"], t, tags)], {"devices": []})
                 orders[fac["device_code"]] = now_iso()
+                hub_orders[key] = now_iso()
                 if job:
                     out.append(f"{fac['device_code']}: printing a {t} to keep in stock at {f['home']} ({n} short)"
                                + (f", from the {star_of(fac.get('location'))} stockpile" if away else ""))
         await self.db.kv_set(ORDERS_KV, {c: v for c, v in orders.items() if recent(c)})
+        await self.db.kv_set(HUB_ORDERS_KV, {k: v for k, v in hub_orders.items() if unseen(hub_orders, k, synced, t_now)})
         for line in out:
             await self.log("stock", line)
         return out

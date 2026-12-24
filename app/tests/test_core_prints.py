@@ -828,3 +828,33 @@ def test_print_waits_for_reads_one_level_resources():
         {"kind": "resources", "type": "volatiles", "have": 39, "need": 100}]
     assert printqueue.waits_for({"waiting_for": {"components": {"ftl_relay": {"have": 0, "need": 1}}}}) == [
         {"kind": "components", "type": "ftl_relay", "have": 0, "need": 1}]
+
+
+def test_stock_is_not_ordered_again_until_the_device_list_shows_the_order(client):
+    """Live 2026-12-23 22:21-23:09Z: the device read hung from 22:13 to 23:27Z and the stock pass, every ~2 min, ordered
+    another vector charge for SOLARES on another idle factory (17 for a stock of 2). A hub's stock of a type is ordered
+    again only once a full device read has finished after the last order."""
+    from rsweb import stock
+    db, eng = client.app.state.db, client.app.state.worker.automations
+    sent = []
+
+    async def fake_send(method, path, body, label):
+        sent.append((path, body))
+        return True, {}, None
+    eng.send = fake_send
+    facs = [{"device_code": f"AF{i:06d}", "device_type": "autofactory", "location": "SOL-BELT-1", "status": "idle",
+             "print_queue": [], "tags": [], "available_commands": ["enqueue_print"]} for i in range(4)]
+    client.portal.call(db.kv_set, "devices", facs)
+    client.portal.call(db.kv_set, "sync:devices", {"ok": True, "at": "2026-12-23T22:13:33+00:00"})
+    client.portal.call(eng.save_fleets, [{"id": "hub", "name": "Hub", "role": "mining", "home": "SOL", "station": True,
+                                          "materials": "self", "stock": {"ftl_relay": 2}}])
+    jobs = lambda: [j for j in client.portal.call(eng.jobs) if j["title"].startswith("stock: print")]
+    client.portal.call(eng.stock_pass)
+    assert len(jobs()) == 1 and list(client.portal.call(db.kv_get, stock.HUB_ORDERS_KV, {})) == ["SOL|ftl_relay"]
+    for _ in range(3):   # the device list is frozen: each pass would find another idle factory and still 2 short
+        client.portal.call(eng.stock_pass)
+    assert len(jobs()) == 1
+    # a full read finishes after the order (it shows the queued print): the pass trusts the list again
+    client.portal.call(db.kv_set, "sync:devices", {"ok": True, "at": "2099-01-01T00:00:00+00:00"})
+    client.portal.call(eng.stock_pass)
+    assert len(jobs()) == 2

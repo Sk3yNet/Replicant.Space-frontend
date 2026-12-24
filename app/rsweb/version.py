@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.631.0"
+VERSION = "1.632.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("1.632.0", "2026-12-24", "Keep-in-stock prints no longer pile up when the device list falls behind. Live 2026-12-23: the device read hung for an hour, and the stock pass ordered another vector charge for SOLARES every two minutes on another idle factory (17 in 48 minutes for a stock of 2, about 46k volatiles). A hub's stock of a type is now ordered again only after a full device read has finished since its last order (kv stock_hub_orders)."),
     ("1.631.0", "2026-12-24", "Help for a new player (Joe: another player may join). Every page has a ? at its top right (in the window bar on the command screen and the desk, in the tool bar on the galaxy map) that explains what the page is for, how to use it and the words it uses; Help in the header and menus opens /help with every explainer and a glossary of game and app terms. Buttons and settings that only had a terse label now explain themselves on hover (fleet cards, fleet settings, logistics, relay rollout, device and replicant pages, map tools). On a touchscreen, where hover does not exist, pressing and holding a button shows its tooltip without pressing it, and tapping text with a tooltip shows it."),
     ("1.629.1", "2026-12-24", "Code review fixes: the one-off that stationed Miner_9 and Miner_10 at NIO (done on 11-28) is gone, so another player's server never moves its own miner-9 or miner-10 there; the delayed star-catalog re-read after a prospect result is held so it can't be dropped mid-wait; the Tree's \"?\" group (devices with no known system) no longer links to a system page that doesn't exist."),
     ("1.629.0", "2026-12-23", "Idle printers and duplicate component prints (Joe: many prints queued at FALQUORYX while printers stood idle). Factories at one spot now share a neighbor's kept prints whenever that neighbor can't hold them itself (its next print and one waiting); before, they shared only once its game queue was full, so ~600 prints kept for one FALQUORYX autofactory left 7 of 10 idle between feeds. Components printed for a contract or megastructure delivery (they keep its tag) now count as there at their factory: 175 compute cores for the EILAIWO-OBJ-1 delivery were invisible, so another ~20 were ordered every few minutes. Queued component prints beyond what the prints there need are dropped when the spares are already there, not only when they're on their way."),
