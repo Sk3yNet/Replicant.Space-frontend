@@ -151,3 +151,31 @@ def test_device_list_reads_match_after_repeated_reads_and_writes(tmp_path):
             assert await db.kv_get("devices") == devs[:4]
         await db.close()
     asyncio.run(go())
+
+
+def test_a_read_during_a_write_never_keeps_the_old_value(tmp_path):
+    """Live 2026-12-24: a read on a read connection while a write was on its way saw the old row and kept it decoded,
+    so every later read gave the old value (50 barge prints vanished from the app's print queue)."""
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite"))
+        await db.open()
+        await db.kv_set("q", {"orders": []})
+        real_execute = db.conn.execute
+        state = {"raced": False}
+
+        async def slow_execute(sql, params=()):
+            if sql.lstrip().upper().startswith("INSERT INTO KV") and not state["raced"]:
+                state["raced"] = True
+                # a reader finishes while the write hasn't reached the database yet: it reads the old row
+                assert await db.kv_get("q") == {"orders": []}
+            return await real_execute(sql, params)
+        db.conn.execute = slow_execute
+        try:
+            await db.kv_set("q", {"orders": [{"seq": 1}]})
+            db.conn.execute = real_execute
+            assert state["raced"]
+            assert await db.kv_get("q") == {"orders": [{"seq": 1}]}
+        finally:
+            db.conn.execute = real_execute
+            await db.close()
+    asyncio.run(go())

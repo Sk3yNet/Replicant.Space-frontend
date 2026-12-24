@@ -26,6 +26,7 @@ from .shapes import as_amounts
 
 KV = "contract_supply"
 ORDER_DAYS = 3           # a print not seen after this long no longer counts as on its way
+LOST_MINUTES = 30        # an order this old whose prints show in no queue and no printer is lost: it stops counting
 ASSIGN_MINUTES = 30      # a device tagged for it whose tag hasn't shown in the device list after this long is retried
 
 
@@ -67,7 +68,7 @@ def plan(e: dict, prog: dict, entry: dict, devices: list[dict], *, hosts: set[st
          protect: set[str] = frozenset(), ignore: set[str] = frozenset(), stationed: set[str] = frozenset(),
          blueprints: list[dict] | None = None, inventory: dict[str, dict] | None = None,
          pos: dict[str, dict] | None = None, reach: float = 0.0, now: float | None = None,
-         active: bool = False) -> dict:
+         active: bool = False, listed: float | None = None) -> dict:
     """Per device type: need, here, coming, printing, short — and (when active) devices to send and prints to order.
     Pure: the caller tags / prints and records it in the entry."""
     now = now or datetime.now(timezone.utc).timestamp()
@@ -83,6 +84,7 @@ def plan(e: dict, prog: dict, entry: dict, devices: list[dict], *, hosts: set[st
                 if c in by and (tag in (by[c].get("tags") or []) or (_ts(a.get("at")) or 0) > now - ASSIGN_MINUTES * 60)}
     # a component (pinned to a factory for a print) only inherited the tag from the item it goes into: not stock
     parts = {d["device_code"] for d in devices if lo.is_component(d)}
+    notes: list[str] = []
     printed = (set(entry.get("printed") or []) - parts) | {d["device_code"] for d in devices if tag in (d.get("tags") or [])
                                                            and d["device_code"] not in assigned and d["device_code"] not in parts}
     orders = [o for o in entry.get("orders") or [] if (_ts(o.get("at")) or 0) > now - ORDER_DAYS * 86400]
@@ -114,7 +116,17 @@ def plan(e: dict, prog: dict, entry: dict, devices: list[dict], *, hosts: set[st
     # tagged but pinned nowhere near (a component released from its print keeps the tag): pinned again up to the gap
     strays = {c for c in printed if c in by and c not in ours and tag in (by[c].get("tags") or [])
               and by[c].get("location") != loc and c not in busy and c not in hosts}
-    rows, send, prints, notes, cancel, release = [], [], [], [], [], []
+    # an order counts as printing only while its prints show somewhere: in a factory's queue (the game's or the app's,
+    # tagged for it) or being printed (live 2026-12-24: 50 fusion barges for EILAIWO-OBJ-1 vanished from the app's
+    # print queue and counted as printing for the 3 days of ORDER_DAYS, so nothing printed them again)
+    vanished = lost_prints(orders, ordered, came, tag, devices, now if listed is None else min(now, listed))
+    if vanished:
+        orders = trim_orders(orders, vanished)
+        ordered = Counter()
+        for o in orders:
+            ordered[o["type"]] += int(o.get("n") or 1)
+        notes += [f"{n}× {t} ordered but in no print queue: ordered again" for t, n in sorted(vanished.items())]
+    rows, send, prints, cancel, release = [], [], [], [], []
     picked: set[str] = set()
     reserved: dict[str, Counter] = {}
     for t, n in sorted(need.items()):
@@ -175,9 +187,55 @@ def plan(e: dict, prog: dict, entry: dict, devices: list[dict], *, hosts: set[st
         rows.append(row)
     ready = bool(need) and all(r["here"] >= r["need"] for r in rows)
     return {"rows": rows, "send": send, "prints": prints, "cancel": cancel, "release": release, "assigned": assigned, "printed": sorted(printed),
-            "orders": orders, "ready": ready, "tag": tag, "notes": notes,
+            "orders": orders, "ready": ready, "tag": tag, "notes": notes, "lost": vanished,
             "unresolved": sum(r["short"] for r in rows),
             "to_authorize": {r["type"]: r["short"] for r in rows if r["short"] and r["authorized"] <= r["ordered"]}}
+
+
+def lost_prints(orders: list[dict], ordered: Counter, came: Counter, tag: str, devices: list[dict],
+                listed: float) -> dict[str, int]:
+    """{type: n} of the orders' prints that show nowhere: not waiting in any print queue tagged `tag` (the device list
+    lists the app's kept prints too, marked virtual), not being printed. Only orders placed LOST_MINUTES before the device list was read
+    (`listed`) count, and only while their factory is in the device list (one missing shows nothing).
+    A printer busy with a print of the type whose tags the device list doesn't show is counted as printing it."""
+    from . import printqueue as pq
+    by = {d.get("device_code") for d in devices}
+    old = Counter()
+    for o in orders:
+        if (_ts(o.get("at")) or listed) <= listed - LOST_MINUTES * 60 and o.get("factory") in by:
+            old[o["type"]] += int(o.get("n") or 1)
+    if not old:
+        return {}
+    shown = Counter()
+    for d in devices:
+        for it in pq.items(d):
+            if tag in it["tags"]:
+                shown[it["device_type"]] += max(1, int(it.get("quantity") or 1))
+        pr = d.get("printing")
+        status = str(d.get("status") or "")
+        if isinstance(pr, dict) and pr.get("device_type"):
+            if not pr.get("tags") or tag in pr["tags"]:
+                shown[pr["device_type"]] += 1
+        elif status.startswith("printing") and "(" in status:
+            shown[status[status.find("(") + 1:status.rfind(")")]] += 1
+    out = {}
+    for t, n in old.items():
+        k = min(n, max(0, ordered[t] - came[t]) - shown[t])
+        if k > 0:
+            out[t] = k
+    return out
+
+
+def trim_orders(orders: list[dict], lost: dict[str, int]) -> list[dict]:
+    """The orders less `lost` prints of each type, the oldest first."""
+    left, out = dict(lost), []
+    for o in sorted(orders, key=lambda o: o.get("at") or ""):
+        n = int(o.get("n") or 1)
+        k = min(n, left.get(o["type"], 0))
+        left[o["type"]] = left.get(o["type"], 0) - k
+        if n - k > 0:
+            out.append({**o, "n": n - k})
+    return out
 
 
 def recent_orders(entry: dict, now: float | None = None) -> Counter:

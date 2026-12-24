@@ -638,6 +638,9 @@ class FleetsMixin:
         for k in [k for k in autos if (evs.get(k) or {}).get("status") != "open"]:
             autos.pop(k)
         stock = gev.stock_totals(inv)
+        # the last full device read (a failed one kept the old list): orders placed after it aren't judged lost yet
+        sync = await self.db.kv_get("sync:devices", {}) or {}
+        listed = (cs._ts(sync.get("at")) or 0.0) if sync.get("ok", True) else 0.0
         for des, e in [*evs.items(), *trade_runs.items()]:
             if e.get("status") != "open" or not e.get("location"):
                 continue
@@ -679,7 +682,11 @@ class FleetsMixin:
             if not active and des not in supply:
                 continue
             p = cs.plan(e, prog, entry, devices, hosts=hosts, busy=busy, protect=protect, ignore=ignore,
-                        stationed=stationed, blueprints=bps, inventory=inv, pos=pos, reach=reach, active=active)
+                        stationed=stationed, blueprints=bps, inventory=inv, pos=pos, reach=reach, active=active,
+                        listed=listed)
+            for t_, n_ in sorted((p.get("lost") or {}).items()):   # orders whose prints vanished: they count no more
+                out.append(f"{des}: {n_}× {t_} ordered for {e['location']} but in no print queue: ordering again")
+                await self.log("contracts", out[-1], "warning")
             by = {d.get("device_code"): d for d in devices}
             entry.update({"location": e["location"], "star": e["star"], "assigned": p["assigned"], "printed": p["printed"],
                           "orders": p["orders"], "checked_at": now_iso(), "rows": p["rows"], "ready": p["ready"]})

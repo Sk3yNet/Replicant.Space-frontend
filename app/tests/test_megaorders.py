@@ -88,3 +88,29 @@ def test_devices_go_to_an_owner_at_the_structure_first():
     assert steps[0]["path"] == "/devices/B"
     steps, why = mo.contribute_steps(LOC, devs[1:], [])
     assert len(steps) == 1 and "none of your replicants" in why
+
+
+def test_an_order_whose_prints_vanished_is_ordered_again():
+    """Live 2026-12-24: 50 fusion barges ordered for EILAIWO-OBJ-1 were in no queue but counted as printing for 3 days."""
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 24, 20, 0, tzinfo=timezone.utc).timestamp()
+    tag = cs.contract_tag("mega:EILAIWO-OBJ-1")
+    e = {"designation": "mega:EILAIWO-OBJ-1", "location": "EILAIWO-OBJ-1", "star": "EILAIWO"}
+    prog = {"best": {"devices": [{"device_type": "fusion_barge", "need": 5}]}}
+    bps = [{"device_type": "fusion_barge", "resources": {}}]
+    fac = {"device_code": "F1", "device_type": "autofactory", "location": "EILAIWO-3-L4", "status": "idle",
+           "available_commands": ["enqueue_print"], "print_queue": []}
+    entry = {"print_ok": {"fusion_barge": 10},
+             "orders": [{"type": "fusion_barge", "factory": "F1", "n": 5, "at": "2026-12-24T04:14:04+00:00"}]}
+    kw = dict(hosts=set(), busy=set(), blueprints=bps, now=now, active=True)
+    p = cs.plan(e, prog, entry, [fac], **kw)
+    assert p["lost"] == {"fusion_barge": 5} and p["prints"][0]["n"] == 5 and p["orders"] == []
+    # still waiting in the app's queue (2 of them) and one printing: only the other 2 are lost
+    q = [{"device_type": "fusion_barge", "quantity": 2, "tags": [tag], "virtual": True}]
+    p = cs.plan(e, prog, entry, [{**fac, "print_queue": q, "status": "printing (fusion_barge)"}], **kw)
+    assert p["lost"] == {"fusion_barge": 2} and p["orders"][0]["n"] == 3 and p["prints"][0]["n"] == 2
+    # a fresh order isn't judged yet (the device list may be minutes old)
+    fresh = {**entry, "orders": [{**entry["orders"][0], "at": "2026-12-24T19:50:00+00:00"}]}
+    assert cs.plan(e, prog, fresh, [fac], **kw)["lost"] == {}
+    # nor one placed shortly before the device list was last read (a stalled read shows old queues)
+    assert cs.plan(e, prog, entry, [fac], listed=now - 16 * 3600, **kw)["lost"] == {}

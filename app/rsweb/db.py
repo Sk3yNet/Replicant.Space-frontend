@@ -557,6 +557,18 @@ class DB:
             self._digest[key] = digest
         finally:
             self._ver[key] = self._ver.get(key, 0) + 1
+            # a read on a read connection while this write was on its way saw the old row and, finding the version
+            # unchanged since it began (bumped above before the write, again only now), kept it decoded: every later
+            # kv_get handed out that old value until the next write (live 2026-12-24: 50 fusion barge prints for
+            # EILAIWO were added to the app's print queue, the read right after it answered queue_length 0, and the next
+            # writer saved the stale queue back without them). What was kept during the write is dropped here.
+            self._packed.pop(key, None)
+            for k in [k for k in self._derived if k[0] == key]:
+                del self._derived[k]
+            if key in CACHED and isinstance(value, dict):
+                self._cache[key] = value
+            else:
+                self._cache.pop(key, None)
 
     # --- device rows ---------------------------------------------------------------------------------------------
     # The device list is a megabyte of JSON and something about one device changes with nearly every game event.
