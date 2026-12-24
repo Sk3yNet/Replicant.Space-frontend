@@ -44,12 +44,20 @@ DEAL_REASON = {"trade.completed": "paid in a trade", "contract.completed": "paid
                "megastructure.contributed": "contributed to a megastructure", "trade.created": "held in a trade's escrow"}
 
 
+def _window(since: str, hours: int = 48) -> str:
+    """The kept window for a shared db.recent_rows memo: never shorter than `hours`, so a caller asking for one day
+    doesn't trim the rows another caller needs for two."""
+    floor = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+    return min(since, floor)
+
+
 async def returned_by_cancel(db, since: str) -> dict[str, str]:
     """v3.5.2: a canceled print hands its components back (print.cancelled returned_device_codes): {code: when}."""
     import json as _json
     out: dict[str, str] = {}
-    for r in await db.fetchall("SELECT payload, created_at FROM events WHERE +event='print.cancelled' AND received_at >= ? "
-                               "AND julianday(created_at) >= julianday(?)", (since, since)):
+    # kept in memory and topped up (db.recent_rows): each device sync read these through the arrival index again
+    rows = await db.recent_rows("print-cancelled", "event='print.cancelled'", (), _window(since))
+    for r in [r for r in rows if (r.get("received_at") or "") >= since and _after_or_at(r.get("created_at"), since)]:
         try:
             p = _json.loads(r["payload"] or "{}") or {}
         except ValueError:
@@ -88,9 +96,10 @@ async def reasons(db, codes: list[str]) -> dict[str, str]:
     if left:
         since = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat(timespec="seconds")
         back = await returned_by_cancel(db, since)
-        for r in await db.fetchall(f"SELECT event, payload, created_at FROM events WHERE +event IN ({','.join('?' * len(DEAL_REASON))}) "
-                                   "AND received_at >= ? AND julianday(created_at) >= julianday(?) ORDER BY seq DESC",
-                                   (*DEAL_REASON, since, since)):
+        # two days of deal events, kept in memory and topped up with the rows stored since (db.recent_rows): read in
+        # full on every device sync with a device missing, this scan took 529 s live on 2026-12-23 and held the sync
+        rows = await db.recent_rows("gone-reasons", f"event IN ({','.join('?' * len(DEAL_REASON))})", tuple(DEAL_REASON), since)
+        for r in sorted([r for r in rows if _after_or_at(r.get("created_at"), since)], key=lambda r: r["seq"], reverse=True):
             text = r["payload"] or ""
             for c in [c for c in left if c not in out and c in text
                       and not (r["event"] == "print.started" and back.get(c, "") >= str(r["created_at"] or ""))]:

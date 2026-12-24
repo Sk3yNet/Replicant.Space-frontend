@@ -56,3 +56,34 @@ def test_a_slow_engine_read_never_holds_up_writes(tmp_path):
         assert (await slow)[0]["c"] == 3000000
         await db.close()
     asyncio.run(go())
+
+
+def test_a_read_passes_over_a_connection_stuck_in_a_long_scan(tmp_path):
+    """Live 2026-12-23: all three readers had one read each; the tie went to the first, 630 s into an events scan, and
+    every page of the full device read queued behind it (the list froze 74 min). Ties now go to a reader that isn't
+    stuck, and among equally loaded ones to the one whose oldest read began last."""
+    import time
+    from rsweb import db as dbmod
+
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite"))
+        await db.open()
+        a, b, c = db.rpool[:3]
+        now = time.monotonic()
+        for conn, began in ((a, now - 630), (b, now - 1), (c, now - 0.5)):
+            db._busy[id(conn)] = 1
+            db._began[id(conn)] = [began]
+        assert db._reader() is c                      # equal load: the newest read, never the stuck one
+        db._busy[id(b)], db._busy[id(c)] = 3, 3
+        db._began[id(b)] = [now - 1] * 3
+        db._began[id(c)] = [now - 0.5] * 3
+        assert db._reader() in (b, c)                 # busier but moving beats one stuck past STUCK_READ_S
+        db._began[id(b)] = [now - dbmod.STUCK_READ_S - 1] * 3
+        db._began[id(c)] = [now - dbmod.STUCK_READ_S - 2] * 3
+        assert db._reader() is a                      # all stuck: the least busy
+        for conn in (a, b, c):
+            db._busy[id(conn)], db._began[id(conn)] = 0, []
+        await db.fetchall("SELECT 1")
+        assert all(v == 0 for v in db._busy.values()) and not any(db._began.values())
+        await db.close()
+    asyncio.run(go())

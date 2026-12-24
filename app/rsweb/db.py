@@ -196,6 +196,7 @@ def now_iso() -> str:
 # several times per page and per tick). Each read gets its own copy of the top level and of each list item, so a
 # caller annotating star dicts (the map does) doesn't change the cached catalog.
 CACHED = {"stars"}
+STUCK_READ_S = 5.0   # a read connection busy this long with one statement is passed over while another is free
 READ_POOL = max(1, min(8, int(os.environ.get("DB_READERS", "3") or 3)))   # page read connections
 SPLIT_KEYS = ("devices", "inventory", "stars")   # their VIRT… (simulated) part goes to sim:<key>
 # lists stored one row per item (device_rows) instead of one JSON value: key -> the item field that names the row (None:
@@ -266,6 +267,7 @@ class DB:
         self.rconn: aiosqlite.Connection | None = None   # the first of rpool (kept for older callers)
         self.rpool: list[aiosqlite.Connection] = []
         self._busy: dict[int, int] = {}       # id(read connection) -> reads under way on it
+        self._began: dict[int, list[float]] = {}   # id(read connection) -> when each read under way began (monotonic)
         self._cache: dict[str, Any] = {}
         self._derived: dict[tuple[str, str], Any] = {}
         self._packed: dict[str, bytes] = {}   # key -> the decoded value, marshaled (see kv_get)
@@ -349,7 +351,29 @@ class DB:
         On a read connection a slow read only delays itself."""
         if not self.rpool:   # tests that never opened the read connections
             return self.conn
-        return min(self.rpool, key=lambda c: self._busy.get(id(c), 0))   # the least busy one (first on a tie)
+        # the least busy one, passing over a connection stuck in a long read: an aiosqlite connection runs one statement
+        # at a time, so a read sent to it waits for the whole scan. Live 2026-12-23: with all three readers at one read
+        # each, the tie went to the first, which sat 630 s in the asteroid event scan, and every page of the full
+        # device read (vqueue.merge reads kv per page) queued behind it: the list froze 74 min and stock prints piled up.
+        now = time.monotonic()
+
+        def load(c):
+            began = self._began.get(id(c)) or ()
+            oldest = min(began) if began else now
+            return (now - oldest > STUCK_READ_S, self._busy.get(id(c), 0), -oldest)
+        return min(self.rpool, key=load)
+
+    def _enter(self, conn) -> float:
+        t = time.monotonic()
+        self._busy[id(conn)] = self._busy.get(id(conn), 0) + 1
+        self._began.setdefault(id(conn), []).append(t)
+        return t
+
+    def _leave(self, conn, t: float) -> None:
+        self._busy[id(conn)] -= 1
+        began = self._began.get(id(conn)) or []
+        if t in began:
+            began.remove(t)
 
     # --- generic helpers -------------------------------------------------
     async def execute(self, sql: str, params: Iterable[Any] = (), expiring: bool = False) -> aiosqlite.Cursor:
@@ -397,12 +421,12 @@ class DB:
     async def fetchall(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
         t0 = time.perf_counter()
         conn = self._reader()
-        self._busy[id(conn)] = self._busy.get(id(conn), 0) + 1
+        began = self._enter(conn)
         try:
             async with conn.execute(sql, tuple(params)) as cur:
                 rows = [dict(r) for r in await cur.fetchall()]
         finally:
-            self._busy[id(conn)] -= 1
+            self._leave(conn, began)
         perf.note_query((time.perf_counter() - t0) * 1000)
         return rows
 
@@ -464,12 +488,12 @@ class DB:
     async def fetchone(self, sql: str, params: Iterable[Any] = ()) -> dict | None:
         t0 = time.perf_counter()
         conn = self._reader()
-        self._busy[id(conn)] = self._busy.get(id(conn), 0) + 1
+        began = self._enter(conn)
         try:
             async with conn.execute(sql, tuple(params)) as cur:
                 row = await cur.fetchone()
         finally:
-            self._busy[id(conn)] -= 1
+            self._leave(conn, began)
         perf.note_query((time.perf_counter() - t0) * 1000)
         return dict(row) if row else None
 

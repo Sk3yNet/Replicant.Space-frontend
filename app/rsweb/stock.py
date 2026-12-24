@@ -333,7 +333,9 @@ class StockMixin:
             return out
         orders = await self.db.kv_get(ORDERS_KV, {}) or {}
         hub_orders = await self.db.kv_get(HUB_ORDERS_KV, {}) or {}
-        synced = ((await self.db.kv_get(SYNC_KV, {})) or {}).get("at")
+        sync = (await self.db.kv_get(SYNC_KV, {})) or {}
+        # a failed or incomplete read kept the old list: nothing ordered since has been seen
+        synced = sync.get("at") if sync.get("ok", True) else "0001-01-01T00:00:00+00:00"
         t_now = datetime.now(timezone.utc)
 
         def recent(code: str) -> bool:

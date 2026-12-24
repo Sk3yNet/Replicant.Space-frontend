@@ -954,7 +954,8 @@ class Worker:
                 if o.get("_unconfirmed"):
                     marked += 1
             rows = await self.db.kv_get(self.DRIFT_KV, []) or []
-            rows.append({"at": now_iso(), "s": round(time.time() - t0, 1), "devices": len(devices), "changed": n,
+            rows.append({"at": now_iso(), "s": round(time.time() - t0, 1), "pages_s": getattr(self, "_pages_s", None),
+                         "devices": len(devices), "changed": n,
                          "fields": fields, "marked": marked})
             await self.db.kv_set(self.DRIFT_KV, rows[-200:])
         except Exception:
@@ -1105,8 +1106,10 @@ class Worker:
         await asyncio.sleep(random.random() * 3)
         while True:
             try:
-                await fn()
-                await self.db.kv_set(f"sync:{name}", {"ok": True, "at": now_iso()})
+                if await fn() is False:   # read, but not taken (sync_devices kept the last list): not fresh
+                    await self.db.kv_set(f"sync:{name}", {"ok": False, "at": now_iso(), "error": "incomplete read, last list kept"})
+                else:
+                    await self.db.kv_set(f"sync:{name}", {"ok": True, "at": now_iso()})
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -1206,6 +1209,7 @@ class Worker:
         else:   # more pages than the cap: the newest devices (highest ids, e.g. fresh prints) would be cut off
             partial = True
             log.warning("device sync stopped at %s pages (%s devices) with more to read", MAX_DEVICE_PAGES, len(devices))
+        self._pages_s = round(time.time() - t0, 1)   # the game's part of the read, for device_sync_drift
         mine = set(await self.db.kv_get("replicants", {}) or {})   # someone else's device: not ours to keep or miss
         devices = [d for d in devices if not foreign(d, mine)]
         prev = [d for d in await self.db.kv_get("devices", []) or [] if not foreign(d, mine)]
@@ -1251,7 +1255,7 @@ class Worker:
         if merged is None:
             self._short_streak = (short, streak[1] + 1 if streak[0] == short else 1)
             log.warning("device sync returned an incomplete list (%s → %s); keeping the previous one", len(prev), len(devices))
-            return
+            return False   # sync:devices stays not-ok: stock.unseen and others must not take the old list for a fresh one
         self._short_streak = (None, 0)
         devices = merged
         # an order answered while this list was being paged: its pages may predate the order, so the answer stays

@@ -854,6 +854,10 @@ def test_stock_is_not_ordered_again_until_the_device_list_shows_the_order(client
     for _ in range(3):   # the device list is frozen: each pass would find another idle factory and still 2 short
         client.portal.call(eng.stock_pass)
     assert len(jobs()) == 1
+    # a later read that came back incomplete kept the old list: still not seen
+    client.portal.call(db.kv_set, "sync:devices", {"ok": False, "at": "2099-01-01T00:00:00+00:00", "error": "incomplete"})
+    client.portal.call(eng.stock_pass)
+    assert len(jobs()) == 1
     # a full read finishes after the order (it shows the queued print): the pass trusts the list again
     client.portal.call(db.kv_set, "sync:devices", {"ok": True, "at": "2099-01-01T00:00:00+00:00"})
     client.portal.call(eng.stock_pass)

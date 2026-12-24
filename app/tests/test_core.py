@@ -596,6 +596,37 @@ def test_sync_devices_with_empty_first_page(client):
     assert len(devs) == n and sum(1 for d in devs if d.get("location_stale")) == 5
 
 
+def test_an_incomplete_device_read_is_not_marked_fresh(client):
+    """An empty or far shorter list keeps the last one; sync:devices must then not say ok, or stock.unseen (and anything
+    else trusting it) takes the old list for one read after its orders (the 2026-12-23 print pile-up)."""
+    import asyncio
+    w = client.app.state.worker
+    db = client.app.state.db
+    client.portal.call(w.sync_devices)
+    app = client.app.state.api.http._transport.app
+    from starlette.routing import Route
+    from starlette.responses import JSONResponse
+
+    async def empty(request):
+        return JSONResponse({"devices": [], "next_cursor": None})
+    app.router.routes.insert(0, Route("/v1/devices", empty))
+
+    async def one_round():
+        task = asyncio.create_task(w._poll_loop("devtest", 3600, w.sync_devices))
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if await db.kv_get("sync:devtest"):
+                break
+        task.cancel()
+    try:
+        assert client.portal.call(w.sync_devices) is False
+        client.portal.call(one_round)
+    finally:
+        app.router.routes.pop(0)
+    st = client.portal.call(db.kv_get, "sync:devtest")
+    assert st and st["ok"] is False and "incomplete" in st["error"]
+
+
 def test_bound_controller_drops_its_work_and_leaves():
     from rsweb import loadouts as lo
     stars = {"FAL": {"position": {"x": 0, "y": 0, "z": 0}}, "ITHVALAI": {"position": {"x": 1, "y": 0, "z": 0}, "entry_point": "ITHVALAI-2-L4"}}
