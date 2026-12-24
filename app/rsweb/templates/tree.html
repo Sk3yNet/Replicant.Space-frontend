@@ -73,7 +73,7 @@
       {% if s.counts.stowed %}<span class="pill small">{{ s.counts.stowed }} stowed</span>{% endif %}
       {% for r in s.replicants %}<span class="pill st-move small">⬢ {{ r }}</span>{% endfor %}
       {% if phases.get(s.star) %}<a class="pill small" href="/fleets" onclick="event.stopPropagation()" title="stationed here">◆ {{ phases[s.star] }}</a>{% endif %}
-      <a class="small" href="/systems/{{ s.star }}" onclick="event.stopPropagation()">system view →</a>
+      {% if s.star != "?" %}<a class="small" href="/systems/{{ s.star }}" onclick="event.stopPropagation()">system view →</a>{% endif %}
     </summary>
     <div class="tchildren">
       {% for g in s.groups %}{{ type_group(g, s.star) }}{% endfor %}

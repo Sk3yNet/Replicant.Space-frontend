@@ -273,6 +273,9 @@ SWOOP_FOCUS_S = 180   # a swoop run: 20 s warmup + 5 rounds of up to 20 s, with 
 DIGEST_REPLAY_ALWAYS = {"scan.completed", "search.completed", "print.completed", "event.discovered",
                         "event.completed", "system.object_detected"}
 
+_LATER: set = set()   # delayed follow-up tasks (asyncio keeps only weak references to tasks)
+
+
 class Worker:
     def __init__(self, settings: Settings, db: DB, api: RSClient, hub: Hub):
         self.s, self.db, self.api, self.hub = settings, db, api, hub
@@ -1520,7 +1523,9 @@ class Worker:
                 await self.sync_catalogue()
             except Exception:   # never let this break anything
                 log.exception("merging prospect stars failed")
-        asyncio.create_task(later(), name="prospect-catalogue")
+        t = asyncio.create_task(later(), name="prospect-catalogue")
+        _LATER.add(t)   # held, so the loop's weak reference doesn't let it be collected mid-sleep
+        t.add_done_callback(_LATER.discard)
 
     async def sync_catalogue(self) -> None:
         try:  # 1/min limit on the catalog; we only ask every 30 minutes.
