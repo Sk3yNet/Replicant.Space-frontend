@@ -474,6 +474,23 @@ def test_managed_by_folds_in_new_ami_events_and_replays_after_a_delete(tmp_path)
         assert await managed_by(db) == {"D1": "C1", "D3": "C2"}
         await db.execute("DELETE FROM events WHERE event='ami.adopted'")   # a simulation's events removed
         assert await managed_by(db) == {"D1": "C1"}
+        await ev("ami.adopted", "C2", ["D4"])
+        assert await managed_by(db) == {"D1": "C1", "D4": "C2"}
+        await db.close()
+        # after a restart the saved fold is picked up: only newer events are read (live 2026-12-24: the replay of every
+        # ami.* event held the first engine pass ~25 min)
+        db = DB(str(tmp_path / "m.sqlite"))
+        await db.open()
+        reads = []
+        real = db.fetchall
+
+        async def spy(sql, params=()):
+            reads.append(params)
+            return await real(sql, params)
+        db.fetchall = spy
+        await ev("ami.adopted", "C3", ["D5"])
+        assert await managed_by(db) == {"D1": "C1", "D4": "C2", "D5": "C3"}
+        assert reads and reads[0][0] > 0
         await db.close()
     asyncio.run(go())
 

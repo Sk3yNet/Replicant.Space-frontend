@@ -25,6 +25,7 @@ def runs(kind: str | None, device_type: str | None) -> bool:
     """A controller of this kind runs devices of this type."""
     t = device_type or ""
     return bool(kind) and kind in DRONE_FOR_KIND and (DRONE_FOR_KIND[kind] in t or t in ALSO_ADOPTS.get(kind, ()))
+MANAGED_KV = "ami_managed"   # managed_by's fold of the ami.* events: {seq, out}
 FINISHED = ("directive.completed", "directive.cleared", "directive.paused")
 
 
@@ -51,10 +52,20 @@ async def managed_by(db) -> dict[str, str]:
     # over only when a delete may have taken kept events (db.gen["kept"]: adoptions and releases are kept for ever).
     # Until 1.619.0 a COUNT(*) of every ami.* event on each call detected deletes, and each daily clean-up of week-old
     # digests (about 230,000 rows) then replayed all the rest.
+    # The fold is also saved (kv MANAGED_KV) and picked up after a restart: replaying every ami.* event from the start
+    # (a week of digests, adoptions for ever) held the first engine pass after each deploy ~25 min (live 2026-12-24,
+    # one statement reading events since seq 0 for 6+ minutes before the decode). A reset (kept events deleted) starts
+    # over from the events and drops the saved fold.
     gen = getattr(db, "gen", {}).get("kept", 0)
-    memo = db.__dict__.setdefault("_managed_memo", {"seq": 0, "gen": gen, "out": {}})
+    memo = db.__dict__.get("_managed_memo")
+    if memo is None:
+        saved = await db.kv_get(MANAGED_KV, None)
+        ok = isinstance(saved, dict) and isinstance(saved.get("out"), dict) and isinstance(saved.get("seq"), int)
+        memo = db.__dict__["_managed_memo"] = {"seq": saved["seq"] if ok else 0, "gen": gen,
+                                               "out": dict(saved["out"]) if ok else {}}
     if memo.get("gen") != gen:
         memo.update(seq=0, gen=gen, out={})
+        await db.kv_set(MANAGED_KV, {"seq": 0, "out": {}})
     rows = await db.fetchall("SELECT seq, device_code, event, payload FROM events WHERE (event >= 'ami.' AND event < 'ami/') AND seq > ? "
                              "ORDER BY seq", (memo["seq"],))
     out: dict[str, str] = memo["out"]
@@ -76,6 +87,7 @@ async def managed_by(db) -> dict[str, str]:
                 out.pop(code, None)
     if rows:
         memo["seq"] = rows[-1]["seq"]
+        await db.kv_set(MANAGED_KV, {"seq": memo["seq"], "out": out})
     out = dict(out)
     # the device list's own `controller_device_code` is authoritative whenever the game sends it
     for d in await db.kv_get("devices", []) or []:
