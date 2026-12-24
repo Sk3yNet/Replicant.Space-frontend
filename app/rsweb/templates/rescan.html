@@ -2,7 +2,7 @@
 {% block title %}Life rescan{% endblock %}
 {% block content %}
 <h1>Life rescan <span class="muted small">{{ st.region | title }}, {{ st.species | title }}</span></h1>
-<p class="muted small">{{ st.why }}. Habitable-zone terrestrial and super earth planets surveyed before
+<p class="muted small">{{ st.why }}. {{ "Habitable-zone terrestrial and super earth planets" if st.filter == "hz_rocky" else "Planets (not moons)" }} surveyed before
   {{ st.before | local }} are surveyed again by the survey fleets based in the region: a system with such planets counts
   as not surveyed, and the fleet's drones fly to each planet and scan it. A trial of a few systems comes first; a new
   find opens the whole region, none stops it.</p>

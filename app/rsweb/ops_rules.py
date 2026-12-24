@@ -755,7 +755,7 @@ class OpsRules:
             return {}
         gen = getattr(self.db, "gen", {}).get("systems")
         memo = getattr(self, "_rescan_memo", None)
-        key = (gen, st["region"])
+        key = (gen, st["region"], st["filter"])
         if gen is None or not memo or memo[0] != key:
             scans = {}
             for r in await self.db.fetchall("SELECT star, data FROM systems"):
@@ -765,7 +765,7 @@ class OpsRules:
                     continue
             by = await self.star_lookup("by")
             region_of = {k: (v or {}).get("region") for k, v in by.items()}
-            memo = (key, await off_loop(lr.candidates, scans, region_of, st["region"]))
+            memo = (key, await off_loop(lr.candidates, scans, region_of, st["region"], st["filter"]))
             self._rescan_memo = memo
         known = {b["designation"] for b in await traffic.life_bodies(self.db, await season.reset_at(self.db))
                  if lr.species_match(b.get("species"), st["species"])}
@@ -788,9 +788,15 @@ class OpsRules:
         from . import liferescan as lr
         import math
         st = lr.state(await self.db.kv_get(lr.KV, None))
+        url = "/rescan"
+        if st["filter"] != lr.FILTER and st["phase"] != "run":
+            # a campaign under an older filter (1.628.0: habitable-zone rocky planets only) starts over with a trial
+            st = lr.restart(st)
+            await self.db.kv_set(lr.KV, st)
+            await self.log("survey", "life rescan widened to every planet of the region (moons left out): a new trial "
+                                     f"starts ({url})", notify=True)
         if st.get("paused") or st["phase"] in ("done", "stopped"):
             return []
-        url = "/rescan"
         if st["phase"] == "new":
             pend = await self.life_rescan_pending(whole=True)
             if not pend:
@@ -811,7 +817,7 @@ class OpsRules:
                       started=now_iso(), seq0=int(row["m"] or 0) if row else 0,
                       total=sum(len(v) for v in pend.values()))
             await self.db.kv_set(lr.KV, st)
-            await self.log("survey", f"life rescan ({st['why']}): {st['total']} habitable-zone rocky planet(s) in "
+            await self.log("survey", f"life rescan ({st['why']}): {st['total']} planet(s) in "
                                      f"{len(pend)} {st['region'].title()} system(s) were surveyed before the release. "
                                      f"Trial first: the survey fleets rescan {len(st['trial_bodies'])} planet(s) in "
                                      f"{', '.join(trial)} ({url})", notify=True)

@@ -23,8 +23,10 @@ def _scans():
 REGION = {"NIO": "gamma", "WII": "gamma", "FAR": "gamma", "SOLX": "alpha"}
 
 
-def test_only_rocky_habitable_zone_planets_of_the_region_surveyed_before_the_release():
-    c = lr.candidates(_scans(), REGION, "gamma")
+def test_every_planet_of_the_region_surveyed_before_the_release():
+    """Joe 2026-12-24: widened from habitable-zone rocky planets (4 of the first 5 new worlds were outside the zone)."""
+    assert lr.candidates(_scans(), REGION, "gamma")["NIO"] == ["NIO-1", "NIO-2", "NIO-3", "NIO-4"]
+    c = lr.candidates(_scans(), REGION, "gamma", "hz_rocky")
     assert c == {"NIO": ["NIO-1", "NIO-3"], "WII": ["WII-2"], "FAR": ["FAR-1"]}
     surveyed = {"NIO-1": OLD, "NIO-3": NEW, "WII-2": OLD}   # FAR-1 never surveyed: the ordinary survey's work
     assert lr.pending(c, surveyed, set(), lr.DEFAULT["before"]) == {"NIO": ["NIO-1"], "WII": ["WII-2"]}
@@ -57,6 +59,8 @@ def test_the_trial_opens_the_region_on_a_new_find_and_stops_without_one(client):
         client.portal.call(db.execute, "INSERT OR REPLACE INTO systems(star, data, updated_at) VALUES(?,?,?)",
                            (star, json.dumps(scan), OLD))
     client.portal.call(db.kv_set, "surveyed", {"NIO-1": OLD, "NIO-3": OLD, "WII-2": OLD})
+    # 1.628.0's campaign (habitable-zone rocky planets) stopped without a find: it starts over under the wider filter
+    client.portal.call(db.kv_set, lr.KV, {**lr.DEFAULT, "phase": "stopped", "trial": ["WII"], "trial_found": []})
     by = {s: {"designation": s, "region": r} for s, r in REGION.items()}
     xyz = {"NIO": (0.0, 0.0, 0.0), "WII": (5.0, 0.0, 0.0), "FAR": (90.0, 0.0, 0.0), "SOLX": (500.0, 0.0, 0.0)}
     real = e.star_lookup
@@ -78,7 +82,8 @@ def test_the_trial_opens_the_region_on_a_new_find_and_stops_without_one(client):
         lr.TRIAL_SYSTEMS, lr.TRIAL_BODIES = 3, 6
     st = client.portal.call(db.kv_get, lr.KV, None)
     assert st["phase"] == "trial" and st["trial"] == ["NIO"] and st["trial_bodies"] == ["NIO-1", "NIO-3"]
-    assert st["total"] == 3 and "Trial first" in logs[-1]
+    assert st["total"] == 3 and st["filter"] == "planets" and st["earlier"]["trial"] == ["WII"]
+    assert "widened" in logs[0] and "Trial first" in logs[-1]
     # while the trial runs only its systems count as not surveyed
     assert client.portal.call(e.life_rescan_pending) == {"NIO": ["NIO-1", "NIO-3"]}
     client.portal.call(db.kv_set, "ami_surveyed", {"NIO": OLD, "WII": OLD})

@@ -4,9 +4,10 @@ Game v4.2.0 (2026-12-23, "Gamma Expedition"): "the Waiolani have revealed their 
 a thousand of their communities are now detectable on planetary scans." Our survey marks from before the release say
 those planets are done, so neither the survey fleets nor the auto survey would ever look again (Joe 2026-12-23).
 
-Which planets: every Waiolani world in our scans (49, 11-30 to 12-23) was a terrestrial or super earth planet in its
-star's habitable zone, while their temperatures (-84 to 256 C) and pressures (0 to 52 atm) were all over the place, so
-only the zone and the kind of planet filter; moons, giants and everything outside the zone are left alone.
+Which planets: every planet of the region (moons left out). The first campaign took only habitable-zone terrestrial
+and super earth planets (all 49 Waiolani worlds scanned before the release were such), but its trial found none, and
+4 of the first 5 worlds found after the release were outside the zone, one an ice giant (Joe 2026-12-24: widen it).
+A campaign saved under an older filter starts over with a new trial (FILTER).
 
 How: the campaign (kv KV) starts with a trial of a few systems nearest the region's survey fleets. Explore fleets count
 a system with planets left to rescan as not surveyed: auto-scout picks it, the deploy phase unloads there, and the work
@@ -20,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 KV = "life_rescan"
+FILTER = "planets"      # every planet; "hz_rocky" was 1.628.0's habitable-zone terrestrial / super earth planets
 DEFAULT = {"region": "gamma", "before": "2026-12-23T09:00:00+00:00", "species": "waiolani",
            "why": "game v4.2.0: the Waiolani revealed over a thousand communities across Gamma"}
 ROCKY = {"terrestrial", "super earth"}
@@ -32,19 +34,23 @@ def _norm(s: Any) -> str:
     return " ".join(str(s or "").lower().replace("_", " ").split())
 
 
-def qualifies(p: dict) -> bool:
-    """A rocky planet (terrestrial or super earth) in its star's habitable zone."""
-    return bool(isinstance(p, dict) and p.get("designation") and p.get("in_habitable_zone") is True
-                and _norm(p.get("type")) in ROCKY)
+def qualifies(p: dict, filt: str = FILTER) -> bool:
+    """A planet of the system scan (FILTER "planets"), or ("hz_rocky") a terrestrial or super earth planet in its
+    star's habitable zone."""
+    if not (isinstance(p, dict) and p.get("designation")):
+        return False
+    if filt == "hz_rocky":
+        return p.get("in_habitable_zone") is True and _norm(p.get("type")) in ROCKY
+    return True
 
 
-def candidates(scans: dict[str, dict], region_of: dict[str, Any], region: str) -> dict[str, list[str]]:
+def candidates(scans: dict[str, dict], region_of: dict[str, Any], region: str, filt: str = FILTER) -> dict[str, list[str]]:
     """{star: [planet designations that qualify]} for the scanned systems of `region`."""
     out: dict[str, list[str]] = {}
     for star, scan in scans.items():
         if _norm(region_of.get(star)) != _norm(region) or not isinstance(scan, dict):
             continue
-        bodies = [p["designation"] for p in scan.get("planets") or [] if qualifies(p)]
+        bodies = [p["designation"] for p in scan.get("planets") or [] if qualifies(p, filt)]
         if bodies:
             out[star] = bodies
     return out
@@ -86,8 +92,16 @@ def state(raw: Any) -> dict:
     st = dict(raw) if isinstance(raw, dict) else {}
     for k, v in DEFAULT.items():
         st.setdefault(k, v)
+    st.setdefault("filter", "hz_rocky" if st.get("phase") else FILTER)   # saved before filters had a name: 1.628.0's
     st.setdefault("phase", "new")   # new → trial → run → done; stopped (no finds, or by hand)
     return st
+
+
+def restart(st: dict) -> dict:
+    """The campaign under the current FILTER: a new trial, what it already found kept in the log."""
+    keep = {k: st[k] for k in ("region", "before", "species", "why") if k in st}
+    return {**keep, "filter": FILTER, "phase": "new", "earlier": {k: st.get(k) for k in
+            ("filter", "phase", "trial", "trial_found", "judged", "found") if st.get(k) is not None}}
 
 
 def active(st: dict) -> bool:
