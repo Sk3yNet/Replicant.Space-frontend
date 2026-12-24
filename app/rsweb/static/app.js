@@ -387,3 +387,79 @@ document.addEventListener("htmx:afterSettle", () => fixDatalists());
   window.addEventListener("popstate", () => setTimeout(render, 0));
   document.addEventListener("DOMContentLoaded", () => { if (document.querySelector("[data-bm-page], [data-bookmarks]")) load(); });
 })();
+
+// Help (pagehelp.py). The page's ? panel closes with its ✕, Escape or a click elsewhere. On a touchscreen, where hover
+// doesn't exist, a tap on text with a tooltip (title) shows it, and a long press shows a button's or link's tooltip
+// without pressing it; .tip and .term marks open by focus (CSS).
+(() => {
+  document.addEventListener("click", (e) => {
+    const x = e.target.closest(".ph-x");
+    if (x) { const d = x.closest("details"); if (d) d.open = false; return; }
+    document.querySelectorAll("details.page-help[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelectorAll("details.page-help[open]").forEach(d => { d.open = false; });
+  });
+  // In a window of the command screen or the desk, the ? moves into the window's title bar, and on the galaxy page
+  // into the map's tool bar, so it never covers the page; its panel then opens below it, fixed to the screen.
+  const dock = () => {
+    document.querySelectorAll(".dw-body > main > details.page-help, #win-body > main > details.page-help, body.fill-page > main > details.page-help").forEach(d => {
+      const win = d.closest(".desk-win, #win");
+      const bar = win ? win.querySelector(".dw-bar, .win-bar") : document.getElementById("map-tools");
+      if (!bar) return;
+      bar.querySelectorAll(":scope > details.page-help").forEach(o => o.remove());
+      d.classList.add("docked");
+      if (win) bar.insertBefore(d, bar.querySelector(":scope > button, :scope > a")); else bar.appendChild(d);
+    });
+  };
+  dock();
+  let dockT = null;
+  new MutationObserver(() => { clearTimeout(dockT); dockT = setTimeout(dock, 30); }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("page-help") || !d.open) return;
+    document.querySelectorAll("details.page-help[open]").forEach(o => { if (o !== d) o.open = false; });
+    if (!d.classList.contains("docked")) return;
+    const r = d.querySelector("summary").getBoundingClientRect(), b = d.querySelector(".ph-body");
+    b.style.top = Math.round(r.bottom + 6) + "px";
+    b.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + "px";
+  }, true);
+  const coarse = () => window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  let box = null, timer = null, held = null, startXY = null;
+  const hide = () => { if (box) { box.remove(); box = null; } };
+  const show = (el, text) => {
+    hide();
+    box = document.createElement("div");
+    box.id = "tap-tip"; box.setAttribute("role", "tooltip"); box.textContent = text;
+    document.body.appendChild(box);
+    const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    let left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
+    let top = r.bottom + 8; if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+    box.style.left = left + "px"; box.style.top = top + "px";
+  };
+  const titled = (t) => { const el = t && t.closest && t.closest("[title]"); return el && el.getAttribute("title") ? el : null; };
+  const ACTIVE = "a, button, input, select, textarea, summary, label, [onclick], [hx-get], [hx-post]";
+  document.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch" && !coarse()) return;
+    held = null;
+    if (box && !box.contains(e.target)) hide();
+    const el = titled(e.target);
+    if (!el || !el.matches(ACTIVE)) return;
+    startXY = [e.clientX, e.clientY];
+    clearTimeout(timer);
+    timer = setTimeout(() => { held = el; show(el, el.getAttribute("title")); }, 550);
+  }, true);
+  const cancel = (e) => {
+    if (startXY && e && e.type === "pointermove" && Math.hypot(e.clientX - startXY[0], e.clientY - startXY[1]) < 10) return;
+    clearTimeout(timer); startXY = null;
+  };
+  ["pointerup", "pointercancel", "pointermove"].forEach(t => document.addEventListener(t, cancel, true));
+  document.addEventListener("contextmenu", (e) => { if (held) e.preventDefault(); }, true);
+  document.addEventListener("click", (e) => {
+    if (held) { e.preventDefault(); e.stopPropagation(); held = null; return; }   // the long press only showed help
+    if (!coarse()) return;
+    const el = titled(e.target);
+    if (el && !el.matches(ACTIVE) && !el.closest(ACTIVE)) show(el, el.getAttribute("title"));
+  }, true);
+  window.addEventListener("scroll", hide, { passive: true, capture: true });
+})();

@@ -55,6 +55,12 @@ reloading the screen. It is black with steel window frames and an accent color y
 bar and the outliner a pull-up sheet. Account, Diagnostics and Console are in the menu under your
 name. Each rule's settings are on the page it works on, in a collapsed *Rules* panel. Everything below is described in
 full in the **[feature guide](docs/FEATURES.md)**.
+
+**Help for new players** (every interface, phones too): a **?** at the top right of every page (in a window's title bar
+on the command screen and the desk) opens what that page is for, how to use it and the words it uses; *Help* in the
+header (the **?** in the top bar, or the menu) opens `/help`, every page's explainer and a glossary. Buttons and settings
+explain themselves on hover; on a touchscreen press and hold a button, or tap a dotted word or a small ? mark. The text
+lives in `app/rsweb/pagehelp.py`.
 Most pages update live: when devices, jobs or game events change, their cards redraw from the app's cache (no game
 calls) at most once a minute while the tab is visible, but not while you type in them; *● live* in the header pauses it. Your own orders and arrivals re-fetch the devices involved, so the device page shows the result within
 seconds, and a trip's countdown reaching zero loads the new location.
@@ -86,7 +92,7 @@ seconds, and a trip's countdown reaching zero loads the new location.
 | | [Jobs](docs/FEATURES.md#jobs) | colony station job boards, reputation, the job runner |
 | | [Lockers](docs/FEATURES.md#lockers) | equipment lockers: deliver the price, retrieve |
 | **Activity** | [Automations, Events, Messages, Contacts, Info beacons, Chatter, Notifications, Leaderboards, Blog](docs/FEATURES.md#activity-and-tools) | rules, jobs and log; history; BobNet; other players' profiles; information beacons and their comments; NPC chatter; alerts; boards; the game's blog |
-| **Menu** | Account · [Diagnostics · Console](docs/FEATURES.md#activity-and-tools) | server runs, [desktop wallpaper](docs/FEATURES.md#desktop-wallpaper-optional), [Claude connector](docs/FEATURES.md#claude-connector-optional-read-only-diagnostics); snapshots and performance; any API call |
+| **Menu** | Help · Account · [Diagnostics · Console](docs/FEATURES.md#activity-and-tools) | server runs, [desktop wallpaper](docs/FEATURES.md#desktop-wallpaper-optional), [Claude connector](docs/FEATURES.md#claude-connector-optional-read-only-diagnostics); snapshots and performance; any API call |
 
 ## Map legend
 

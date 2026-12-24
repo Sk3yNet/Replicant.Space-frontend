@@ -1107,6 +1107,7 @@ yield quota. The built-in *Mining Rush: spread out* order uses them.
 | **Blog** | read and search the game's blog, write a post as one of your replicants, edit or delete your own |
 | **Diagnostics** (menu) | a live snapshot (read-only GETs plus the app's state) with a mining diagnosis, downloadable as JSON; checkboxes pick its sections (request sections share the budget); Performance panel; feedback to the game's developers |
 | **Console** (menu) | call any API endpoint through the server-side client |
+| **Help** (menu, and the ? on every page) | each page's explainer (what it is for, how to use it, its words) and a glossary of game and app terms, for a new player; text in `pagehelp.py` (a new page adds its entry there; a test checks every menu page has one). On a touchscreen a long press on a button shows its tooltip, a tap on a dotted word or ? mark its definition |
 
 **Sector range**: any automated trip longer than a day at the game's surge pace (or of unknown length: the game's
 preview measures stars the catalog lacks) is never sent (Joe 2026-11-14; it waited for a Confirm before). Its job stops

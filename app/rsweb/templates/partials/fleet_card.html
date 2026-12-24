@@ -92,10 +92,10 @@
               title="Run the loadout pass for this fleet now: take fleetless devices at home, spares, prints, bring members home">Apply loadout now</button>
           {% elif r.rows | selectattr('short') | list %}<button type="button" class="small" hx-post="/fleets/{{ f.id }}/fill" hx-target="#fp-{{ f.id }}" title="Take idle spares of the missing types, nearest first">Fill from spares</button>
             <button type="button" class="small" hx-post="/fleets/{{ f.id }}/print" hx-target="#fp-{{ f.id }}" title="Take idle spares first, then print what they can't cover">Print what's missing</button>{% endif %}
-          <button class="small ghost" name="delete" value="1" hx-confirm="Delete fleet {{ f.name }}? Its devices lose the fleet's tag and become fleetless.">Delete</button>
+          <button class="small ghost" name="delete" value="1" hx-confirm="Delete fleet {{ f.name }}? Its devices lose the fleet's tag and become fleetless." title="Delete the fleet; its devices stay where they are, fleetless">Delete</button>
           {% set mates = (index or fleets or []) | selectattr('role', 'equalto', f.role) | rejectattr('id', 'equalto', f.id) | list %}
           {% if mates %}<select name="merge_into" title="Merge: every member joins the chosen fleet and this fleet is deleted"><option value="">merge into…</option>{% for x in mates %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select>
-          <button class="small ghost" name="merge" value="1" hx-confirm="Merge fleet {{ f.name }} into the chosen fleet? Its members join that fleet and this fleet is deleted.">Merge</button>{% endif %}
+          <button class="small ghost" name="merge" value="1" hx-confirm="Merge fleet {{ f.name }} into the chosen fleet? Its members join that fleet and this fleet is deleted." title="Move every member and the loadout into the fleet picked beside it">Merge</button>{% endif %}
         </div>
       </form>
       <div id="fp-{{ f.id }}"></div>
@@ -147,7 +147,7 @@
               {% if f.role == 'logistics' %}<label style="text-transform:none;display:inline" title="It leaves the fleet now, so no new run picks it, and finishes the run it's on. Tagged spare, it then gathers at the nearest hub for you to assign. The loadout wants one fewer of its type."><input type="checkbox" name="release" value="{{ d.device_code }}"> release after its run</label>{% endif %}</label>{% endfor %}
             <div hx-get="/fleets/{{ f.id }}/picker" hx-trigger="toggle once from:closest details" hx-swap="outerHTML"><span class="muted">loading devices to add…</span></div>
           </div>
-          <button class="small" style="margin-top:6px">Apply</button>
+          <button class="small" style="margin-top:6px" title="Remove the ticked devices and add the ones picked">Apply</button>
         </form></details>
     </div>
     <div>
@@ -164,9 +164,9 @@
           <button class="small" hx-post="/fleets/{{ f.id }}/control" hx-vals='{"action": "end"}' hx-swap="none"
                   hx-confirm="End the mission now? Controllers stop{{ ', every device returns to its place on a fleet carrier,' if f.points.now.available }} and the fleet stays where it is."
                   title="Stop work{{ ', bring every device back aboard its carriers' if f.points.now.available }}, stay in this system">End mission{{ ' &amp; board' | safe if f.points.now.available }}</button>
-          {% if m.status == 'stalled' %}<button class="small" hx-post="/fleets/{{ f.id }}/control" hx-vals='{"action": "resume"}' hx-swap="none">Retry</button>
+          {% if m.status == 'stalled' %}<button class="small" hx-post="/fleets/{{ f.id }}/control" hx-vals='{"action": "resume"}' hx-swap="none" title="Try the stalled step again now">Retry</button>
             {% if m.auto_retry and m.auto_retry.at and not m.comms_wait %}<span class="small muted" title="A stalled mission tries again by itself, waiting longer each time">retries by itself at {{ m.auto_retry.at[11:16] }} UTC</span>{% endif %}{% endif %}
-          <button class="small ghost" hx-post="/fleets/{{ f.id }}/control" hx-vals='{"action": "stop"}' hx-swap="none" hx-confirm="Stop the mission? Devices stay where they are.">Stop</button>
+          <button class="small ghost" hx-post="/fleets/{{ f.id }}/control" hx-vals='{"action": "stop"}' hx-swap="none" hx-confirm="Stop the mission? Devices stay where they are." title="Stop the mission where it is: devices stay put, nothing boards">Stop</button>
         </div>
       {% elif m.status in ('ended', 'stopped') %}
         <p class="small">Mission {{ m.status }}{% if m.log %}: {{ m.log[-1].text }}{% endif %}. The fleet stays where it is{% if f.station %}, not at its station,{% endif %} until you clear it.</p>
@@ -182,8 +182,8 @@
         {% endif %}
         {% if f.role == 'trade' %}
         <form class="row small" hx-post="/fleets/{{ f.id }}/auto-deals" hx-trigger="change" hx-target="#auto-{{ f.id }}" style="gap:14px;margin:6px 0">
-          <label style="text-transform:none"><input type="checkbox" name="auto_contracts" {{ 'checked' if f.auto_contracts }}> auto-fulfil contracts</label>
-          <label style="text-transform:none"><input type="checkbox" name="auto_trades" {{ 'checked' if f.auto_trades }}> auto-fulfil trades</label>
+          <label style="text-transform:none" title="When free, start the nearest approved contract your stockpiles can pay for"><input type="checkbox" name="auto_contracts" {{ 'checked' if f.auto_contracts }}> auto-fulfil contracts</label>
+          <label style="text-transform:none" title="When free, start the nearest approved shop trade your stockpiles can pay for (at most once a day each)"><input type="checkbox" name="auto_trades" {{ 'checked' if f.auto_trades }}> auto-fulfil trades</label>
           <span id="auto-{{ f.id }}" class="muted">When the fleet is free it starts the nearest one your stockpiles can pay for
             (contracts first; not where another player's ward or hub is; a trade at most once a day). Its own replicant fulfils.</span>
         </form>{% endif %}
@@ -194,16 +194,16 @@
           {% if f.heading %}<span class="muted">· heading {{ f.heading.label }} <span class="mono">({{ f.heading.vector | join(', ') }})</span>, ±{{ f.cone or 60 }}°</span>{% else %}<span class="muted">· no heading</span>{% endif %}
           {% if f.next_home %}<div class="lv-warning" style="margin-top:4px">Next home <b><a href="/systems/{{ f.next_home }}">{{ f.next_home }}</a></b> —
             moving at {{ f.next_home_at | local }}
-            <button class="small" hx-post="/fleets/{{ f.id }}/next-home" hx-vals='{"action": "now"}' hx-swap="none">go now</button>
-            <button class="small ghost" hx-post="/fleets/{{ f.id }}/next-home" hx-vals='{"action": "cancel"}' hx-swap="none">cancel</button></div>{% endif %}
+            <button class="small" hx-post="/fleets/{{ f.id }}/next-home" hx-vals='{"action": "now"}' hx-swap="none" title="Move to the next home now instead of waiting">go now</button>
+            <button class="small ghost" hx-post="/fleets/{{ f.id }}/next-home" hx-vals='{"action": "cancel"}' hx-swap="none" title="Stay at the current home: cancel this move">cancel</button></div>{% endif %}
           {% if f.path_note %}<div class="muted" style="margin-top:2px">{{ f.path_note }}</div>{% endif %}
           <form hx-post="/fleets/{{ f.id }}/path" hx-target="#path-{{ f.id }}" style="margin-top:4px">
             <div class="row" style="gap:12px;flex-wrap:wrap">
               {% if f.role == 'explore' %}
-              <label style="text-transform:none"><input type="checkbox" name="advance" {{ 'checked' if f.advance }}> advance along the heading</label>
-              <label style="text-transform:none">hops up to <input type="number" name="hop_ly" min="1" max="100" step="any" value="{{ f.hop_ly or 30 }}" style="width:4em"> ly</label>
+              <label style="text-transform:none" title="When every direction around home is prospected, move home to the farthest star ahead"><input type="checkbox" name="advance" {{ 'checked' if f.advance }}> advance along the heading</label>
+              <label style="text-transform:none" title="The farthest one advance may go">hops up to <input type="number" name="hop_ly" min="1" max="100" step="any" value="{{ f.hop_ly or 30 }}" style="width:4em"> ly</label>
               {% else %}
-              <label style="text-transform:none"><input type="checkbox" name="auto_relocate" {{ 'checked' if f.auto_relocate }}> move on when {{ f.home }} runs dry</label>
+              <label style="text-transform:none" title="When home has been dry for 2 hours, the fleet picks the best system ahead and moves there"><input type="checkbox" name="auto_relocate" {{ 'checked' if f.auto_relocate }}> move on when {{ f.home }} runs dry</label>
               {% set sn = f.stay_near or {} %}
               <label style="text-transform:none" title="each new home within this distance of the station, the home you last set by hand (blank: anywhere in the sector range); a home farther out is left at once">staying within <input type="number" name="stay_ly" min="1" max="1728" step="any" value="{{ sn.ly if sn.ly else '' }}" style="width:4.5em"> ly of its station {{ f.station_star or f.home }}</label>
               {% endif %}
@@ -213,14 +213,14 @@
               {% set h = f.heading or {} %}{% set hl = h.label or '' %}
               {% set hk = h.kind or ('outward' if hl.startswith('outward') else 'star' if ' toward ' in hl else 'custom' if h.vector else 'none') %}
               {% set hstar = h.star or (hl.split(' toward ')[-1] if ' toward ' in hl else '') %}
-              <select name="heading_kind" title="saved: {{ hl or 'no heading' }}">
+              <select name="heading_kind" title="The direction the fleet keeps moving in (saved: {{ hl or 'no heading' }})">
                 <option value="outward" {{ 'selected' if hk == 'outward' }}>outward from Sol through {{ f.home }}</option>
                 <option value="star" {{ 'selected' if hk == 'star' }}>toward a star…</option>
                 <option value="custom" {{ 'selected' if hk == 'custom' }}>custom x, y, z…</option>
                 <option value="none" {{ 'selected' if hk == 'none' }}>no heading</option></select>
               <input name="heading_star" placeholder="star" size="10" list="path-stars" value="{{ hstar }}">
               <input name="heading_vec" placeholder="x, y, z" size="14" value="{{ (h.vector | join(', ')) if hk == 'custom' else '' }}">
-              <label style="text-transform:none">cone ±<input type="number" name="cone" min="10" max="180" value="{{ f.cone or 60 }}" style="width:4em">°</label>
+              <label style="text-transform:none" title="How far off the heading, in degrees, a new home may lie">cone ±<input type="number" name="cone" min="10" max="180" value="{{ f.cone or 60 }}" style="width:4em">°</label>
               <button class="small">Save</button>
             </div>
           </form>
@@ -238,7 +238,7 @@
         </div>{% endif %}
         {% if f.role == 'explore' %}
         <form class="row small" hx-post="/fleets/{{ f.id }}/auto-scout" hx-trigger="change" hx-target="#scout-{{ f.id }}" style="gap:14px;margin:6px 0">
-          <label style="text-transform:none"><input type="checkbox" name="auto_scout" {{ 'checked' if f.auto_scout }}> auto-scout</label>
+          <label style="text-transform:none" title="Survey the nearest unsurveyed systems on its own, ring by ring"><input type="checkbox" name="auto_scout" {{ 'checked' if f.auto_scout }}> auto-scout</label>
           <label style="text-transform:none">within <input type="number" name="scout_radius" min="5" max="1728" step="5" value="{{ ((scout_radii or {}).get(f.home) or 100)|round|int }}" style="width:5em"> ly of {{ f.home }}</label>
           <span class="muted">(the same for every survey fleet based there) surveys the nearest unsurveyed systems within that distance of home, ring by ring (without a replicant aboard: only inside relay
             coverage), until a member is down to 50 % capacity — then home for repairs; it sets out again once everything is at 85 % or more.{% if f.scout_note %} <b>{{ f.scout_note }}</b>{% endif %}</span>
@@ -270,10 +270,10 @@
               {{ f.blocked_homes | join(', ') }}</div>{% endif %}
           {% endif %}
           {% if f.role == 'mining' %}
-            <label style="text-transform:none;display:block"><input type="checkbox" name="deliver"> Ferry while mining, to {{ (f.sends_to.name ~ ' (' ~ f.sends_to.home ~ ')') if f.sends_to and f.materials != 'supply' else 'the nearest fleet that takes materials in' }} (otherwise freighters haul it home on recall)</label>
+            <label style="text-transform:none;display:block" title="Freighters carry what is mined back while the miners keep working"><input type="checkbox" name="deliver"> Ferry while mining, to {{ (f.sends_to.name ~ ' (' ~ f.sends_to.home ~ ')') if f.sends_to and f.materials != 'supply' else 'the nearest fleet that takes materials in' }} (otherwise freighters haul it home on recall)</label>
             <label style="text-transform:none">Recall after exhausted for <input type="number" name="exhausted_minutes" value="30" style="width:56px"> min with no site being searched</label>
           {% endif %}
-          <div><button style="margin-top:6px">Launch mission</button>
+          <div><button style="margin-top:6px" title="Start now: the fleet gathers its loadout, travels to the target and works there">Launch mission</button>
             <label class="small" style="text-transform:none" title="Normally a fleet only leaves with its whole loadout in its home system"><input type="checkbox" name="partial"> Launch anyway (even if its loadout isn't complete)</label></div>
         </form>{% endif %}
         {% if m.status %}<div class="small muted">last mission: {{ m.status }} → {{ (m.targets or []) | join(', ') }}</div>{% endif %}

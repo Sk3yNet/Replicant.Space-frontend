@@ -26,6 +26,14 @@ async def stream_page(request: Request, user: str = Depends(current_user)):
     return await page(request, user, "stream.html", "stream", recent=await query_events(request, "", "", "", "", None, 150))
 
 
+@router.get("/help", response_class=HTMLResponse)
+async def help_page(request: Request, user: str = Depends(current_user)):
+    """What every page does and the glossary, for a new player (pagehelp.py; each page's own ? shows its part)."""
+    from . import pagehelp
+    return await page(request, user, "help.html", "help", pages=pagehelp.all_pages(),
+                      glossary=sorted(pagehelp.GLOSSARY.items()))
+
+
 @router.post("/events/backfill", response_class=HTMLResponse)
 async def events_backfill(request: Request, user: str = Depends(current_user)):
     try:

@@ -1,0 +1,13 @@
+{# The ? at the top right of every page: what the page is for and how to use it (help.py). A <details> opens on a
+   click or tap, so it works on phones and with scripts off. #}
+{% set PH = page_help(request.url.path, active) %}{% if PH and PH.key != 'help' %}
+<details class="page-help">
+  <summary title="What is this page and how do I use it?" aria-label="Help for this page">?</summary>
+  <div class="ph-body"><div class="row between"><b>{{ PH.title }}</b><button type="button" class="ghost small ph-x" title="Close help" aria-label="Close help">✕</button></div>
+    <p>{{ PH.what }}</p>
+    {% if PH.points %}<ul>{% for p in PH.points %}<li>{{ p }}</li>{% endfor %}</ul>{% endif %}
+    {% if PH.terms %}<dl class="ph-terms">{% for w, t in PH.terms %}<dt>{{ w }}</dt><dd>{{ t }}</dd>{% endfor %}</dl>{% endif %}
+    <p class="small muted">Hover over (or tap) a <span class="tip" tabindex="0" data-tip="Like this: a short explanation.">?</span>, a <span class="term" tabindex="0" data-tip="Words underlined like this have a definition.">dotted word</span> or a button to see what it does. On a phone, press and hold a button.
+      <a href="/help#{{ PH.key }}">Every page and the glossary</a></p>
+  </div>
+</details>{% endif %}

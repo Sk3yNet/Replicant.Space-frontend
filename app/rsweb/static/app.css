@@ -303,3 +303,37 @@ svg.system .scan-beam { fill: #8fd8ff; opacity: .35; animation: scan-pulse 1.6s 
 .species h3 { margin: 0 0 4px; } .species p { margin: 0 0 6px; overflow-wrap: anywhere; }
 .species .env { display: flex; flex-wrap: wrap; gap: 4px 6px; }
 .scroll-x { overflow-x: auto; max-width: 100%; }
+
+/* Help for a new player (pagehelp.py): the ? at the top right of every page, hover/tap tips and dotted glossary words. */
+.page-help { float: right; position: relative; z-index: 30; margin: 0 0 6px 10px; }
+.page-help.docked { float: none; margin: 0 4px; display: inline-block; vertical-align: middle; }
+.page-help.docked > summary { width: 24px; height: 24px; font-size: 13px; }
+.page-help.docked .ph-body { position: fixed; z-index: 1000; }
+.page-help > summary { list-style: none; cursor: pointer; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--accent);
+  color: var(--accent); display: flex; align-items: center; justify-content: center; font-weight: 700; background: var(--panel); user-select: none; }
+.page-help > summary::-webkit-details-marker { display: none; }
+.page-help[open] > summary, .page-help > summary:hover { background: var(--accent); color: var(--bg); }
+.ph-body { position: absolute; right: 0; top: 32px; width: min(440px, calc(100vw - 24px)); max-height: min(70vh, 640px); overflow: auto;
+  background: var(--panel2); border: 1px solid var(--accent); border-radius: 10px; padding: 12px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.55);
+  text-align: left; font-weight: normal; }
+.ph-body p { margin: 6px 0; } .ph-body ul { margin: 6px 0; padding-left: 18px; } .ph-body li { margin: 3px 0; }
+.ph-terms { margin: 8px 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; font-size: 13px; }
+.ph-terms dt { font-weight: 600; } .ph-terms dt::first-letter { text-transform: uppercase; } .ph-terms dd { margin: 0; color: var(--muted); }
+.help-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin: 12px 0; }
+.help-pages h2 { margin-top: 0; }
+#glossary .ph-terms { font-size: 14px; }
+a.help-link { font-weight: 700; }
+.tip { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; font-size: 10px;
+  font-weight: 700; border: 1px solid var(--muted); color: var(--muted); cursor: help; vertical-align: 1px; margin: 0 2px; position: relative; }
+.term { border-bottom: 1px dotted var(--muted); cursor: help; position: relative; }
+.tip:hover, .tip:focus { border-color: var(--accent); color: var(--accent); outline: none; }
+.tip:hover::after, .tip:focus::after, .term:hover::after, .term:focus::after { content: attr(data-tip); position: absolute; left: 50%;
+  top: calc(100% + 6px); transform: translateX(-50%); width: max-content; max-width: min(300px, 80vw); white-space: normal; z-index: 60;
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12.5px;
+  font-weight: normal; line-height: 1.4; text-transform: none; box-shadow: 0 4px 16px rgba(0,0,0,.5); pointer-events: none; }
+/* a title shown by a tap or long press on a touchscreen (app.js) */
+#tap-tip { position: fixed; z-index: 1000; max-width: min(320px, 90vw); background: var(--panel2); color: var(--text); border: 1px solid var(--accent);
+  border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.4; box-shadow: 0 6px 24px rgba(0,0,0,.6); }
+header.bar a.help-link { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid var(--accent); color: var(--accent); }
+header.bar a.help-link:hover { background: var(--accent); color: #fff; text-decoration: none; }

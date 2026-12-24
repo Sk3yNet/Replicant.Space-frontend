@@ -321,6 +321,8 @@ def ui_theme(request: Request | None) -> dict:
     return {"name": name, "scan": name == "terminal" and c.get(SCAN_COOKIE) != "off", "font": THEME_FONTS.get(name, "")}
 
 
+from . import pagehelp as _help  # noqa: E402
+templates.env.globals.update(page_help=_help.page_help, tip=_help.tip, term=_help.term)
 templates.env.globals.update(NAV=NAV, ui_mode=ui_mode, ui_accent=ui_accent, ui_theme=ui_theme, THEMES=THEMES)
 from . import tradepost as _tp  # noqa: E402
 templates.env.globals.update(price_text=_tp.price_text, hours_text=_tp.hours_text)

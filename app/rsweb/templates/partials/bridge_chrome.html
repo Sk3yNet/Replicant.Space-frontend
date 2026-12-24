@@ -12,11 +12,13 @@
   <a class="brand" href="/">◉ REPLICANT</a>
   <span class="spacer"></span>
   <div id="rate" sse-swap="rate">{% include "partials/rate.html" %}</div>
+  <a class="help-link" href="/help" title="Help: what every page does, and the glossary. Each window also has its own ? at the top right." aria-label="Help">?</a>
   <a class="needs" href="/notifications" title="Errors and mentions waiting for you">Needs you<span id="notif-badge" sse-swap="badge">{% include "partials/badge.html" with context %}</span></a>
   <button type="button" class="ghost" id="outliner-toggle" aria-label="Show or hide the outliner" aria-controls="outliner">☰</button>
   <details class="acct-menu">
     <summary class="small muted" title="Signed in via Google">{{ user }} ▾</summary>
     <div class="acct-list">
+      <a href="/help">Help &amp; glossary</a>
       <a href="/account">Account</a>
       <a href="/diagnostics">Diagnostics</a>
       <a href="/console">Console</a>

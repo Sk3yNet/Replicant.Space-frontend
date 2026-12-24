@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Help{% endblock %}
+{% block content %}
+<h1>Help</h1>
+<div class="card">
+  <p>This app plays Replicant Space for you while you're away: automation rules run on the server around the clock, and these pages show what they do and let you take over.
+    Every page has a <b>?</b> button at its top right that explains that page. Hover over (or tap) a <span class="tip" tabindex="0" data-tip="Like this.">?</span>, a <span class="term" tabindex="0" data-tip="Words underlined like this have a definition.">dotted word</span> or a button to see what it does; on a phone, press and hold a button.</p>
+  <p><b>Getting started:</b> check the <a href="/">Dashboard</a> first (what happened, what needs you), then <a href="/fleets">Fleets</a> (your groups of devices and what they're doing) and <a href="/automations">Automations</a> (the rules that run them).
+    The <a href="/map">Galaxy map</a> shows where everything is. Only errors on the red badge need you; warnings are handled by the app.</p>
+  <p class="small muted">Jump to: {% for p in pages %}<a href="#{{ p.key }}">{{ p.title }}</a>{{ ' · ' if not loop.last }}{% endfor %} · <a href="#glossary">Glossary</a></p>
+</div>
+<div class="help-pages">
+{% for p in pages %}<section class="card" id="{{ p.key }}"><h2>{{ p.title }}</h2><p>{{ p.what }}</p>
+  {% if p.points %}<ul>{% for x in p.points %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}</section>
+{% endfor %}
+</div>
+<section class="card" id="glossary"><h2>Glossary</h2>
+  <dl class="ph-terms">{% for w, t in glossary %}<dt>{{ w }}</dt><dd>{{ t }}</dd>{% endfor %}</dl>
+</section>
+{% endblock %}

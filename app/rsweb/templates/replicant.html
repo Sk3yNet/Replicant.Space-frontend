@@ -22,7 +22,7 @@
     <h2>Travel</h2>
     <form hx-post="/replicants/{{ code }}/travel" hx-target="#travel-result">
       {% with key="destination", systems=dest_systems, list_id="nearby-stars" %}{% include "partials/dest_picker.html" %}{% endwith %}
-      <div class="row" style="margin-top:6px"><input type="hidden" name="dry_run" value="1"><button>Preview route</button></div>
+      <div class="row" style="margin-top:6px"><input type="hidden" name="dry_run" value="1"><button title="Ask the game for the route and travel time without leaving">Preview route</button></div>
       <datalist id="nearby-stars">{% for s in nearby %}<option value="{{ s.designation }}">{{ s.distance_from_replicant }} ly</option>{% endfor %}</datalist>
     </form>
     <div id="travel-result"></div>
@@ -33,7 +33,7 @@
       {% for s in nearby %}<tr><td><a href="/systems/{{ s.designation }}">{{ s.designation }}</a> <span class="muted">{{ s.color }}</span>{% if s.has_hub %} <span class="pill">hub</span>{% endif %}
         {% if s.explored is false or (s.explored is not defined and s.designation not in explored) %} <span class="pill small" title="nobody has explored it yet">unexplored</span>{% endif %}</td>
         <td class="num">{{ s.distance_from_replicant }}</td><td class="num">{{ (s.estimated_travel_time or 0) | int }}s</td>
-        <td><button class="small ghost" hx-post="/replicants/{{ code }}/travel" hx-vals='{{ {"destination": (s.designation) | string, "dry_run": "1"} | tojson }}' hx-target="#travel-result">route</button></td></tr>
+        <td><button class="small ghost" hx-post="/replicants/{{ code }}/travel" hx-vals='{{ {"destination": (s.designation) | string, "dry_run": "1"} | tojson }}' hx-target="#travel-result" title="Preview the route to this star">route</button></td></tr>
       {% endfor %}
     </table>
     <div class="row small" style="margin-top:6px">
@@ -44,9 +44,9 @@
   <div class="card">
     <h2>Actions</h2>
     <div class="row">
-      <button hx-post="/replicants/{{ code }}/scan" hx-target="#act-result">System scan</button>
+      <button hx-post="/replicants/{{ code }}/scan" hx-target="#act-result" title="Scan this system: bodies, belts, devices and other players here">System scan</button>
       <form class="inline" hx-post="/replicants/{{ code }}/mine" hx-target="#act-result">
-        <select name="resource_type">{% for r in RESOURCES %}<option>{{ r }}</option>{% endfor %}</select><button>Mine</button>
+        <select name="resource_type">{% for r in RESOURCES %}<option>{{ r }}</option>{% endfor %}</select><button title="Mine the picked resource with this replicant's vessel, into the local stockpile">Mine</button>
         <button name="stop" value="1" class="ghost">Stop</button>
       </form>
     </div>
@@ -130,7 +130,7 @@
           hx-confirm="Send {{ rep.name or code }} through the slingshot to its linked matrix?">
       <div class="row">
         <select name="slingshot">{% for s in here_sl %}<option value="{{ s.device_code }}">{{ s.device_code }} → {{ s.linked_device or "not linked" }} ({{ (s.operational_capacity or 0) | round(0) | int }}%)</option>{% endfor %}</select>
-        <button>Slingshot</button>
+        <button title="Send the replicant through the FTL slingshot to the matrix it is linked to">Slingshot</button>
       </div>
     </form>
     {% elif not here_all %}<div class="muted small">No slingshot at {{ loc }} — the replicant fires one where it is.</div>{% endif %}

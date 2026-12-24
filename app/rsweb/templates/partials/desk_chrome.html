@@ -13,6 +13,7 @@
   <span id="desk-tabs" class="desk-tabs" aria-label="Collapsed windows"></span>
   <span class="spacer"></span>
   <div id="rate" sse-swap="rate">{% include "partials/rate.html" %}</div>
+  <a class="help-link" href="/help" title="Help: what every page does, and the glossary. Each window also has its own ? at the top right." aria-label="Help">?</a>
   <a class="needs" href="/notifications" title="Errors and mentions waiting for you">Needs you<span id="notif-badge" sse-swap="badge">{% include "partials/badge.html" with context %}</span></a>
   <details class="desk-launch" id="desk-layouts">
     <summary class="btn small ghost" title="Named window layouts, kept in this browser">Layouts ▾</summary>
@@ -27,6 +28,7 @@
   <details class="acct-menu">
     <summary class="small muted" title="Signed in via Google">{{ user }} ▾</summary>
     <div class="acct-list">
+      <a href="/help">Help &amp; glossary</a>
       <a href="/account">Account</a>
       <a href="/diagnostics">Diagnostics</a>
       <a href="/console">Console</a>

@@ -50,7 +50,7 @@
     is ordered again. {% if roll.long %}Long-range stations are on (Relay rollout below), so a chain may use one where it saves five relays or more.{% else %}Tick <i>long-range stations</i> under Relay rollout to let a chain cross gaps no relay spans.{% endif %}</p>
   <form class="row small" hx-post="/map/relays/target" hx-target="next .rt-out">
     <input type="hidden" name="action" value="add">
-    <label>System <input name="star" size="20" placeholder="e.g. ISOLITHOR"></label><button>Add target</button>
+    <label title="A system to connect to your network: the app plans the shortest relay chain there">System <input name="star" size="20" placeholder="e.g. ISOLITHOR"></label><button>Add target</button>
   </form><span class="rt-out"></span>
   {% if targets %}<table class="small"><tr><th>Target</th><th>State</th><th class="num" title="systems on the chain still without a working relay: on order (a spare on its way or a print) or not ordered yet">To deploy</th><th>Chain (hub side first)</th><th></th></tr>
     {% for s, t in targets | dictsort %}<tr><td><a href="/systems/{{ s }}">{{ s }}</a></td>
@@ -68,7 +68,7 @@
           <label title="the most new relays this target's chain may need (default 25, at most 150; 0 = default)">Allow up to
             <input name="max" type="number" min="0" max="150" size="4" value="{{ t.max or ((((t.near or [0, 0])[1] / 7.5) | round(0, 'ceil') | int) + 5 if t.near else 50) }}"> relays</label>
           <button class="small">Allow</button></form>{% endif %}
-        <button class="small ghost" hx-post="/map/relays/target" hx-vals='{{ {"action": "check", "star": s} | tojson }}' hx-target="next .rt-row">Check now</button>
+        <button class="small ghost" hx-post="/map/relays/target" hx-vals='{{ {"action": "check", "star": s} | tojson }}' hx-target="next .rt-row" title="Plan this target's relay chain again now">Check now</button>
         <button class="small ghost" hx-post="/map/relays/target" hx-vals='{{ {"action": "remove", "star": s} | tojson }}' hx-target="next .rt-row"
           hx-confirm="Stop working toward {{ s }}? Relay orders already made stay.">Remove</button><span class="rt-row"></span></td></tr>{% endfor %}
   </table>{% else %}<p class="muted small">No targets yet.</p>{% endif %}
@@ -87,11 +87,11 @@
     nearest seed whose radius it lies in. <i>Long-range stations</i>: once no system is left that a relay chain reaches,
     one a deep space relay station ({{ station.range | round(1) }} ly) reaches gets one; the Bridges above use them too.</p>
   <form class="row small" hx-post="/map/relays/rollout" hx-target="next .rr-out">
-    <label>Seeds <input name="seeds" size="30" value="{{ roll.seeds | join(' ') }}" placeholder="e.g. SOL FALQUORYX"></label>
-    <label>default radius <input name="radius" type="number" min="1" max="1000" step="1" value="{{ roll.radius | int }}" style="width:5em"> ly</label>
+    <label title="Systems the rollout grows outward from">Seeds <input name="seeds" size="30" value="{{ roll.seeds | join(' ') }}" placeholder="e.g. SOL FALQUORYX"></label>
+    <label title="How far from each seed relays are placed">default radius <input name="radius" type="number" min="1" max="1000" step="1" value="{{ roll.radius | int }}" style="width:5em"> ly</label>
     {% for s in roll.seeds %}<label>{{ s }} <input name="r_{{ s }}" type="number" min="1" max="1000" step="1"
       value="{{ (roll.radii[s] if s in roll.radii else roll.radius) | int }}" style="width:5em"> ly</label>{% endfor %}
-    <label><input type="checkbox" name="chained" value="1" {{ 'checked' if roll.chained }}> chained</label>
+    <label title="Place each new relay only where it links to the existing network"><input type="checkbox" name="chained" value="1" {{ 'checked' if roll.chained }}> chained</label>
     <label title="deep space relay stations ({{ station.range | round(1) }} ly) where no relay chain reaches"><input type="checkbox" name="long" value="1" {{ 'checked' if roll.long }}> long-range stations</label>
     {% if roll.on %}<button name="action" value="save">Save</button><button class="ghost" name="action" value="stop" title="Stop the rollout and cancel every relay print not started yet">Pause</button>
     {% else %}<button name="action" value="start">{{ 'Resume' if roll.paused else 'Start' }}</button><button class="ghost" name="action" value="save">Save</button>{% if not roll.paused %}<button class="ghost" name="action"

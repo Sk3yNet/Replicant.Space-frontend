@@ -52,7 +52,7 @@
     </dl>
     <h3>Tags</h3>
     <form class="inline" hx-post="/devices/{{ code }}/tags" hx-target="#tag-result">
-      <input name="add" placeholder="add tags (comma)"><input name="remove" placeholder="remove tags"><button class="small">Update</button>
+      <input name="add" placeholder="add tags (comma)" title="Tags the app acts on: spare (free for any fleet), to:SYSTEM (send it there), at:SPOT (keep it there), fleet:… (fleet member)"><input name="remove" placeholder="remove tags"><button class="small">Update</button>
     </form>
     <div id="tag-result"></div>
     {% if 'surge' not in (dev.features or []) %}<h3>Deliver</h3>
@@ -60,7 +60,7 @@
     <p class="muted small">Logistics carries it to a star, or on to a spot there (SOL-3, FALQUORYX-BELT-1).{% if dtags %} Now tagged: <span class="mono">{{ dtags | join(' ') }}</span>{% endif %}</p>
     <form class="inline" hx-post="/devices/{{ code }}/deliver" hx-target="#deliver-result">
       <span hx-get="/devices/{{ code }}/deliver-form" hx-trigger="load" hx-target="this" hx-swap="outerHTML"><input name="destination" placeholder="SOL or SOL-3" required></span>
-      <button class="small">Deliver</button>
+      <button class="small" title="Send this device to the place picked: the app finds a carrier and tags it to:/at: until it arrives">Deliver</button>
       {% if dtags %}<button class="small" name="clear" value="1" formnovalidate>Cancel delivery</button>{% endif %}
     </form>
     <div id="deliver-result"></div>{% endif %}
@@ -82,8 +82,8 @@
         <button>Run</button>
         <span class="small" title="Sends now, then again every N minutes until stopped">or repeat every
           <input name="every_minutes" type="number" min="1" value="10" style="width:4.5em"> min
-          <label style="text-transform:none"><input type="checkbox" name="stop_on_find"> stop at a find</label>
-          <button class="small" name="repeat" value="1">Repeat</button></span>
+          <label style="text-transform:none" title="Stop repeating at the first device or salvage found"><input type="checkbox" name="stop_on_find"> stop at a find</label>
+          <button class="small" name="repeat" value="1" title="Send this command now and again every N minutes until you stop it">Repeat</button></span>
       </div>
       <div id="cmd-fields"><p class="muted small">Pick a command to see its fields.</p></div>
     </form>

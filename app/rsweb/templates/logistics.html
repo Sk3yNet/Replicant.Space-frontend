@@ -16,7 +16,7 @@
   inside the network. Devices bound for another place are requests in this list too (<i>device moves</i>): one pass
   gives every free carrier its work, materials and devices together. Spare carriers and a fleet’s own only carry devices.</p>
 <div class="card">
-  <h2>Requests <button class="small" hx-post="/fleets/logistics/run" hx-target="#tx-run">Run now</button><span id="tx-run"></span></h2>
+  <h2>Requests <button class="small" hx-post="/fleets/logistics/run" hx-target="#tx-run" title="Plan deliveries now instead of waiting for the next pass (every 110 s)">Run now</button><span id="tx-run"></span></h2>
   {% if st.note %}<p class="muted">{{ st.note }}</p>{% endif %}
   <p class="muted small">Last pass {{ st.at | ago if st.at else 'not yet' }}.</p>
   {% if held_out %}<p class="small"><b>Held trips</b> <span class="muted">(their request is done, but the carriers stay on the job until you confirm or cancel it)</span></p>
@@ -31,7 +31,7 @@
       <td><form hx-post="/fleets/logistics/prefs" hx-target="next .tx-r" style="display:inline"><input type="hidden" name="req" value="{{ r.id }}">
         <select name="tier" onchange="this.form.requestSubmit()"><option value="">priority…</option>{% for t, n in tiers.items() %}<option value="{{ t }}"{% if r.tier != r.base_tier and r.tier == t %} selected{% endif %}>{{ t }} {{ n }}</option>{% endfor %}<option value="reset">its own</option></select>
         {% if r.confirm %}<button class="small" name="confirm" value="on" title="{{ ('about %d h of travel' % r.trip_h) if r.trip_h is not none else 'trip of unknown length' }}">Confirm</button>{% endif %}
-        {% if not r.paused and not r.reserved %}<button class="small" name="skip" value="{{ 'off' if r.skipped else 'on' }}">{{ 'Resume' if r.skipped else 'Skip' }}</button>{% endif %}</form>{% if on_way.get(r.id) %} {{ job_buttons(on_way[r.id]) }}{% endif %}<span class="tx-r"></span></td></tr>{% endfor %}
+        {% if not r.paused and not r.reserved %}<button class="small" name="skip" value="{{ 'off' if r.skipped else 'on' }}" title="{{ 'Let carriers take this request again' if r.skipped else 'Carriers leave this request alone until you resume it' }}">{{ 'Resume' if r.skipped else 'Skip' }}</button>{% endif %}</form>{% if on_way.get(r.id) %} {{ job_buttons(on_way[r.id]) }}{% endif %}<span class="tx-r"></span></td></tr>{% endfor %}
   </table>{% else %}<p class="muted">Nothing requested right now.</p>{% endif %}
   {% if st.far %}<p class="muted small">Not considered, beyond the sector range: {% for f in st.far %}{{ f.label }} ({{ f.ly }} ly){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
   {% for u in st.unmet or [] %}{% if not u.req %}<p class="lv-alert small">{{ u.why }}</p>{% endif %}{% endfor %}

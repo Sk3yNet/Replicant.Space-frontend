@@ -6,9 +6,9 @@
     <select id="map-from" title="Distances are measured from this replicant">
       {% for code, r in (replicants if replicants is defined and replicants is mapping else {}).items() %}<option value="{{ code }}">{{ r.name or code }}</option>{% endfor %}
     </select>
-    <button class="small" id="btn-top">top-down</button>
-    <button class="small" id="btn-home">my replicant</button>
-    <button class="small ghost" hx-post="/map/refresh" hx-target="#map-status">refresh catalog</button>
+    <button class="small" id="btn-top" title="Look straight down on the galaxy">top-down</button>
+    <button class="small" id="btn-home" title="Center the map on your replicant">my replicant</button>
+    <button class="small ghost" hx-post="/map/refresh" hx-target="#map-status" title="Read the star catalog from the game again">refresh catalog</button>
     <span id="map-status" class="small muted"></span>
     <details id="map-layers" class="map-fold">
       <summary>layers</summary>
@@ -39,13 +39,13 @@
       <div class="layer-group"><span class="layer-head">Clouds &amp; glows</span>
         <label title="Each galactic region gets its own background color, systems with no region a gray-blue one; the region the view is centered on has none, the others fade in with distance"><input type="checkbox" id="opt-regions" checked> region colors</label>
         <label title="Systems whose scan tags them hazardous, or that an incoming object still threatens (Defence): a red haze pulses around the star"><input type="checkbox" id="opt-mark-hazard" checked> hazards</label>
-        <label><input type="checkbox" id="opt-production" checked> mining</label>
+        <label title="Systems where your devices are mining now"><input type="checkbox" id="opt-production" checked> mining</label>
       </div>
       <div class="layer-group"><span class="layer-head">Rings &amp; waves</span>
-        <label><input type="checkbox" id="opt-cover"> relay/hub range</label>
+        <label title="Circles showing how far each relay and hub reaches"><input type="checkbox" id="opt-cover"> relay/hub range</label>
         <label title="Scanned systems (green dotted ring)"><input type="checkbox" id="opt-mark-scanned" checked> scanned</label>
         <label title="Systems being surveyed: a wave runs out from the star"><input type="checkbox" id="opt-mark-survey" checked> surveying</label>
-        <label><input type="checkbox" id="opt-prospect" checked> prospecting</label>
+        <label title="Directions your observatories are prospecting"><input type="checkbox" id="opt-prospect" checked> prospecting</label>
         <label title="Other players' fixed devices and their arrivals / departures at your beacons; fades with distance from the view's center"><input type="checkbox" id="opt-others" checked> other players</label>
       </div>
       <div class="layer-group"><span class="layer-head">Lines</span>
