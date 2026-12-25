@@ -213,7 +213,12 @@ class ChaseMixin:
             if not to or rc.is_rock(to):
                 continue
             # Joe 2026-11-19: a hauler loads what the rock still holds before it goes
-            take = rc.ship_take((ctx.get("inv") or {}).get(loc) or {}, d, rm_parse(run))
+            # ... unless the impact hour has begun: then it only flies (live 2026-12-25: three Chaser_4 freighters whose
+            # load-first jobs hadn't started were destroyed with XANDUNYR-OBJ-115)
+            from .evacuate import EVAC_MINUTES
+            h = rm_hours(o)
+            late = bool(o.get("overdue")) or (h is not None and h * 60 <= EVAC_MINUTES)
+            take = {} if late else rc.ship_take((ctx.get("inv") or {}).get(loc) or {}, d, rm_parse(run))
             steps = [step(f"{code}: load {', '.join(f'{q} {r}' for r, q in take.items())}", f"/devices/{code}",
                           {"command": "collect_resources", "resources": take})] if take else []
             if pushing:   # an active propulsor won't travel
@@ -940,7 +945,7 @@ class ChaseMixin:
         import json as _json
         codes = sorted({d.get("controller_device_code") for d in k.get("ferried") or [] if d.get("controller_device_code")})
         for code in codes:
-            row = await self.db.fetchone("SELECT payload FROM events WHERE +event='ami.transport.digest' AND device_code=? "
+            row = await self.db.fetchone("SELECT payload FROM events WHERE event='ami.transport.digest' AND device_code=? "
                                          "ORDER BY seq DESC LIMIT 1", (code,))
             try:
                 p = _json.loads(row["payload"] or "{}") if row else {}

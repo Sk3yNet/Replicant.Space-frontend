@@ -137,11 +137,19 @@ def early_pins(objects: dict[str, dict], devices: list[dict], stars: dict[str, d
     return out
 
 
-def parked(jobs: list[dict], devices: list[dict], hot: dict[str, float] | set[str]) -> dict[str, list[str]]:
-    """{job id: [device codes]} for devices sitting at a doomed spot in a job that is only waiting there for another
-    device to come (a pick-up). Such a device isn't "on its way": it evacuates and the job is called off (live
-    2026-11-28: service bot 666EAB02 waited at XANDUNYR-OBJ-12 for a logistics carrier due 35 min after the impact and
-    was destroyed with the rock). A job working the device itself, or waiting on a device already there, keeps it."""
+HOLD_MINUTES = 45   # from here on no other job holds a device at a doomed spot: the evacuation takes it
+
+
+def parked(jobs: list[dict], devices: list[dict], hot: dict[str, float] | set[str],
+           hosts: set[str] | frozenset = frozenset(), hold_minutes: float = HOLD_MINUTES) -> dict[str, list[str]]:
+    """{job id: [device codes]} for devices standing at a doomed spot in another rule's job that the evacuation calls
+    off, so that the device leaves now (the plan skips devices a job holds):
+    - a job only waiting there for another device to come (a pick-up), at any time (live 2026-11-28: service bot
+      666EAB02 waited at XANDUNYR-OBJ-12 for a logistics carrier due 35 min after the impact and was destroyed);
+    - any job, once the impact is `hold_minutes` away or less (live 2026-12-25: freighters 06CB29AA, CB8FF62A and
+      BDCB8C4A sat at XANDUNYR-OBJ-115 in Chaser_4 "off the rock" jobs that hadn't run a step when it struck, while two
+      freighters without a job were evacuated). Before that, a job working the device itself, or waiting on a device
+      already there, keeps it. Replicant vessels are left to their jobs: the game evacuates them."""
     by = {d.get("device_code"): d for d in devices}
     out: dict[str, list[str]] = {}
     for j in jobs:
@@ -149,16 +157,21 @@ def parked(jobs: list[dict], devices: list[dict], hot: dict[str, float] | set[st
             continue
         steps, idx = j.get("steps") or [], j.get("idx") or 0
         cur = steps[idx] if 0 <= idx < len(steps) else None
-        if not cur or cur.get("method") != "WAIT":
-            continue
-        other = cur.get("wait_device")
+        waiting = bool(cur) and cur.get("method") == "WAIT"
+        other = cur.get("wait_device") if waiting else None
         codes = [c for c in [j.get("device")] + list((j.get("meta") or {}).get("devices") or []) if c]
         for c in dict.fromkeys(codes):
             d = by.get(c) or {}
             loc = d.get("location")
-            if c == other or loc not in hot or d.get("stowed_in_device_code") or d.get("attached_to_device_code") \
-                    or str(d.get("status") or "").lower().startswith(MOVING):
+            if c == other or c in hosts or loc not in hot or d.get("stowed_in_device_code") \
+                    or d.get("attached_to_device_code") or str(d.get("status") or "").lower().startswith(MOVING):
                 continue
+            left = hot.get(loc) if isinstance(hot, dict) else None
+            if left is not None and left <= hold_minutes:
+                out.setdefault(j["id"], []).append(c)   # whatever the job meant to do, there's no time left for it
+                continue
+            if not waiting:
+                continue   # the job works the device itself
             if other and (by.get(other) or {}).get("location") == loc:
                 continue   # its ride is there already: the job takes it away next
             out.setdefault(j["id"], []).append(c)

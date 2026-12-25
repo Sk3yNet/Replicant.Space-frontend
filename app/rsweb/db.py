@@ -43,7 +43,12 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS ix_events_received ON events(received_at);
 CREATE INDEX IF NOT EXISTS ix_events_category ON events(category);
+-- one device's events of a kind (latest digest, last departure, decommissioned?): with only ix_events_device and
+-- ix_events_event SQLite picked the event index and walked every row of that kind (live 2026-12-25: evacuate_pass waited
+-- 620 s on the latest ami.transport.digest of 9A046413 while three freighters waited for their evacuation).
+-- ix_events_device stays for device-only lookups in seq order (the pair index would need a sort there).
 CREATE INDEX IF NOT EXISTS ix_events_device ON events(device_code);
+CREATE INDEX IF NOT EXISTS ix_events_device_event ON events(device_code, event);
 CREATE INDEX IF NOT EXISTS ix_events_event ON events(event);
 -- per-system lookups (targets.system_resources / system_targets): star = ? OR location in [STAR-, STAR.)
 CREATE INDEX IF NOT EXISTS ix_events_star_event ON events(star, event);

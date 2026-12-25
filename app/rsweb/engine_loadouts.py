@@ -757,12 +757,12 @@ class LoadoutMixin:
         except (TypeError, ValueError):
             lv = ev.DIVERTER_MINUTES
         jobs = await self.jobs()
-        for jid, codes in ev.parked(jobs, devices, ev.due(objs, warned=warned, pct=pct)).items():
+        for jid, codes in ev.parked(jobs, devices, ev.due(objs, warned=warned, pct=pct), hosts).items():
             job = next((j for j in jobs if j["id"] == jid), {})
-            await self.cancel(jid)   # it waited at the rock for a ride: the device leaves now, the job re-plans later
+            await self.cancel(jid)   # it waited at the rock (a ride, or a job out of time): it leaves now, the job re-plans later
             busy -= set(codes)
-            await self.log("evacuate", f"called off {job.get('title') or jid}: {', '.join(codes)} waited at a doomed spot "
-                                       "for a pick-up", "warning", notify=True)
+            await self.log("evacuate", f"called off {job.get('title') or jid}: {', '.join(codes)} still at a doomed spot "
+                                       "with the impact due", "warning", notify=True)
         p = ev.plan(objs, devices, stars, busy, hosts, scans, warned=warned, pct=pct,
                     diverter_minutes=min(max(lv, 30.0), ev.EVAC_MINUTES))
         from . import fleets as fl
@@ -835,8 +835,8 @@ class LoadoutMixin:
                 spots |= {str((dirv.get("config") or {}).get(k) or "") for k in ("collect", "deliver")}
             spots |= {str(((sent.get(code) or {}).get("configuration") or {}).get(k) or "") for k in ("collect", "deliver")}
             spots |= {str((shuttles.get(code) or {}).get(k) or "") for k in ("collect", "deliver")}
-            row = await self.db.fetchone("SELECT payload, received_at FROM events WHERE event='ami.transport.digest' "
-                                         "AND device_code=? ORDER BY seq DESC LIMIT 1", (code,))
+            row = await self.db.fetchone("SELECT payload, received_at FROM events WHERE device_code=? "   # ix_events_device_event
+                                         "AND event='ami.transport.digest' ORDER BY seq DESC LIMIT 1", (code,))
             try:
                 rep = (json.loads(row["payload"] or "{}").get("report") or {}) if row else {}
             except ValueError:

@@ -252,7 +252,7 @@ def test_a_device_waiting_at_a_doomed_rock_for_a_pick_up_evacuates():
              "steps": [{**wait, "wait_device": "SC"}], "meta": {"devices": ["SC", "RG"]}},
             {"id": "j3", "rule": "logistics", "status": "done", "device": "CR", "idx": 1, "steps": [{}, wait],
              "meta": {"devices": ["SB"]}}]
-    assert ev.parked(jobs, devs, {"A-OBJ-1": 30.0}) == {"j1": ["SB"]}
+    assert ev.parked(jobs, devs, {"A-OBJ-1": 55.0}) == {"j1": ["SB"]}   # 45 min or less: every job lets go (below)
     assert ev.parked(jobs, devs, {"A-OBJ-2": 30.0}) == {}
 
 
@@ -270,3 +270,34 @@ def test_an_old_warning_isnt_glued_onto_a_later_rock():
     p = {"destination": "F-1", "impact_eta": "2026-11-26T18:17:00Z"}
     assert dfn.warning_object(p, "F-1-L4", objs) is None
     assert dfn.warning_object({**p, "impact_eta": "2026-11-28T17:50:00Z"}, "F-1-L4", objs) == "F-OBJ-3"
+
+
+def test_inside_the_last_45_minutes_no_other_job_holds_a_device_at_a_doomed_rock():
+    # live 2026-12-25: Chaser_4 freighters 06CB29AA, CB8FF62A, BDCB8C4A sat at XANDUNYR-OBJ-115 in "off the rock" jobs
+    # that hadn't run a step; the plan skipped them as busy and they were destroyed
+    devs = [dev("FR", "cargo_freighter", "A-OBJ-1", available_commands=["travel"], features=["cruise"]),
+            dev("SC", "surge_carrier", "A-OBJ-1"), dev("RG", "mining_rig", "A-OBJ-1"),
+            dev("HV", "heaven_vessel", "A-OBJ-1"), dev("GO", "cargo_freighter", "A-OBJ-1", status="travelling")]
+    jobs = [{"id": "j1", "rule": "rock_chaser", "status": "running", "device": "FR", "idx": 0,
+             "steps": [{"method": "POST", "body": {"command": "collect_resources"}}], "meta": {"devices": ["FR"]}},
+            # its ride is there already: before the last 45 minutes the job may still carry it off itself
+            {"id": "j2", "rule": "rock_chaser", "status": "waiting", "device": "SC", "idx": 0,
+             "steps": [{"method": "WAIT", "wait": ["travel.arrived"], "wait_device": "SC"}], "meta": {"devices": ["SC", "RG"]}},
+            {"id": "j3", "rule": "fleets", "status": "running", "device": "HV", "idx": 0, "steps": [{"method": "POST"}]},
+            {"id": "j4", "rule": "logistics", "status": "running", "device": "GO", "idx": 0, "steps": [{"method": "POST"}]}]
+    assert ev.parked(jobs, devs, {"A-OBJ-1": 55.0}, {"HV"}) == {}
+    assert ev.parked(jobs, devs, {"A-OBJ-1": 40.0}, {"HV"}) == {"j1": ["FR"], "j2": ["RG"]}
+    assert ev.parked(jobs, devs, {"A-OBJ-1": 0.0}) == {"j1": ["FR"], "j2": ["RG"], "j3": ["HV"]}
+
+
+def test_device_and_event_lookups_use_the_pair_index():
+    # live 2026-12-25: evacuate_pass waited 620 s on the latest ami.transport.digest of one controller (event index walk)
+    import sqlite3
+    from rsweb import db as dbm
+    c = sqlite3.connect(":memory:")
+    c.executescript(dbm.SCHEMA)
+    for q in ("SELECT payload FROM events WHERE event='ami.transport.digest' AND device_code=? ORDER BY seq DESC LIMIT 1",
+              "SELECT 1 FROM events WHERE event='device.decommissioned' AND device_code=?",
+              "SELECT payload FROM events WHERE device_code=? AND event='travel.departed' ORDER BY seq DESC LIMIT 1"):
+        plan = " ".join(r[3] for r in c.execute("EXPLAIN QUERY PLAN " + q, ("X",)))
+        assert "ix_events_device_event" in plan, (q, plan)
