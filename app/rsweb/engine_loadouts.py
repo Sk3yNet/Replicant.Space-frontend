@@ -182,7 +182,7 @@ class LoadoutMixin:
         if last and (_now() - last).total_seconds() < 300:
             return []
         await self.db.kv_set("components_last", now_iso())
-        devices = await self.devices()
+        devices = await self.devices_copy()   # pins note their tags on it as they go
         out = await self.unstick_heads(devices)
         out += await self.recall_working_components(devices)
         if out:

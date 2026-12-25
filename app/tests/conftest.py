@@ -1,4 +1,9 @@
+import os
+
 import pytest
+
+# a shared read-only view changed anywhere fails the test (frozen.py; live, the engine falls back to copies and logs it)
+os.environ.setdefault("RS_STRICT_VIEWS", "1")
 
 
 @pytest.fixture(autouse=True)
@@ -30,3 +35,10 @@ def _rescues_without_grace(monkeypatch):
     import rsweb.pathing as pa   # the 12 h stay after arriving (1.613.0) has its own tests
     monkeypatch.setattr(pa, "STAY_HOURS", 0)
     yield
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Any change to a shared view anywhere in the run, even one a broad except swallowed, is a bug to fix."""
+    from rsweb import frozen
+    if frozen.RAISED:
+        print("\nshared views changed at:", frozen.RAISED)

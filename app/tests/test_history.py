@@ -296,3 +296,60 @@ def test_tick_takes_the_engine_lock_per_stage():
         await t
     asyncio.run(go())
     assert order == ["stage 1", "other", "stage 2"]
+
+
+def test_frozen_views_refuse_changes_and_copy_plain():
+    """2.2.0: the shared device view refuses changes; copies (dict(), copy, deepcopy, thaw) are plain and changeable."""
+    import copy
+    import json
+    import marshal
+    import pytest
+    from rsweb.frozen import FrozenError, freeze, plain, thaw
+    v = freeze([{"device_code": "A", "tags": ["x"]}])
+    with pytest.raises(FrozenError):
+        v[0]["tags"] = []
+    with pytest.raises(FrozenError):
+        v[0]["tags"].append("y")
+    with pytest.raises(FrozenError):
+        v.append({})
+    d = dict(v[0])
+    d["tags"] = ["z"]
+    deep = copy.deepcopy(v)
+    deep[0]["tags"].append("y")
+    assert thaw(v)[0]["tags"] == ["x"] and type(thaw(v)[0]) is dict
+    assert json.loads(json.dumps(v)) == [{"device_code": "A", "tags": ["x"]}]
+    marshal.dumps(plain(v))   # what kv_set stores for rows
+    assert plain(d) is d
+    from rsweb import frozen
+    frozen.RAISED.clear()   # this test's own refusals
+
+
+def test_a_stage_caught_changing_the_view_runs_on_copies_after(monkeypatch):
+    """Live, a stage that changes the shared view isn't left failing: it's logged once and gets copies from then on."""
+    import asyncio
+    import rsweb.automations as au
+    from rsweb.engine_base import EngineLock
+    from rsweb.frozen import VIEWS, freeze
+    monkeypatch.delenv("RS_STRICT_VIEWS", raising=False)
+    logged = []
+
+    async def go():
+        eng = au.AutomationEngine.__new__(au.AutomationEngine)
+        eng.lock, eng.no_views = EngineLock(), set()
+
+        async def log(rule, text, level="info", **k):
+            logged.append(text)
+        eng.log = log
+        seen = []
+
+        async def fn():
+            seen.append(VIEWS.get())
+            if VIEWS.get():
+                freeze({"a": 1})["a"] = 2
+        await eng._guarded("demo", fn)
+        await eng._guarded("demo", fn)
+        return seen
+    assert asyncio.run(go()) == [True, False]
+    assert logged and "demo changed the shared device list" in logged[0]
+    from rsweb import frozen
+    frozen.RAISED.clear()

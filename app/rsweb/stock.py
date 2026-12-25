@@ -309,7 +309,7 @@ class StockMixin:
         """Keep-in-stock printing at the homes of fleets whose loadout has stock, and stock prints kept behind every
         other print there."""
         from . import printqueue as pq
-        devices = await self.devices()
+        devices = await self.devices_copy()   # tags noted as they're sent
         out: list[str] = []
         # a stock print taken for a fleet or a system (no longer spare, or bound somewhere) isn't stock any more
         # (owner 2026-10-20: fleet relays reserved for a system kept the tag); one on its way to a hub's stock

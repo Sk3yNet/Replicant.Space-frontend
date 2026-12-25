@@ -420,7 +420,7 @@ async def run_pass(eng) -> list[str]:
                     cfg["accept_fail_at"] = now.isoformat(timespec="seconds")
                     await eng.log("station_jobs", f"couldn't accept {j.get('title')} at {j['station_name']}: {err}", "warning")
                 changed = True
-    devices = await eng.devices()
+    devices = await eng.devices_copy()   # pin_or_print notes pins on it
     reps = await db.kv_get("replicants", {}) or {}
     inv = {i.get("location"): i.get("items") or {} for i in normalize_inventory(await db.kv_get("inventory", []))}
     for j in jobs:

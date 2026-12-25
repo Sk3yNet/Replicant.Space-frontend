@@ -9,8 +9,11 @@ Dry run: every rule plans its job as usual but no command is sent; the plan is l
 """
 from __future__ import annotations
 
+import os
+
 from .engine_base import *  # noqa: F401,F403
 from .devkinds import is_survey_drone
+from .frozen import VIEWS, FrozenError
 from .ops_rules import OpsRules
 from .boot_engine import BootstrapMixin
 from .sim_engine import SimMixin
@@ -31,7 +34,8 @@ def where_failed(e: BaseException) -> str:
     notification can be traced: ' (fleets.py:812 in plan_moves)'. Empty when no app frame is on the traceback."""
     import os
     import traceback
-    frames = [f for f in traceback.extract_tb(e.__traceback__) if os.sep + "rsweb" + os.sep in f.filename]
+    frames = [f for f in traceback.extract_tb(e.__traceback__) if os.sep + "rsweb" + os.sep in f.filename
+              and not f.filename.endswith(os.sep + "frozen.py")]
     if not frames:
         return ""
     f = frames[-1]
@@ -329,6 +333,20 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
 
     # --- event & tick handling ------------------------------------------------------------------
     async def on_event(self, ev: dict, late: bool = False) -> None:
+        async with self.lock:
+            await self._guarded("on_event", self._on_event, ev, late)
+
+    async def _guarded(self, where: str, fn, *a, **k):
+        """fn(*a, **k) with the shared device view, or plain copies once `where` was caught changing it."""
+        views = VIEWS.set(where not in self.no_views)
+        try:
+            return await fn(*a, **k)
+        except FrozenError as e:
+            await self.caught_changing_view(where, e)
+        finally:
+            VIEWS.reset(views)
+
+    async def _on_event(self, ev: dict, late: bool = False) -> None:
         """`late`: a replayed event (see ingest.LATE_EVENT). It still updates what we know and wakes waiting jobs,
         but doesn't fire reactive rules: they'd act on a world that has moved on since."""
         async with self.lock:
@@ -466,6 +484,9 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     await self.log("engine", f"arrival handling failed: {e}", "alert")
 
     async def job_pass(self, held: bool | None = None, now=None, light: bool = False) -> None:
+        await self._guarded("jobs", self._job_pass, held, now, light)
+
+    async def _job_pass(self, held: bool | None = None, now=None, light: bool = False) -> None:
         """Advance the jobs that are due: retries whose time came, steps that timed out, trips that arrived unseen.
         Runs under the engine lock at the start of every tick and on its own every JOB_EVERY seconds (_job_loop), so a
         job no longer waits a whole pass (110 s on average, 23 min at worst on 2026-12-25) for its next step. `light` (the
@@ -568,10 +589,14 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             async with self.lock:
                 self.stage = stage
                 t_stage, c_stage = time.perf_counter(), time.thread_time()
+                views = VIEWS.set(stage not in self.no_views)
                 try:   # one stage failing on odd data mustn't stop every stage after it, every tick
                     out = await getattr(self, stage)()
                 except asyncio.CancelledError:
                     raise
+                except FrozenError as e:
+                    await self.caught_changing_view(stage, e)
+                    continue
                 except Exception as e:
                     log.exception("engine stage %s failed", stage)
                     key = f"{stage}: {type(e).__name__}: {e}"[:300]
@@ -591,6 +616,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                                        "error", notify=True)
                     continue
                 finally:
+                    VIEWS.reset(views)
                     perf.note_stage(stage, (time.perf_counter() - t_stage) * 1000, (time.thread_time() - c_stage) * 1000)
                 self.stage_errors.pop(stage, None)
                 self.stage_errors.pop(f"{stage}:escalated", None)
@@ -2368,12 +2394,33 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             fl.NO_ATTACH_TYPES.update(known)
             fl.learn_stowable(shapes.normalize_blueprints(await self.db.kv_get("blueprints", [])))
             self._no_attach_loaded = True
-        devs = await self.db.kv_get("devices", []) or []
+        # a shared read-only view (2.2.0): change a copy (dict(d), thaw(x)), never what this returns
+        from .frozen import VIEWS
+        devs = (await self.db.kv_frozen("devices", []) if VIEWS.get() else await self.db.kv_get("devices", [])) or []
         s = await self.db.kv_get("sim", {}) or {}
         if s.get("active"):   # a simulation's devices are its own (sim_engine): no other automation touches them
             from . import sim
             devs = [d for d in devs if not sim.is_sim_device(d, s)]
         return devs
+
+    no_views: set = set()   # callers caught changing a shared view (frozen.py): they get plain copies from then on
+
+    async def caught_changing_view(self, where: str, e: Exception) -> None:
+        """A caller changed the shared device list (2.2.0): it runs on plain copies from now on, and the log names
+        the line to fix. What it did this once stops at that line; the next run redoes it on a copy."""
+        if os.environ.get("RS_STRICT_VIEWS"):   # tests (conftest): fail where a view is changed
+            raise e
+        if where not in self.no_views:
+            self.no_views = self.no_views | {where}
+            log.warning("%s changed a shared read-only view%s: it uses copies from now on", where, where_failed(e))
+            await self.log("engine", f"{where} changed the shared device list{where_failed(e)}: it uses copies from now "
+                           "on (a code fix makes it fast again)", "alert")
+
+    async def devices_copy(self) -> list[dict]:
+        """The device list as plain, changeable dicts: for passes that note a command's effect on their own list as
+        they go (tags of a device just pinned, so the next factory in the pass doesn't claim it too)."""
+        from .frozen import thaw
+        return thaw(await self.devices())
 
     async def warded(self, devices: list[dict] | None = None) -> set[str]:
         """Systems another player has warded (wards.foreign): the mining rules leave them alone."""

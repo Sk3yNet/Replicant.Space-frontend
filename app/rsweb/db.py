@@ -528,6 +528,9 @@ class DB:
 
     # --- key/value snapshots ---------------------------------------------
     async def kv_set(self, key: str, value: Any) -> None:
+        if key in ROW_KEYS or key in DICT_ROWS:   # rows are marshaled, which takes only plain dicts and lists
+            from .frozen import plain
+            value = plain(value)
         if key in SPLIT_KEYS:   # simulated devices / stockpiles / stars never mix with the real ones (sim.py)
             from .sim import split_kv
             value, virt = split_kv(key, value)
@@ -1026,6 +1029,12 @@ class DB:
         was copied whole by kv_get at 30+ read-only places, each copy tens of milliseconds and as much memory). Callers
         must not change the result; use kv_get for a copy to change and write back."""
         return await self.kv_derived(key, "view", lambda v: v, default)
+
+    async def kv_frozen(self, key: str, default: Any = None) -> Any:
+        """The saved value as a shared read-only view (frozen.py), decoded once per write: for the engine's hot reads
+        (the device list was decoded a hundred times and more per pass). Change a copy, never the view."""
+        from .frozen import freeze
+        return await self.kv_derived(key, "frozen", freeze, default)
 
     async def kv_updated(self, key: str) -> str | None:
         row = await self.fetchone("SELECT updated_at FROM kv WHERE key=?", (key,))

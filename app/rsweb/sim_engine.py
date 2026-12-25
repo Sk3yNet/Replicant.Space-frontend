@@ -138,7 +138,7 @@ class SimMixin:
         loc = prep.get("location") or sim.DATACENTER
         sc = sim.scenario(s, prep["scenario"])
         ctype, need = sim.cost(sc)
-        devices = await self.devices()
+        devices = await self.devices_copy()   # pin_or_print notes pins on it
         reps = await self.db.kv_get("replicants", {}) or {}
         busy = self.busy_devices(await self.jobs())
         here = [d for d in devices if d.get("device_type") == ctype and d.get("location") == loc and not d.get("stowed_in_device_code")]
