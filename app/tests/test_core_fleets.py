@@ -1781,7 +1781,7 @@ def test_fleet_card_hides_seats_without_carrier(client):
 def test_prospect_radius_shared_per_home(client):
     eng, db = client.app.state.worker.automations, client.app.state.db
     client.portal.call(eng.save_fleets, [
-        {"id": "p1", "name": "Pro 1", "role": "prospector", "home": "SOL", "wants": {}, "tour": {"alerted": True}},
+        {"id": "p1", "name": "Pro 1", "role": "prospector", "home": "SOL", "wants": {}, "tour": {"alerted": True, "out_ly": 30}},
         {"id": "p2", "name": "Pro 2", "role": "prospector", "home": "SOL", "wants": {}},
         {"id": "p3", "name": "Pro 3", "role": "prospector", "home": "AEM", "wants": {}}])
     r = client.post("/fleets/p2/prospect-radius", data={"prospect_radius": "45"}, headers=HX)
@@ -1790,10 +1790,20 @@ def test_prospect_radius_shared_per_home(client):
     radii = client.portal.call(db.kv_get, "prospect_radii")
     fl = {f["id"]: f for f in client.portal.call(eng.fleets)}
     assert [eng.prospect_radius(fl[k], radii) for k in ("p1", "p2", "p3")] == [45, 45, 30]
-    assert not fl["p1"]["tour"]["alerted"]   # a tour that ran out of stars looks again
+    client.portal.call(eng.lock.acquire)   # a long tick holds the engine lock: the save must not wait for it
+    try:
+        r = client.post("/fleets/p1/prospect-radius", data={"prospect_radius": "50"}, headers=HX)
+    finally:
+        client.portal.call(eng.lock.release)
+    assert "50 ly" in r.text and client.portal.call(db.kv_get, "prospect_radii") == {"SOL": 50}
+    radii = client.portal.call(db.kv_get, "prospect_radii")
+    assert fl["p1"]["tour"]["alerted"]   # the page leaves the fleet list alone
+    client.portal.call(eng.prospector_pass)
+    fl = {f["id"]: f for f in client.portal.call(eng.fleets)}
+    assert not fl["p1"]["tour"].get("alerted") and "out_ly" not in fl["p1"]["tour"]   # the pass looks again
     assert client.post("/fleets/p3/prospect-radius", data={"prospect_radius": "x"}, headers=HX).text.count("number")
     page = client.get("/fleets/details?all=1", headers=H).text
-    assert 'name="prospect_radius"' in page and 'value="45"' in page
+    assert 'name="prospect_radius"' in page and 'value="50"' in page
 
 
 def test_fleet_print_takes_spares_first(client):

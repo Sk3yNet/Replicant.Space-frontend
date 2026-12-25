@@ -1518,6 +1518,13 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 f["station"] = False   # it tours: the loadout pass doesn't keep it at home
                 changed = True
             tour = f.setdefault("tour", {"since": now_iso()})
+            if tour.get("out_ly") is not None and tour["out_ly"] != self.prospect_radius(f, radii):
+                # the home's radius changed since the tour ran out of stars: look again (and warn again if still none).
+                # The Fleets page only writes kv prospect_radii, never the fleet list (1.639.0).
+                tour.pop("out_ly")
+                tour["alerted"] = False
+                tour.pop("note", None)
+                changed = True
             ms = fl.members(f, devices)
             from .observatory import is_observatory
             obs = next((d for d in ms if is_observatory(d)), None)
@@ -1568,6 +1575,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     tour["note"] = f"no star left to prospect within {self.prospect_radius(f, radii):g} ly of {f['home']}"
                     if not tour.get("alerted"):
                         tour["alerted"] = True
+                        tour["out_ly"] = self.prospect_radius(f, radii)
                         await self._notify("warning", f"{f['name']}: {tour['note']}", "/fleets")
                         changed = True   # keep the mark: unsaved, it warned every minute (2026-11-16)
                     continue

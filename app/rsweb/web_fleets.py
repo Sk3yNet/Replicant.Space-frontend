@@ -1078,9 +1078,11 @@ async def fleets_next_home(request: Request, fid: str, action: str = Form(...), 
 
 
 @router.post("/fleets/{fid}/prospect-radius", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_prospect_radius(request: Request, fid: str, user: str = Depends(current_user)):
-    """A prospector fleet's tour radius: one value per home, shared by every prospector fleet based there (Joe 2026-11-16)."""
+    """A prospector fleet's tour radius: one value per home, shared by every prospector fleet based there (Joe 2026-11-16).
+    Writes only kv prospect_radii, so it needs no engine lock: under _fleet_locked it waited out the whole tick (often
+    over 100 s, 2026-12-25) and the phone gave up before it saved. A tour that ran out of stars sees the new radius
+    on the next prospector pass (tour.out_ly)."""
     form = await request.form()
     eng, items = await _fleets(request)
     f = next((x for x in items if x["id"] == fid), None)
@@ -1093,10 +1095,6 @@ async def fleets_prospect_radius(request: Request, fid: str, user: str = Depends
     radii = await eng.db.kv_get("prospect_radii", {}) or {}
     radii[f["home"]] = r
     await eng.db.kv_set("prospect_radii", radii)
-    for x in items:   # a tour that ran out of stars looks again (and may warn again) with the new radius
-        if x.get("role") == "prospector" and x.get("home") == f["home"] and (x.get("tour") or {}).get("alerted"):
-            x["tour"]["alerted"] = False
-    await eng.save_fleets(items)
     await eng.log("fleets", f"prospecting radius for {f['home']} set to {r:g} ly by {user}")
     return HTMLResponse(f'<span class="small lv-done">Saved: every prospector based at {f["home"]} tours within {r:g} ly.</span>')
 
