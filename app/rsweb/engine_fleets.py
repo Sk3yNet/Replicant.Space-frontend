@@ -18,21 +18,39 @@ def _on_way(incoming: dict[str, dict], to: str, carry: dict | None) -> None:
 class FleetsMixin:
     # --- fleets ---------------------------------------------------------------------------------------
     async def fleets(self) -> list[dict]:
-        return (await self.loadout_cfg())["fleets"]
+        """The fleet list, as a fleetmerge.FleetList: saving it back keeps only what the caller changed (1.640.0)."""
+        from . import fleetmerge
+        return fleetmerge.read((await self.loadout_cfg())["fleets"])
 
     async def save_fleets(self, items: list[dict]) -> None:
+        """Save the fleet list. A list from fleets() is merged over what is stored now (fleetmerge), so a page edit and
+        an engine pass that cross keep both changes; any other list replaces the stored one."""
+        from . import fleetmerge
+        lock = self.__dict__.setdefault("_fleet_save_lock", asyncio.Lock())   # read-merge-write in one piece
+        async with lock:
+            await self._save_fleets(items, fleetmerge)
+
+    async def _save_fleets(self, items: list[dict], fleetmerge: Any) -> None:
+        import copy
+
         from .ami_schedule import set_stationed
         from .fleets import fleet_tag, stationed
         derived = ("roster", "points", "job", "zero", "report", "route", "sends_to", "takes_from", "target_options",
                    "owner_move", "owner_hosts", "owners", "orders", "outposts", "matrix_note", "replicant_aboard")   # page-only fields, never stored
         keep = [{k: v for k, v in f.items() if k not in derived} for f in items]
+        stored = await self.db.kv_get("fleets", []) or []
+        base = getattr(items, "base", None)
+        if base is not None:
+            mine = keep
+            keep = fleetmerge.merge_fleets([{k: v for k, v in f.items() if k not in derived} for f in base], keep, stored)
+            items.base = copy.deepcopy(mine)   # a second save of the same list measures from this one
         from .fleets import designate_hubs
         designate_hubs(keep)   # hub fleets receive, nobody else (1.455.0)
         if any(f.get("materials") == "supply" or f.get("supply_to") for f in keep):   # nearest receiver, by home
             from .fleets import resolve_supply
             resolve_supply(keep, await self.star_lookup("pos_all"))
         # a stationed fleet that changed home: its replicants' vessels follow it there (rider_pass)
-        before = {f.get("id"): f.get("home") for f in await self.db.kv_get("fleets", []) or [] if f.get("station")}
+        before = {f.get("id"): f.get("home") for f in stored if f.get("station")}
         moved = {f["id"]: f["home"] for f in keep if stationed(f) and f.get("home") and before.get(f["id"])
                  and before[f["id"]] != f["home"]}
         if moved:
@@ -45,7 +63,7 @@ class FleetsMixin:
                 hm[fid] = {"from": before[fid], "to": home, "at": now_iso()}
             await self.db.kv_set("home_moves", hm)
         await self.db.kv_set("fleets", keep)
-        set_stationed({fleet_tag(f["id"]): f["home"] for f in items if stationed(f)})
+        set_stationed({fleet_tag(f["id"]): f["home"] for f in keep if stationed(f)})
 
     def _mlog(self, m: dict, text: str) -> None:
         m.setdefault("log", []).append({"at": now_iso(), "text": text})

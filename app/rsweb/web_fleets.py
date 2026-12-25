@@ -2,8 +2,10 @@
 every fleet edit, mission and loadout route. Moved out of web.py (2026-10-15) so edits here don't page through it."""
 from __future__ import annotations
 
+import asyncio
 import html
 import json
+import logging
 import re
 from collections import Counter
 from typing import Any
@@ -18,6 +20,8 @@ from . import pagecache, printqueue
 from .db import now_iso
 from .shapes import normalize_blueprints
 from .web import current_user, load_state, loadout_ctx, page, partial, star_of, start_chain, traders_table
+
+log = logging.getLogger("rsweb.web")
 
 router = APIRouter()
 
@@ -280,15 +284,38 @@ async def fleet_picker(request: Request, fid: str, user: str = Depends(current_u
     return partial(request, "partials/fleet_picker.html", f=f, free=join_choices(items, await load_state(request)))
 
 
+FLEET_REPLY_S = 8.0   # a locked fleet edit answers within this long, finished or not
+_RUNNING: set = set()   # fleet edits still waiting for the engine after their answer went out
+
+
 def _fleet_locked(fn):
-    """Run a fleet-editing route under the engine's lock: it reads, changes and saves the whole fleet list, as the
-    tick does, and an edit between the tick's read and save would be lost (or a job orphaned)."""
+    """Run a fleet-editing route under the engine's lock, for edits that start jobs or engine passes (pure edits need no
+    lock: save_fleets merges them, fleetmerge.py). The edit runs as its own task, so it finishes even if the browser
+    gives up: an engine pass can hold the lock for minutes (live 2026-12-25 the phone dropped a save after 98 s and it
+    was lost). After FLEET_REPLY_S the page is told it is on its way."""
     import functools
 
     @functools.wraps(fn)
     async def run(request: Request, *a, **kw):
-        async with request.app.state.worker.automations.lock:
-            return await fn(request, *a, **kw)
+        eng = request.app.state.worker.automations
+        await request.form()   # read the body now: Starlette keeps it, and the browser may be gone by the time the lock frees
+
+        async def go():
+            async with eng.lock:
+                return await fn(request, *a, **kw)
+        task = asyncio.ensure_future(go())
+        _RUNNING.add(task)
+
+        def done(t: asyncio.Task) -> None:
+            _RUNNING.discard(t)
+            if not t.cancelled() and t.exception() is not None:
+                log.warning("fleet edit %s failed: %r", request.url.path, t.exception())
+        task.add_done_callback(done)
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), FLEET_REPLY_S)
+        except asyncio.TimeoutError:
+            return HTMLResponse('<div class="result">Saving: the engine is finishing a pass, so this takes effect within a '
+                                'few minutes. You can leave the page.</div>')
     return run
 
 
@@ -298,7 +325,6 @@ async def _fleets(request: Request) -> tuple[Any, list[dict]]:
 
 
 @router.post("/fleets", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_create(request: Request, name: str = Form(...), role: str = Form("mining"), home: str = Form(""),
                         station: str = Form(""), template: str = Form(""), user: str = Depends(current_user)):
     eng, items = await _fleets(request)
@@ -620,7 +646,6 @@ async def fleets_edit(request: Request, fid: str, user: str = Depends(current_us
 
 
 @router.post("/fleets/{fid}/station", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_station(request: Request, fid: str, user: str = Depends(current_user)):
     """Stationed (kept at its loadout in its home system) and materials: '' none, 'self' takes materials in, or the id of
     the fleet this one's home system ferries its stockpile to."""
@@ -641,7 +666,6 @@ async def fleets_station(request: Request, fid: str, user: str = Depends(current
 
 
 @router.post("/fleets/{fid}/stand-down", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_stand_down(request: Request, fid: str, action: str = Form("down"), user: str = Depends(current_user)):
     """Hub stand-down (hubstand.py, Joe 2026-12-02): off station, its system hub switched off and compacted; `up` puts
     the fleet back on station and its hub unfurls and switches on again."""
@@ -975,7 +999,6 @@ async def fleets_control(request: Request, fid: str, action: str = Form(...), us
 
 
 @router.post("/fleets/{fid}/auto-deals", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_auto_deals(request: Request, fid: str, user: str = Depends(current_user)):
     """A trade fleet's 'auto-fulfil contracts' / 'auto-fulfil trades' checkboxes."""
     form = await request.form()
@@ -992,7 +1015,6 @@ async def fleets_auto_deals(request: Request, fid: str, user: str = Depends(curr
 
 
 @router.post("/fleets/{fid}/path", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_path(request: Request, fid: str, user: str = Depends(current_user)):
     """A stationed mining fleet's path forward (pathing.py): heading, cone, auto-relocate, auto-prospect."""
     from . import pathing as pa
@@ -1100,7 +1122,6 @@ async def fleets_prospect_radius(request: Request, fid: str, user: str = Depends
 
 
 @router.post("/fleets/{fid}/auto-scout", response_class=HTMLResponse)
-@_fleet_locked
 async def fleets_auto_scout(request: Request, fid: str, user: str = Depends(current_user)):
     """An explore fleet's 'auto-scout prospects' checkbox and how many systems a run visits."""
     form = await request.form()
