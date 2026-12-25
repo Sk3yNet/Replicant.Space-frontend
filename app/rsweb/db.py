@@ -15,11 +15,18 @@ import aiosqlite
 
 from . import perf
 
+# mining and salvage events: targets folds them per system into star_resources (gen["res"] moves on each)
+RES_KINDS = ("site.depleted", "salvage.depleted", "salvage.discovered", "mining.started", "mining.retargeted", "mining.relocated")
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA journal_size_limit=67108864;
 PRAGMA synchronous=NORMAL;
 
+CREATE TABLE IF NOT EXISTS star_resources (star TEXT PRIMARY KEY, data TEXT NOT NULL);
+-- saved values changed, by which process (2.3.0, RS_ROLE core / web): each process drops its decoded copies of what the
+-- other one changed (DB.sync_others). Filled by each process's own TEMP triggers.
+CREATE TABLE IF NOT EXISTS kv_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, src TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -205,6 +212,65 @@ READ_POOL = max(1, min(8, int(os.environ.get("DB_READERS", "4") or 4)))   # read
 # pages never take. Live 2026-12-25 three slow page/connector scans held every reader, and the asteroid sync waited 10 min
 # behind them with the engine lock held: nothing ran. A slow page read now delays only pages.
 ENGINE_READ: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_read", default=False)
+
+# 2.3.0: the server can run as two processes on one database: "core" (engine, event stream, polls, every command and
+# every write) and "web" (pages, read-only). Unset: one process does everything, as before.
+ROLE = os.environ.get("RS_ROLE", "").strip().lower()
+SYNC_S = 0.25
+CHANGES_KEEP = 20_000   # kv_changes rows kept behind the newest (the core prunes older ones as it reads)   # how often a process looks for the other one's changes (at most; only when it reads saved values)
+
+
+class NeedsCore(BaseException):
+    """Raised in the page process by anything that would write to the database or call the game: the request is
+    then handled again by the core process (main.py), which owns both."""
+
+
+class _NoWrites:
+    """The page process's stand-in for the write connection."""
+
+    def __getattr__(self, name):
+        async def refuse(*a, **k):
+            raise NeedsCore(f"write ({name}) in the page process")
+        return refuse
+
+    def execute(self, *a, **k):
+        raise NeedsCore("write in the page process")
+
+    executemany = executescript = execute
+
+
+_CHANGE_TRIGGERS = """
+CREATE TEMP TRIGGER IF NOT EXISTS chg_kv_ins AFTER INSERT ON main.kv BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_kv_upd AFTER UPDATE OF value ON main.kv WHEN OLD.value IS NOT NEW.value BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_kv_del AFTER DELETE ON main.kv BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_dr_ins AFTER INSERT ON main.device_rows BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_dr_upd AFTER UPDATE ON main.device_rows BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_dr_del AFTER DELETE ON main.device_rows BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_kr_ins AFTER INSERT ON main.kv_rows BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_kr_upd AFTER UPDATE ON main.kv_rows BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+CREATE TEMP TRIGGER IF NOT EXISTS chg_kr_del AFTER DELETE ON main.kv_rows BEGIN
+  INSERT INTO kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
+"""
+
+
+def detached_task(coro, name: str | None = None) -> asyncio.Task:
+    """A background task that is not part of whoever started it: it reads on the shared read connections, not the
+    engine's own, and its database time isn't counted to the engine stage that started it. A task started inside the
+    engine lock inherits both (2.2.6: the system resources fill ran on the engine's reader and held every engine read
+    behind it: rock chase 113 s of database time, live 2026-12-25)."""
+    from . import perf
+    ctx = contextvars.copy_context()
+    ctx.run(ENGINE_READ.set, False)
+    ctx.run(perf._stage.set, None)
+    return asyncio.create_task(coro, name=name, context=ctx)
 SPLIT_KEYS = ("devices", "inventory", "stars")   # their VIRT… (simulated) part goes to sim:<key>
 # lists stored one row per item (device_rows) instead of one JSON value: key -> the item field that names the row (None:
 # a digest of the item, for append-only lists such as the log). Jobs and the log were rewritten whole on every job step
@@ -234,7 +300,12 @@ def _row_codes(field: str | None, value: Any) -> list | None:
     codes, seen = [], {}
     try:
         for d in value:
-            h = hashlib.blake2b(marshal.dumps(d, 2), digest_size=8).hexdigest()
+            try:
+                b = marshal.dumps(d, 2)
+            except ValueError:   # parts of a shared view
+                from .frozen import thaw
+                b = marshal.dumps(thaw(d), 2)
+            h = hashlib.blake2b(b, digest_size=8).hexdigest()
             seen[h] = seen.get(h, 0) + 1
             codes.append(h if seen[h] == 1 else f"{h}#{seen[h]}")
     except ValueError:
@@ -290,6 +361,7 @@ class DB:
         self._cache: dict[str, Any] = {}
         self._derived: dict[tuple[str, str], Any] = {}
         self._packed: dict[str, bytes] = {}   # key -> the decoded value, marshaled (see kv_get)
+        self._frozen_items: dict[str, dict[bytes, Any]] = {}   # kv_frozen: each row's frozen copy by its bytes
         self._ver: dict[str, int] = {}        # key -> writes seen, so a read racing a write isn't kept
         self._digest: dict[str, bytes] = {}   # key -> digest of the JSON last written (see _kv_write)
         self._drows: dict[str, dict] = {}     # DICT_ROWS key -> {"obj": {code: entry}, "all": marshaled whole or None}
@@ -303,8 +375,15 @@ class DB:
         self._kept: dict[str, dict] = {}      # kept_rows memos
         self._recent: dict[str, dict] = {}    # recent_rows memos
         self._kept_locks: dict[str, asyncio.Lock] = {}
+        self.role = ROLE if ROLE in ("core", "web") else ""   # "": the only process on this database
+        self._sync = {"at": 0.0, "id": 0, "seq": 0, "sys": 0, "busy": False}
 
     async def open(self) -> None:
+        if self.role == "web":
+            await self._open_readers()
+            self.conn = _NoWrites()   # every write goes to the core process
+            await self._sync_start()
+            return
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.set_trace_callback(perf.sql_tracer("write"))   # stall dumps name the statement a thread runs
@@ -321,6 +400,13 @@ class DB:
         # reads don't queue behind the engine's on the one connection's worker thread; every write stays on conn
         # Several read connections (to-do 2, Joe 2026-11-24): tabs and desk windows load side by side instead of
         # taking turns on one. Each keeps its own page cache, so the pool stays small (READ_POOL, env DB_READERS).
+        await self._open_readers()
+        if self.role == "core":
+            await self.conn.executescript(_CHANGE_TRIGGERS.format(src="core"))
+            await self.conn.commit()
+            await self._sync_start()
+
+    async def _open_readers(self) -> None:
         for _ in range(READ_POOL):
             c = await aiosqlite.connect(self.path)
             c.row_factory = aiosqlite.Row
@@ -346,7 +432,7 @@ class DB:
         """Move what a simulation left among the real data (before 1.109.0) to its own place: VIRT… systems, stockpile
         keys, devices, stockpiles and stars; its events are kept (jobs wait on them) but marked category simulation."""
         await self.conn.execute("DELETE FROM systems WHERE star LIKE 'VIRT%'")
-        await self.conn.execute("DELETE FROM kv WHERE key LIKE 'loc:VIRT%'")
+        await self.conn.execute("DELETE FROM kv WHERE key >= 'loc:VIRT' AND key < 'loc:VIRU'")
         await self.conn.execute("UPDATE events SET category='simulation' WHERE (star LIKE 'VIRT%' OR location LIKE 'VIRT%') "
                                 "AND category != 'simulation'")
         await self.conn.commit()
@@ -359,8 +445,92 @@ class DB:
         for c in self.rpool:
             await c.close()
         self.rpool, self.rconn = [], None
-        if self.conn:
+        if self.conn and not isinstance(self.conn, _NoWrites):
             await self.conn.close()
+
+    # --- two processes on one database (2.3.0) ------------------------------------------------------------------
+    async def _sync_start(self) -> None:
+        r = await self.fetchone("SELECT COALESCE(MAX(id), 0) AS i FROM kv_changes")
+        self._sync["id"] = int((r or {}).get("i") or 0)
+        r = await self.fetchone("SELECT COALESCE(MAX(seq), 0) AS s FROM events")
+        self._sync["seq"] = int((r or {}).get("s") or 0)
+        self._sync["sys"] = await self.systems_ver()
+        self._sync["at"] = time.monotonic()
+
+    def forget(self, key: str) -> None:
+        """Drop every decoded copy of `key`: another process changed it."""
+        self._cache.pop(key, None)
+        self._packed.pop(key, None)
+        self._rows.pop(key, None)
+        self._drows.pop(key, None)
+        self._digest.pop(key, None)
+        self._frozen_items.pop(key, None)
+        self._ver[key] = self._ver.get(key, 0) + 1   # a read under way doesn't keep what it read
+        for k in [k for k in self._derived if k[0] == key]:
+            del self._derived[k]
+        if key.startswith("loc:"):
+            self.touch_star(key[4:])
+
+    async def sync_others(self, force: bool = False) -> int:
+        """Take in what the other process changed since the last look (at most every SYNC_S): saved values it
+        wrote, and for the page process, the events, surveys and deletes the core stored. Returns keys dropped."""
+        s = self._sync
+        if not self.role or s["busy"] or (not force and time.monotonic() - s["at"] < SYNC_S):
+            return 0
+        s["busy"] = True
+        try:
+            s["at"] = time.monotonic()
+            other = "web" if self.role == "core" else "core"
+            rows = await self.fetchall("SELECT id, key, src FROM kv_changes WHERE id > ? ORDER BY id", (s["id"],))
+            if rows:
+                s["id"] = rows[-1]["id"]
+            rows = [r for r in rows if r["src"] == other]   # its own writes a process already knows
+            keys = {r["key"] for r in rows if r["key"] and not r["key"].startswith("#")}
+            marks = [r["key"] for r in rows if r["key"].startswith("#")]
+            for k in keys:
+                self.forget(k)
+            for m in marks:   # deletes in the other process (execute): the memos over those rows start over
+                if m in ("#del:all", "#del:kept"):
+                    self.gen["all"] += 1
+                if m == "#del:kept":
+                    self.gen["kept"] += 1
+            if self.role == "core" and s["id"] - s.get("pruned", 0) > CHANGES_KEEP:   # the page process reads within seconds
+                s["pruned"] = s["id"]
+                # straight on the connection: execute() would count it as deleted kept rows (" KV" in the statement)
+                # and start every memo over the kept events (2.3.0-2.3.4: the AMI fold reread every ami.* event)
+                await self.conn.execute("DELETE FROM kv_changes WHERE id < ?", (s["id"] - CHANGES_KEEP,))
+                await self.conn.commit()
+            if self.role == "web":
+                new = await self.fetchall("SELECT seq, event, star, location FROM events WHERE seq > ? ORDER BY seq LIMIT 5001",
+                                          (s["seq"],))
+                if len(new) > 5000:   # far behind: every per-star memo starts over
+                    self.gen["all"] += 1
+                    self.gen["scans"] += 1
+                    self.gen["res"] = self.gen.get("res", 0) + 1
+                    r = await self.fetchone("SELECT COALESCE(MAX(seq), 0) AS s FROM events")
+                    s["seq"] = int((r or {}).get("s") or 0)
+                else:
+                    for e in new:
+                        self._note_event(e.get("event"), e.get("star"), e.get("location"))
+                    if new:
+                        s["seq"] = new[-1]["seq"]
+                ver = await self.systems_ver()
+                if ver != s["sys"]:
+                    s["sys"] = ver
+                    self.gen["systems"] += 1
+                    self.gen["all"] += 1
+            return len(keys)
+        finally:
+            s["busy"] = False
+
+    def _note_event(self, event: str | None, star: str | None, location: str | None) -> None:
+        """The in-memory bookkeeping for a stored event (insert_event; the page process for the core's events)."""
+        self.touch_star(star)
+        self.touch_star(location)
+        if event == "scan.completed":
+            self.gen["scans"] += 1
+        if event in RES_KINDS:
+            self.gen["res"] = self.gen.get("res", 0) + 1
 
     def _reader(self, engine: bool | None = None) -> aiosqlite.Connection:
         """The connection for a read: the least busy read-only one, for pages and the engine alike.
@@ -425,6 +595,9 @@ class DB:
             self.gen["all"] += 1    # rows gone: every per-star memo starts over
             if not expiring:
                 self.gen["kept"] += 1
+            if self.role:   # the other process's memos too (sync_others)
+                await self.conn.execute("INSERT INTO kv_changes(key, src) VALUES (?, ?)",
+                                        ("#del:all" if expiring else "#del:kept", self.role))
         if "EVENTS" in head:
             self.gen["scans"] += 1
         cur = await self.conn.execute(sql, tuple(params))
@@ -433,7 +606,7 @@ class DB:
             self.gen["systems"] += 1
         if "EVENTS" in head:
             self.gen["scans"] += 1
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
         return cur
 
     async def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
@@ -442,7 +615,7 @@ class DB:
         t0 = time.perf_counter()
         await self.conn.executemany(sql, [tuple(r) for r in rows])
         await self.conn.commit()
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
 
     async def fetchall(self, sql: str, params: Iterable[Any] = (), engine: bool | None = None) -> list[dict]:
         t0 = time.perf_counter()
@@ -453,7 +626,7 @@ class DB:
                 rows = [dict(r) for r in await cur.fetchall()]
         finally:
             self._leave(conn, began)
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
         return rows
 
     async def kept_rows(self, key: str, where: str, params: Iterable[Any] = (),
@@ -464,7 +637,11 @@ class DB:
         Readers that rebuilt their state from every stored event of a kind on each call (asteroids, megastructure
         contributions, depletion yields, shop sales) held the engine on the 2 GB file: the 1.605–1.618 slowdowns. The
         rows are read again from the start only when a delete may have taken kept events (gen["kept"])."""
+        if self.role:
+            await self.sync_others()
+        t_wait = time.perf_counter()
         async with self._kept_locks.setdefault(key, asyncio.Lock()):
+            perf.note_wait((time.perf_counter() - t_wait) * 1000)
             memo = self._kept.get(key)
             if not memo or memo["gen"] != self.gen["kept"]:
                 memo = {"gen": self.gen["kept"], "seq": 0, "rows": []}
@@ -482,7 +659,11 @@ class DB:
                           cols: str = "seq, event, payload, location, created_at, received_at") -> list[dict]:
         """Events matching `where` received at `since` or later, oldest first, kept in memory: each call reads only the
         rows stored since the last one (the first finds where `since` starts by the arrival index). Shared."""
+        if self.role:
+            await self.sync_others()
+        t_wait = time.perf_counter()
         async with self._kept_locks.setdefault("recent:" + key, asyncio.Lock()):
+            perf.note_wait((time.perf_counter() - t_wait) * 1000)
             memo = self._recent.get(key)
             if not memo or memo["gen"] != self.gen["all"]:
                 row = await self.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1",
@@ -523,11 +704,14 @@ class DB:
                 row = await cur.fetchone()
         finally:
             self._leave(conn, began)
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
         return dict(row) if row else None
 
     # --- key/value snapshots ---------------------------------------------
     async def kv_set(self, key: str, value: Any) -> None:
+        if key in DICT_ROWS:   # rows are marshaled, which takes only plain dicts and lists (ROW_KEYS: per row, _rows_write)
+            from .frozen import plain
+            value = plain(value)
         if key in SPLIT_KEYS:   # simulated devices / stockpiles / stars never mix with the real ones (sim.py)
             from .sim import split_kv
             value, virt = split_kv(key, value)
@@ -637,7 +821,12 @@ class DB:
         raw, obj, changed = dict(old["raw"]), dict(old["obj"]), []
         try:
             for c, d in zip(codes, value):
-                b = marshal.dumps(d, 2)      # version 2: the same content gives the same bytes
+                try:
+                    b = marshal.dumps(d, 2)      # version 2: the same content gives the same bytes
+                except ValueError:   # a row holding parts of a shared view (frozen.py): marshal takes only plain ones
+                    from .frozen import thaw
+                    d = thaw(d)
+                    b = marshal.dumps(d, 2)
                 if raw.get(c) != b or c not in obj:
                     text = json.dumps(d)
                     o = marshal.dumps(json.loads(text))   # what a reader gets: as JSON gives it back
@@ -682,7 +871,7 @@ class DB:
             raise
         self._digest.pop(key, None)
         perf.note_write(key, sum(len(t) for _, _, t in changed) + len(mark))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
         return True
 
     # --- dictionary rows -----------------------------------------------------------------------------------------
@@ -802,7 +991,7 @@ class DB:
             raise
         self._digest.pop(key, None)
         perf.note_write(key, sum(len(t) for _, _, t in changed))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
         return True
 
     def _changed(self, key: str) -> None:
@@ -859,7 +1048,7 @@ class DB:
                 pass
             raise
         perf.note_write(key, sum(len(t) for _, _, t in changed))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
 
     async def kv_patch_rows(self, key: str, items: list[dict], merge: bool = True) -> None:
         """Change items of a ROW_KEYS list (devices) by their code without handling the whole list: each item is
@@ -934,7 +1123,7 @@ class DB:
                 pass
             raise
         perf.note_write(key, sum(len(t) for _, _, t in changed) + len(mark))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
 
     async def kv_row(self, key: str, code: str, default: Any = None) -> Any:
         """One item of a ROW_KEYS list by its code, without copying the whole list."""
@@ -946,6 +1135,8 @@ class DB:
         return next((x for x in await self.kv_get(key, []) or [] if isinstance(x, dict) and x.get(field) == code), default)
 
     async def kv_get(self, key: str, default: Any = None) -> Any:
+        if self.role:
+            await self.sync_others()
         t0 = time.perf_counter()
         if key in DICT_ROWS and key not in self._cache:
             st = await self._drows_load(key)
@@ -1001,6 +1192,11 @@ class DB:
         return value
 
     async def kv_derived(self, key: str, name: str, fn: Callable[[Any], Any], default: Any = None) -> Any:
+        if self.role:
+            await self.sync_others()
+        return await self._kv_derived(key, name, fn, default)
+
+    async def _kv_derived(self, key: str, name: str, fn: Callable[[Any], Any], default: Any = None) -> Any:
         """fn(value of `key`), worked out once and shared until the key is next written. Callers must not change the
         result. For the hot readers of the star catalog (tens of thousands of stars, read every pass): copying it on each
         read and rebuilding the same lookups was most of an engine pass (2026-10-21)."""
@@ -1026,6 +1222,38 @@ class DB:
         was copied whole by kv_get at 30+ read-only places, each copy tens of milliseconds and as much memory). Callers
         must not change the result; use kv_get for a copy to change and write back."""
         return await self.kv_derived(key, "view", lambda v: v, default)
+
+    async def kv_frozen(self, key: str, default: Any = None) -> Any:
+        """The saved value as a shared read-only view (frozen.py), decoded once per write: for the engine's hot reads
+        (the device list was decoded a hundred times and more per pass). Change a copy, never the view."""
+        from .frozen import FrozenList, freeze
+        if self.role:
+            await self.sync_others()
+        if key not in ROW_KEYS:
+            return await self.kv_derived(key, "frozen", freeze, default)
+        if (key, "frozen") in self._derived:
+            return self._derived[(key, "frozen")]
+        # one row per item: an item whose stored bytes didn't change keeps its frozen copy from the last view, so a
+        # write that changes a few devices refreezes those few, not all 3,650 (2.2.8: the stream writes the device list
+        # every few seconds, and refreezing it whole was a tenth of the server's time)
+        ver = self._ver.get(key, 0)
+        st = self._rows.get(key) or await self._rows_load(key)
+        if st is None or self._ver.get(key, 0) != ver:
+            return await self.kv_derived(key, "frozen", freeze, default)
+        old = self._frozen_items.get(key) or {}
+        items, keep = [], {}
+        for c in st["order"]:
+            b = st["obj"][c]
+            it = old.get(b)
+            if it is None:
+                it = freeze(marshal.loads(b))
+            keep[b] = it
+            items.append(it)
+        view = FrozenList(items)
+        if self._ver.get(key, 0) == ver:
+            self._frozen_items[key] = keep
+            self._derived[(key, "frozen")] = view
+        return view
 
     async def kv_updated(self, key: str) -> str | None:
         row = await self.fetchone("SELECT updated_at FROM kv WHERE key=?", (key,))
@@ -1062,10 +1290,7 @@ class DB:
             if old and life != FOREVER:
                 await self.conn.execute("UPDATE events SET life=? WHERE seq=?", (life, old[0]))
         await self.conn.commit()
-        self.touch_star(ev.get("star"))
-        self.touch_star(ev.get("location"))
-        if ev.get("event") == "scan.completed":
-            self.gen["scans"] += 1
+        self._note_event(ev.get("event"), ev.get("star"), ev.get("location"))
         return cur.rowcount > 0
 
     # Reads of "the newest event of these kinds for this device" go through event_latest (one row per device and
@@ -1135,6 +1360,26 @@ class DB:
         range: only the new rows) when few are new, else plain `events` (the planner's index of the kinds)."""
         top = (await self.fetchone("SELECT MAX(seq) AS s FROM events", engine=engine) or {}).get("s") or 0
         return "events NOT INDEXED" if after and top - after < self.NEW_ROWS_PK else "events"
+
+    async def system_scans(self) -> dict:
+        """Every stored system survey by star, decoded: a shared, read-only view (frozen), read again only when a
+        survey is written (systems_ver). 2.2.3: evacuations, the rock chase, the planner and boot each decoded all of
+        them on every call. Readers copy what they change (frozen.thaw)."""
+        from .frozen import freeze
+        ver = await self.systems_ver()
+        memo = getattr(self, "_scans_memo", None)
+        if memo and memo[0] == ver:
+            return memo[1]
+        scans = {}
+        for r in await self.fetchall("SELECT star, data FROM systems"):
+            try:
+                scans[r["star"]] = json.loads(r["data"] or "{}")
+            except (TypeError, ValueError):
+                continue
+        view = freeze(scans)
+        if await self.systems_ver() == ver:
+            self._scans_memo = (ver, view)
+        return view
 
     async def systems_ver(self) -> int:
         """Moves on every insert, update or delete of a stored survey (table systems_ver, kept by triggers)."""

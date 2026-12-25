@@ -296,3 +296,127 @@ def test_tick_takes_the_engine_lock_per_stage():
         await t
     asyncio.run(go())
     assert order == ["stage 1", "other", "stage 2"]
+
+
+def test_frozen_views_refuse_changes_and_copy_plain():
+    """2.2.0: the shared device view refuses changes; copies (dict(), copy, deepcopy, thaw) are plain and changeable."""
+    import copy
+    import json
+    import marshal
+    import pytest
+    from rsweb.frozen import FrozenError, freeze, plain, thaw
+    v = freeze([{"device_code": "A", "tags": ["x"]}])
+    with pytest.raises(FrozenError):
+        v[0]["tags"] = []
+    with pytest.raises(FrozenError):
+        v[0]["tags"].append("y")
+    with pytest.raises(FrozenError):
+        v.append({})
+    d = dict(v[0])
+    d["tags"] = ["z"]
+    deep = copy.deepcopy(v)
+    deep[0]["tags"].append("y")
+    assert thaw(v)[0]["tags"] == ["x"] and type(thaw(v)[0]) is dict
+    assert json.loads(json.dumps(v)) == [{"device_code": "A", "tags": ["x"]}]
+    marshal.dumps(plain(v))   # what kv_set stores for rows
+    assert plain(d) is d
+    from rsweb import frozen
+    frozen.RAISED.clear()   # this test's own refusals
+
+
+def test_a_stage_caught_changing_the_view_runs_on_copies_after(monkeypatch):
+    """Live, a stage that changes the shared view isn't left failing: it's logged once and gets copies from then on."""
+    import asyncio
+    import rsweb.automations as au
+    from rsweb.engine_base import EngineLock
+    from rsweb.frozen import VIEWS, freeze
+    monkeypatch.delenv("RS_STRICT_VIEWS", raising=False)
+    logged = []
+
+    async def go():
+        eng = au.AutomationEngine.__new__(au.AutomationEngine)
+        eng.lock, eng.no_views = EngineLock(), set()
+
+        async def log(rule, text, level="info", **k):
+            logged.append(text)
+        eng.log = log
+        seen = []
+
+        async def fn():
+            seen.append(VIEWS.get())
+            if VIEWS.get():
+                freeze({"a": 1})["a"] = 2
+        await eng._guarded("demo", fn)
+        await eng._guarded("demo", fn)
+        return seen
+    assert asyncio.run(go()) == [True, False]
+    assert logged and "demo changed the shared device list" in logged[0]
+    from rsweb import frozen
+    frozen.RAISED.clear()
+
+
+def test_derived_index_is_kept_per_view_and_rebuilt_for_plain_lists():
+    from rsweb import frozen, logistics
+    calls = []
+
+    def build(v):
+        calls.append(1)
+        return len(v)
+    view = frozen.freeze([{"device_code": "A"}])
+    assert frozen.derived(view, "t", build) == 1 and frozen.derived(view, "t", build) == 1 and len(calls) == 1
+    plain = [{"device_code": "A"}]
+    frozen.derived(plain, "t", build)
+    frozen.derived(plain, "t", build)
+    assert len(calls) == 3
+    devs = frozen.freeze([{"device_code": "C1"}, {"device_code": "M1", "device_type": "replicant_matrix",
+                                                  "stowed_in_device_code": "C1"}, {"device_code": "C2"}])
+    assert logistics.holds_replicant(devs[0], devs) and not logistics.holds_replicant(devs[2], devs)
+
+
+def test_system_resources_fold_matches_each_systems_own_history_and_follows_new_events(tmp_path):
+    from rsweb import targets
+
+    async def go():
+        db = DB(str(tmp_path / "f.sqlite"))
+        await db.open()
+        n = 0
+
+        async def ev(event, loc, payload):
+            nonlocal n
+            n += 1
+            await db.insert_event({"id": f"r{n}", "event": event, "star": loc.split("-")[0], "location": loc,
+                                   "payload": payload, "created_at": _iso(0)})
+        await ev("mining.started", "ABC-BELT-1", {"site": "ABC-BELT-1-SITE-1", "resource_type": "iron"})
+        await ev("salvage.discovered", "ABC-3", {"designation": "ABC-3-SAL-1", "name": "wreck", "resources": {"iron": 50}})
+        await ev("mining.started", "XYZ-BELT-2", {"site": "XYZ-BELT-2-SITE-4", "resource_type": "ice"})
+        targets._fold["db"] = None
+        a = await targets.system_resources(db, "ABC")
+        assert targets._fold.get("ready") and set(targets._fold["by"]) == {"ABC", "XYZ"}
+        assert {s["code"] for s in a["sites"]} == {"ABC-BELT-1-SITE-1"}
+        await ev("site.depleted", "ABC-BELT-1", {"site": "ABC-BELT-1-SITE-1"})
+        b = await targets.system_resources(db, "ABC")
+        hist = await targets._res_history(db, "ABC", None)
+        assert targets._fold["by"]["ABC"]["depleted"] == hist[0] == {"ABC-BELT-1-SITE-1"}
+        assert targets._fold["by"]["ABC"]["salvage"].keys() == hist[2].keys()
+        assert b is not a
+        targets._fold["db"] = None   # a restart: the saved fold is read back, no history read
+        await targets.system_resources(db, "XYZ")
+        assert targets._fold["by"]["ABC"]["depleted"] == {"ABC-BELT-1-SITE-1"} and "XYZ" in targets._fold["by"]
+        await db.close()
+    asyncio.run(go())
+
+
+def test_frozen_device_view_refreezes_only_changed_rows(tmp_path):
+    async def go():
+        db = DB(str(tmp_path / "v.sqlite"))
+        await db.open()
+        await db.kv_set("devices", [{"device_code": "A", "tags": ["x"]}, {"device_code": "B", "tags": []}])
+        v1 = await db.kv_frozen("devices")
+        assert await db.kv_frozen("devices") is v1
+        await db.kv_set("devices", [{"device_code": "A", "tags": ["x"]}, {"device_code": "B", "tags": ["y"]},
+                                    {"device_code": "C"}])
+        v2 = await db.kv_frozen("devices")
+        assert v2 is not v1 and v2[0] is v1[0] and v2[1] is not v1[1]
+        assert [d["device_code"] for d in v2] == ["A", "B", "C"] and v2[1]["tags"] == ["y"]
+        await db.close()
+    asyncio.run(go())

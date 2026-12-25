@@ -2893,3 +2893,28 @@ def test_activate_answered_already_active_counts_as_done(client):
             break
         time.sleep(0.05)
     assert j["status"] == "done" and "already active" in j["steps"][0]["note"]
+
+
+def test_background_reserve_only_while_someone_is_here():
+    import asyncio
+    import time as _t
+    from rsweb import api as api_mod
+    from rsweb.config import Settings
+    c = RSClient(Settings())
+    for _ in range(c.s.act_per_min - 10):   # 10 commands left this minute
+        c.act_bucket.take()
+    here = {"v": True}
+    c.present = lambda: here["v"]
+
+    async def try_send():
+        try:
+            await asyncio.wait_for(c._acquire("POST", background=True), 0.2)
+            return True
+        except asyncio.TimeoutError:
+            return False
+    assert asyncio.run(try_send()) is False      # a page is open: the reserve stays free for clicks
+    here["v"] = False
+    assert asyncio.run(try_send()) is True       # nobody here: only AWAY_RESERVE is kept
+    c.last_foreground = _t.monotonic()           # a click just now counts as someone here
+    assert c.someone_here()
+    assert api_mod.AWAY_RESERVE < c.s.act_reserve

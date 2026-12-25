@@ -23,6 +23,8 @@ from . import perf
 log = logging.getLogger("rsweb.api")
 
 READ_METHODS = {"GET", "HEAD"}
+AWAY_RESERVE = 5    # requests per minute kept free for pages while nobody has the app open (RSClient.present)
+PRESENT_S = 120.0   # a page request counts as someone being here for this long
 
 # Paths the UI refuses to call: they would wipe the account or invalidate our token.
 BLOCKED = [
@@ -100,6 +102,11 @@ class RSClient:
         self.before_post: Any = None
         self.endpoint_blocked: dict[tuple[str, str], tuple[float, str, float]] = {}   # (method, path pattern) -> (until, since, seconds)
         self.vq: Any = None   # vqueue.VirtualQueue when the virtual print queue is on
+        # 2.4.0 (Joe 2026-12-25: "my cap can apply only when I have a connection open"): whether someone is using the
+        # app (main.py: a live page stream is open). Background requests leave the full reserve only then; with nobody
+        # there they keep just AWAY_RESERVE free, so a page opened later still gets its first requests at once.
+        self.present: Any = None
+        self.last_foreground: float | None = None   # time.monotonic() of the last request made for a page or a click
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -114,6 +121,10 @@ class RSClient:
         reserve = 0
         if background:
             reserve = self.s.get_reserve if bucket is self.get_bucket else self.s.act_reserve
+            if not self.someone_here():
+                reserve = min(reserve, AWAY_RESERVE)
+        else:
+            self.last_foreground = time.monotonic()
         while True:
             async with self._lock:
                 wait = bucket.wait_time(reserve)
@@ -122,7 +133,20 @@ class RSClient:
                     return
             await asyncio.sleep(min(wait, 5.0))
 
+    def someone_here(self) -> bool:
+        """A page is open (live stream) or a page or click asked the game in the last PRESENT_S."""
+        if self.last_foreground is not None and time.monotonic() - self.last_foreground < PRESENT_S:
+            return True
+        try:
+            return self.present is None or bool(self.present())
+        except Exception:  # noqa: BLE001
+            return True
+
+    remote_status: dict | None = None   # the page process (RS_ROLE web): the core's figures, polled (main.py)
+
     def rate_status(self) -> dict:
+        if self.remote_status is not None:
+            return dict(self.remote_status.get("rate") or {})
         return {
             "endpoints_held": [{"method": m, "path": pth, "since": v[1], "seconds": round(v[2])}
                                for (m, pth), v in self.endpoint_blocked.items()],
@@ -155,6 +179,9 @@ class RSClient:
         """`raw`: straight to the game, past the virtual print queue (vqueue.py, `self.vq`)."""
         method = method.upper()
         self.check_allowed(method, path)
+        if self.remote_status is not None:   # the page process never asks the game: the core does (one budget)
+            from .db import NeedsCore
+            raise NeedsCore(f"game request {method} {path} in the page process")
         if not self.configured:
             raise ApiError(0, "No API token configured (set RS_API_TOKEN)")
         if method == "POST" and self.before_post and not components_done and not raw:
@@ -179,7 +206,9 @@ class RSClient:
                                {"retry": until[0] - time.monotonic()})
             del self.endpoint_blocked[pattern]
         while True:
+            t_wait = time.perf_counter()
             await self._acquire(method, background)
+            perf.note_budget_wait((time.perf_counter() - t_wait) * 1000)
             if method in READ_METHODS:
                 perf.note_read(path)
             try:

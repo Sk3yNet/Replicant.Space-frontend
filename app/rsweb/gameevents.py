@@ -107,6 +107,20 @@ async def load(db) -> dict[str, dict]:
     return out
 
 
+def _type_star_index(devices: list[dict]) -> dict:
+    out: dict[tuple, list] = defaultdict(list)
+    for d in devices:
+        out[(d.get("device_type"), star_of(d.get("location")))].append(d)
+    return dict(out)
+
+
+def _by_type_star(devices: list[dict]) -> dict:
+    """{(device type, star): devices}, built once per shared device list (each contract counted every device twice
+    per device type it asks for)."""
+    from .frozen import derived
+    return derived(devices, "type_star", _type_star_index)
+
+
 def at_place(d: dict, loc: str | None) -> bool:
     """At the exact location `loc`. The game names only the star of a device out of command range (live 2026-10-28: the
     propulsors paying a shop trade at ALKALAROPS-OORT listed at ALKALAROPS), so one pinned there (at:) counts too."""
@@ -141,9 +155,11 @@ def progress(e: dict, inventory: dict[str, dict], devices: list[dict], replicant
                          "short_here": max(0.0, n - here), "short_system": max(0.0, n - sysq)})
         dneed = _devices_needed(c)
         drows = []
+        by_ts = _by_type_star(devices) if dneed else {}
         for t, n in sorted(dneed.items()):
-            here = sum(1 for d in devices if d.get("device_type") == t and at_place(d, loc))
-            sysn = sum(1 for d in devices if d.get("device_type") == t and star_of(d.get("location")) == star)
+            mine = by_ts.get((t, star), ())
+            here = sum(1 for d in mine if at_place(d, loc))
+            sysn = len(mine)
             drows.append({"device_type": t, "need": n, "at_location": here, "in_system": sysn,
                           "short_here": max(0, n - here), "short_system": max(0, n - sysn)})
         crits.append({"name": c.get("name") or "default", "resources": rows, "devices": drows,

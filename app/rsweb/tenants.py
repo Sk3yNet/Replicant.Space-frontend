@@ -250,6 +250,9 @@ class Supervisor:
         return env
 
     def command(self, port: int) -> list[str]:
+        if os.getenv("RS_SPLIT", "1").strip().lower() in ("1", "true", "yes", "on"):
+            # 2.3.0: engine and pages in two processes (split.py), restarted together
+            return [sys.executable, "-m", "rsweb.split", str(port)]
         return [sys.executable, "-m", "uvicorn", "rsweb.main:app", "--host", "0.0.0.0", "--port", str(port),
                 "--proxy-headers", "--forwarded-allow-ips", "*", "--timeout-graceful-shutdown", "4"]
 

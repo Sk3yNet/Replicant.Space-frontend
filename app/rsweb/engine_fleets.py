@@ -953,6 +953,8 @@ class FleetsMixin:
                     steps, problems = fl.rescan_steps(fleet, devices, todo)
                     if steps:
                         m["rescan_star"] = star_of(target)
+                        if star_of(target) not in (m.get("rescan_tried") or []):
+                            m.setdefault("rescan_tried", []).append(star_of(target))
                         self._mlog(m, f"rescanning {len(todo)} planet(s) in {star_of(target)} for new life: {', '.join(todo)}")
                         return steps, problems
             if fleet["role"] == "explore":
@@ -1716,8 +1718,16 @@ class FleetsMixin:
                     and m.get("idx", 0) + 1 >= len(m.get("targets") or []) and not m.get("scout_ended")):
                 weak = self.scout_unhealthy(fleet, devices)
                 here = star_of((m.get("targets") or [None])[m.get("idx", 0)])
-                nxt, why = (None, "") if weak else await self.scout_next(fleet, items, devices, here, set(m.get("targets") or []))
+                # a system this mission already surveyed is visited once more while it has planets to rescan (a life
+                # rescan that started after the visit: live 2026-12-25, Surveyor 10 had passed NIO and WII the day
+                # before the widened trial and never went back, so the trial sat for a day)
+                tried = set(m.get("rescan_tried") or [])
+                again = set(await self.life_rescan_pending()) - tried if not weak else set()
+                nxt, why = (None, "") if weak else await self.scout_next(fleet, items, devices, here,
+                                                                          set(m.get("targets") or []) - again)
                 if nxt:
+                    if nxt in (m.get("targets") or []):
+                        m.setdefault("rescan_tried", []).append(nxt)   # once per mission: no loop if it can't rescan
                     m["targets"].append(nxt)
                     self._mlog(m, f"{here} surveyed — on to {nxt}")
                 else:

@@ -226,7 +226,7 @@ async def refresh(db, max_age_min: float = 0) -> dict:
     mine_devices = {d.get("device_code") for d in devices}
     mine_reps = my_codes(await db.kv_get("account", {}) or {}, await db.kv_get("replicants", {}) or {}, devices)
     places = {}
-    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key LIKE 'loc:%'"):
+    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key >= 'loc:' AND key < 'loc;'"):
         try:
             v = json.loads(r["value"]) if isinstance(r["value"], str) else r["value"]
         except (ValueError, TypeError):

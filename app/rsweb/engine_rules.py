@@ -327,7 +327,7 @@ class MiningRulesMixin:
         state = await self.db.kv_get("viability", {}) or {}
         stars = await self.star_lookup("by")   # shared: read only
         known: dict[str, int] = {}
-        for r in await self.db.fetchall("SELECT key, value FROM kv WHERE key LIKE 'loc:%-BELT-%'"):
+        for r in await self.db.fetchall("SELECT key, value FROM kv WHERE key >= 'loc:' AND key < 'loc;' AND key LIKE 'loc:%-BELT-%'"):
             b = via.belt_of(r["key"][4:])
             if b and b == r["key"][4:]:
                 idx = [x.get("site_index") for x in (json.loads(r["value"]) or {}).get("resource_sites") or []

@@ -757,12 +757,7 @@ class OpsRules:
         memo = getattr(self, "_rescan_memo", None)
         key = (gen, st["region"], st["filter"])
         if gen is None or not memo or memo[0] != key:
-            scans = {}
-            for r in await self.db.fetchall("SELECT star, data FROM systems"):
-                try:
-                    scans[r["star"]] = json.loads(r["data"] or "{}")
-                except (TypeError, ValueError):
-                    continue
+            scans = await self.system_scans()
             by = await self.star_lookup("by")
             region_of = {k: (v or {}).get("region") for k, v in by.items()}
             memo = (key, await off_loop(lr.candidates, scans, region_of, st["region"], st["filter"]))
@@ -1638,15 +1633,56 @@ class OpsRules:
             m = 5
         return max(60, min(base, m * 60))
 
-    async def defence_objects(self) -> dict[str, dict]:
-        """Tracked objects, after picking up detections and closures from the event log."""
+    OBJECTS_MEMO_S = 300   # a rebuild at least this often; sooner when an impact time or overdue window ends
+
+    async def defence_objects(self, fresh: bool = False) -> dict[str, dict]:
+        """Tracked objects, after picking up detections and closures from the event log: a shared, read-only view
+        (2.2.3), rebuilt when the saved objects, launches, kept events or monitor reports change, or after
+        OBJECTS_MEMO_S. It was rebuilt from the 2.4 MB saved value and every kept event at each of its 9 callers.
+        `fresh`: a plain copy to change (sync_objects)."""
+        import time as _time
+        from .frozen import VIEWS, freeze, thaw
+        db = self.db
+
+        async def key() -> tuple:
+            n = len(await db.kept_rows("defence", self._DEFENCE_WHERE))
+            tf = await db.fetchone("SELECT MAX(seq) AS m FROM event_latest WHERE event = 'terraform.status'")
+            return (db._ver.get("objects", 0), db._ver.get("launched_rocks", 0), db.gen["kept"], n, (tf or {}).get("m"))
+        k = await key()
+        memo = getattr(self, "_objects_memo", None)
+        if memo and memo[0] == k and _time.time() < memo[2]:
+            view = memo[1]
+        else:
+            view = freeze(await self._build_defence_objects())
+            if await key() == k:   # nothing written meanwhile
+                self._objects_memo = (k, view, self._objects_valid_until(view))
+        return thaw(view) if fresh or not VIEWS.get() else view
+
+    def _objects_valid_until(self, objs: dict) -> float:
+        """When the tracked objects next change by the clock alone: the next impact time or end of the overdue
+        window (a rock turns overdue, then concluded), at most OBJECTS_MEMO_S from now."""
+        import time as _time
+        from . import defence as dfn
+        now = _time.time()
+        until = now + self.OBJECTS_MEMO_S
+        for o in objs.values():
+            eta = _ts(o.get("impact_eta"))
+            if eta:
+                for t in (eta.timestamp(), eta.timestamp() + dfn.OVERDUE_H * 3600):
+                    if t > now:
+                        until = min(until, t + 0.5)
+        return until
+
+    _DEFENCE_WHERE = ("event='system.object_detected' "
+                      "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', "
+                      "'system.object_impacted', 'system.impact_warning', 'system.object_off_target')")
+
+    async def _build_defence_objects(self) -> dict[str, dict]:
         import json as _json
         from . import defence as dfn
         objs = await self.db.kv_get("objects", {}) or {}
         # kept kinds, read once and then only new ones (db.kept_rows): every call re-read them all (8 callers)
-        rows = await self.db.kept_rows("defence", "event='system.object_detected' "
-                                       "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', "
-                                       "'system.object_impacted', 'system.impact_warning', 'system.object_off_target')")
+        rows = await self.db.kept_rows("defence", self._DEFENCE_WHERE)
         for r in rows:
             p = _json.loads(r["payload"] or "{}")
             # v3.5.0 events carry no designation: the envelope's location is the object (docs catalogue)
@@ -1814,18 +1850,44 @@ class OpsRules:
                                              if _ts(i.get("at")) and (_now() - _ts(i["at"])).total_seconds() < 3 * 3600)
         return out
 
-    async def sync_objects(self, manual: bool = False, only: str | None = None) -> dict:
-        """Read every active incoming object, alert on changes, and (rule on) act."""
+    async def object_reads(self, only: str | None = None) -> dict:
+        """The game's answers sync_objects needs, read without the engine lock (2.2.2: the poller held the lock
+        171 s live 2026-12-25 while it read one location per tracked object): {"/locations/X": body or ApiError}."""
+        from .api import ApiError
+        objs = await self.defence_objects()
+        paths = [f"/locations/{des.split('-')[0]}" for des, o in objs.items()
+                 if o.get("unresolved") and not o.get("closed") and not (only and des != only)]
+        paths += [f"/locations/{des}" for des, o in objs.items() if not o.get("closed") and not (only and des != only)]
+        out: dict = {}
+        for path in dict.fromkeys(paths):
+            try:
+                out[path] = await self.api.request("GET", path, background=True) or {}
+            except ApiError as e:
+                out[path] = e
+        return out
+
+    async def sync_objects(self, manual: bool = False, only: str | None = None, reads: dict | None = None) -> dict:
+        """Read every active incoming object, alert on changes, and (rule on) act. `reads`: answers already fetched
+        (object_reads); a path missing from it is read now."""
         from . import defence as dfn
         from .api import ApiError
         from .shapes import normalize_blueprints
-        objs = await self.defence_objects()
+        reads = reads or {}
+
+        async def get(path: str) -> dict:
+            got = reads.get(path)
+            if got is None:
+                return await self.api.request("GET", path, background=True) or {}
+            if isinstance(got, ApiError):
+                raise got
+            return got
+        objs = await self.defence_objects(fresh=True)
         read = 0
         for des, o in list(objs.items()):   # a warning not matched to an object yet: the system's scan names it
             if o.get("unresolved") and not o.get("closed") and not (only and des != only):
                 star = des.split("-")[0]
                 try:
-                    found = dfn.objects_in_scan(await self.api.request("GET", f"/locations/{star}", background=True) or {}, star)
+                    found = dfn.objects_in_scan(await get(f"/locations/{star}"), star)
                 except ApiError:
                     continue
                 if found:
@@ -1839,7 +1901,7 @@ class OpsRules:
                 continue
             eta = _ts(o.get("impact_eta"))
             try:
-                body = await self.api.request("GET", f"/locations/{des}", background=True) or {}
+                body = await get(f"/locations/{des}")
             except ApiError as e:
                 if e.status == 404:
                     o["closed"] = "gone"
@@ -1907,13 +1969,15 @@ class OpsRules:
         return {"read": read, "lines": lines}
 
     async def poll_objects(self) -> dict:
+        reads = await self.object_reads()   # the game first, without holding the engine
         async with self.lock:
-            return await self.sync_objects()
+            return await self.sync_objects(reads=reads)
 
     async def _locked_sync_objects(self) -> None:
         try:
+            reads = await self.object_reads()
             async with self.lock:
-                await self.sync_objects()
+                await self.sync_objects(reads=reads)
         except Exception:  # noqa: BLE001
             log.exception("asteroid sync failed")
 

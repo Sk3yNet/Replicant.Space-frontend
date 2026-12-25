@@ -26,12 +26,7 @@ class BootstrapMixin:
         devices = devices if devices is not None else await self.devices()
         fleets = fleets if fleets is not None else await self.fleets()
         cat = await self.db.kv_view("stars", {}) or {}
-        scans = {}
-        for r in await self.db.fetchall("SELECT star, data FROM systems"):
-            try:
-                scans[r["star"]] = json.loads(r["data"])
-            except (TypeError, ValueError):
-                continue
+        scans = await self.system_scans()
         reports = {}
         for f in fleets:
             if f.get("family") and fl.stationed(f):

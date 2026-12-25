@@ -71,7 +71,7 @@ async def lockers_deliver(request: Request, location: str = Form(...), user: str
     if not k or not k.get("price"):
         return HTMLResponse('<span class="result err">No price known for that locker.</span>')
     eng = request.app.state.worker.automations
-    devices = await eng.devices()
+    devices = await eng.devices_copy()   # pin_or_print notes pins on it
     busy = eng.busy_devices(await eng.jobs())
     out = []
     load: dict[str, float] = {}   # shared, so the locker's types balance across the autofactories
