@@ -247,3 +247,52 @@ def test_latest_event_reads_through_event_latest_and_systems_ver_moves(tmp_path)
         assert v0 < v1 < await db.systems_ver()
         await db.close()
     asyncio.run(go())
+
+
+
+def test_tick_takes_the_engine_lock_per_stage():
+    """2.1.0: a task waiting for the engine lock gets it between two stages of a tick, not after the whole tick."""
+    import asyncio
+    import re
+    import rsweb.automations as au
+    from rsweb.engine_base import EngineLock
+
+    order: list[str] = []
+
+    async def go():
+        eng = au.AutomationEngine.__new__(au.AutomationEngine)
+        eng.lock = EngineLock()
+        eng.stage, eng.tick_n, eng.stage_errors, eng.stage_failing = None, 0, {}, {}
+        gate = asyncio.Event()
+
+        async def nothing(*a, **k):
+            return None
+
+        async def first():
+            order.append("stage 1")
+            gate.set()
+            await asyncio.sleep(0.05)
+
+        async def second():
+            order.append("stage 2")
+
+        async def held():
+            return False
+        src = open(au.__file__).read()
+        loop = src[src.index("for stage in ("):]
+        for n in set(re.findall(r'"(\w+)"', loop[:loop.index("):")])):
+            setattr(eng, n, nothing)
+        for n in ("note_tick", "outage_pass", "wedge_pass", "broken_pass", "ghost_pass", "job_pass", "log"):
+            setattr(eng, n, nothing)
+        eng.held, eng.focused = held, (lambda: False)
+        eng.season_snapshot_pass, eng.evacuate_pass = first, second
+
+        async def other():
+            await gate.wait()
+            async with eng.lock:
+                order.append("other")
+        t = asyncio.create_task(other())
+        await eng.tick()
+        await t
+    asyncio.run(go())
+    assert order == ["stage 1", "other", "stage 2"]
