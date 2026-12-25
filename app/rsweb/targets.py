@@ -472,7 +472,8 @@ async def _res_fold(db) -> dict | None:
                 _fold["ready"] = True
                 await db.kv_set(RES_STATE_KV, {"seq": _fold["seq"], "reset": reset, "ready": True})
             else:   # the rest outside the engine lock (a one-time fill under it held everything, 2026-12-21)
-                _fold["task"] = asyncio.create_task(_res_build(db, _fold), name="star-resources-fold")
+                from .db import detached_task
+                _fold["task"] = detached_task(_res_build(db, _fold), "star-resources-fold")
                 return None
     if not _fold.get("ready"):
         return None

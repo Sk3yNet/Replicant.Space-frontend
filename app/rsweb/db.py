@@ -209,6 +209,18 @@ READ_POOL = max(1, min(8, int(os.environ.get("DB_READERS", "4") or 4)))   # read
 # pages never take. Live 2026-12-25 three slow page/connector scans held every reader, and the asteroid sync waited 10 min
 # behind them with the engine lock held: nothing ran. A slow page read now delays only pages.
 ENGINE_READ: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_read", default=False)
+
+
+def detached_task(coro, name: str | None = None) -> asyncio.Task:
+    """A background task that is not part of whoever started it: it reads on the shared read connections, not the
+    engine's own, and its database time isn't counted to the engine stage that started it. A task started inside the
+    engine lock inherits both (2.2.6: the system resources fill ran on the engine's reader and held every engine read
+    behind it: rock chase 113 s of database time, live 2026-12-25)."""
+    from . import perf
+    ctx = contextvars.copy_context()
+    ctx.run(ENGINE_READ.set, False)
+    ctx.run(perf._stage.set, None)
+    return asyncio.create_task(coro, name=name, context=ctx)
 SPLIT_KEYS = ("devices", "inventory", "stars")   # their VIRT… (simulated) part goes to sim:<key>
 # lists stored one row per item (device_rows) instead of one JSON value: key -> the item field that names the row (None:
 # a digest of the item, for append-only lists such as the log). Jobs and the log were rewritten whole on every job step
@@ -437,7 +449,7 @@ class DB:
             self.gen["systems"] += 1
         if "EVENTS" in head:
             self.gen["scans"] += 1
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
         return cur
 
     async def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
@@ -446,7 +458,7 @@ class DB:
         t0 = time.perf_counter()
         await self.conn.executemany(sql, [tuple(r) for r in rows])
         await self.conn.commit()
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
 
     async def fetchall(self, sql: str, params: Iterable[Any] = (), engine: bool | None = None) -> list[dict]:
         t0 = time.perf_counter()
@@ -457,7 +469,7 @@ class DB:
                 rows = [dict(r) for r in await cur.fetchall()]
         finally:
             self._leave(conn, began)
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
         return rows
 
     async def kept_rows(self, key: str, where: str, params: Iterable[Any] = (),
@@ -468,7 +480,9 @@ class DB:
         Readers that rebuilt their state from every stored event of a kind on each call (asteroids, megastructure
         contributions, depletion yields, shop sales) held the engine on the 2 GB file: the 1.605–1.618 slowdowns. The
         rows are read again from the start only when a delete may have taken kept events (gen["kept"])."""
+        t_wait = time.perf_counter()
         async with self._kept_locks.setdefault(key, asyncio.Lock()):
+            perf.note_wait((time.perf_counter() - t_wait) * 1000)
             memo = self._kept.get(key)
             if not memo or memo["gen"] != self.gen["kept"]:
                 memo = {"gen": self.gen["kept"], "seq": 0, "rows": []}
@@ -486,7 +500,9 @@ class DB:
                           cols: str = "seq, event, payload, location, created_at, received_at") -> list[dict]:
         """Events matching `where` received at `since` or later, oldest first, kept in memory: each call reads only the
         rows stored since the last one (the first finds where `since` starts by the arrival index). Shared."""
+        t_wait = time.perf_counter()
         async with self._kept_locks.setdefault("recent:" + key, asyncio.Lock()):
+            perf.note_wait((time.perf_counter() - t_wait) * 1000)
             memo = self._recent.get(key)
             if not memo or memo["gen"] != self.gen["all"]:
                 row = await self.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1",
@@ -527,7 +543,7 @@ class DB:
                 row = await cur.fetchone()
         finally:
             self._leave(conn, began)
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, sql)
         return dict(row) if row else None
 
     # --- key/value snapshots ---------------------------------------------
@@ -689,7 +705,7 @@ class DB:
             raise
         self._digest.pop(key, None)
         perf.note_write(key, sum(len(t) for _, _, t in changed) + len(mark))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
         return True
 
     # --- dictionary rows -----------------------------------------------------------------------------------------
@@ -809,7 +825,7 @@ class DB:
             raise
         self._digest.pop(key, None)
         perf.note_write(key, sum(len(t) for _, _, t in changed))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
         return True
 
     def _changed(self, key: str) -> None:
@@ -866,7 +882,7 @@ class DB:
                 pass
             raise
         perf.note_write(key, sum(len(t) for _, _, t in changed))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
 
     async def kv_patch_rows(self, key: str, items: list[dict], merge: bool = True) -> None:
         """Change items of a ROW_KEYS list (devices) by their code without handling the whole list: each item is
@@ -941,7 +957,7 @@ class DB:
                 pass
             raise
         perf.note_write(key, sum(len(t) for _, _, t in changed) + len(mark))
-        perf.note_query((time.perf_counter() - t0) * 1000)
+        perf.note_query((time.perf_counter() - t0) * 1000, f"kv write {key}")
 
     async def kv_row(self, key: str, code: str, default: Any = None) -> Any:
         """One item of a ROW_KEYS list by its code, without copying the whole list."""

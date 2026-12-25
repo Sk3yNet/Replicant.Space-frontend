@@ -35,6 +35,13 @@ def stage_split(tok: contextvars.Token) -> dict:
     return m
 
 
+def note_wait(ms: float) -> None:
+    """Time a stage waited for a shared reader (db.kept_rows / recent_rows) that another task was filling."""
+    s = _stage.get()
+    if s is not None:
+        s["wait_ms"] = s.get("wait_ms", 0.0) + ms
+
+
 def note_budget_wait(ms: float) -> None:
     s = _stage.get()
     if s is not None:
@@ -55,10 +62,16 @@ def in_request() -> bool:
     return _cur.get() is not None
 
 
-def note_query(ms: float) -> None:
+SLOW_SQL_MS = 1000   # statements slower than this are named in the stage's report (its three slowest)
+
+
+def note_query(ms: float, sql: str | None = None) -> None:
     s = _stage.get()
     if s is not None:
         s["db_ms"] += ms
+        if sql and ms >= SLOW_SQL_MS:
+            k = " ".join(sql.split())[:200]
+            s.setdefault("slow_sql", {})[k] = max(ms, s.get("slow_sql", {}).get(k, 0.0))
     m = _cur.get()
     if m is not None:
         m["db_n"] += 1
@@ -180,6 +193,13 @@ def note_lock_wait(ms: float) -> None:
 def _acc(d: dict, name: str, ms: float, cpu_ms: float | None = None, split: dict | None = None) -> None:
     s = d.setdefault(name, {"n": 0, "last_ms": 0.0, "max_ms": 0.0, "total_ms": 0.0, "cpu_ms": 0.0})
     for k, v in (split or {}).items():
+        if k == "slow_sql":   # the stage's slowest statements, across its runs
+            slow = s.setdefault("slow_sql", {})
+            for q, ms_q in v.items():
+                slow[q] = round(max(ms_q, slow.get(q, 0.0)), 1)
+            if len(slow) > 3:
+                s["slow_sql"] = dict(sorted(slow.items(), key=lambda x: -x[1])[:3])
+            continue
         s[k] = s.get(k, 0.0) + v
     s["n"] += 1
     s["last_ms"] = round(ms, 1)
@@ -399,7 +419,8 @@ def _table(d: dict) -> list[dict]:
     return sorted(({"name": k, "n": v["n"], "last_ms": v["last_ms"], "max_ms": v["max_ms"],
                     "avg_ms": round(v["total_ms"] / max(v["n"], 1), 1),
                     **({"avg_cpu_ms": round(v["cpu_ms"] / max(v["n"], 1), 1)} if v.get("cpu_ms") else {}),
-                    **{f"avg_{k2}": round(v[k2] / max(v["n"], 1), 1) for k2 in ("db_ms", "api_ms", "budget_ms") if v.get(k2)}}
+                    **{f"avg_{k2}": round(v[k2] / max(v["n"], 1), 1) for k2 in ("db_ms", "api_ms", "budget_ms", "wait_ms") if v.get(k2)},
+                    **({"slow_sql": v["slow_sql"]} if v.get("slow_sql") else {})}
                    for k, v in d.items()), key=lambda x: -x["avg_ms"])
 
 
