@@ -422,6 +422,8 @@ async def _res_read(db, fold: dict, window: int | None = None) -> bool:
                 continue   # simulated systems: their events are deleted with the run
             _res_apply(fold["by"].setdefault(star, _res_blank()), r, p, star)
             changed.add(star)
+    if getattr(db, "role", "") == "web":
+        return not hi or hi >= top   # the page process keeps its copy up to date in memory; the core saves it
     if changed:
         await db.executemany("INSERT INTO star_resources(star, data) VALUES(?, ?) ON CONFLICT(star) DO UPDATE SET data=excluded.data",
                              [(st, json.dumps({**fold["by"][st], "depleted": sorted(fold["by"][st]["depleted"])}))
@@ -458,7 +460,9 @@ async def _res_fold(db) -> dict | None:
         if _fold.get("task"):
             return None   # a build for this database is running
         st = await db.kv_get(RES_STATE_KV, None) or {}
-        known = _fold["db"] is db   # this process saw the fold start over: the saved one is stale too
+        if getattr(db, "role", "") == "web" and not (st.get("reset") == reset and st.get("ready")):
+            return None   # the core builds it; until then the page process reads each system's own events
+        known = _fold["db"] is db and getattr(db, "role", "") != "web"   # this process saw the fold start over: the saved one is stale too
         _fold.update(db=db, reset=reset, kept=kept, gen=None, ready=False, by={}, seq=0)
         if st.get("reset") == reset and int(st.get("seq") or 0) > 0 and not known:
             # saved: ready, or a fill a restart cut short (each deploy restarts): carry on from where it was

@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.2.9"
+VERSION = "2.3.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.3.0", "2026-12-25", "Engine redesign step 4: an account's server can run as two processes, the engine (with the event stream, the game polls and every command or change) and the pages (read-only, each in its own CPU core and event loop), so a long engine pass no longer holds up a page and drawing a page no longer slows a pass. The page process passes changes, live updates, diagnostics and the Claude connector to the engine process, and each process learns what the other changed through a change log the database keeps. Off until switched on with RS_SPLIT=1 on the account manager; both processes start, stop and restart together."),
     ("2.2.9", "2026-12-25", "More engine CPU trimmed: the list of inhabited worlds is worked out once per change of the surveys it comes from (several passes rebuilt it each time), contract checks count the devices they need through a by-type, by-system index instead of scanning every device twice per type, and the tracked asteroids are rebuilt only when what they come from changes or an impact time or overdue window ends, not every 15 seconds. Diagnostics: each stage also lists the saved values it spent the most time decoding."),
     ("2.2.8", "2026-12-25", "Warm passes measured: jobs take 0.2 s and incoming events no longer wait; a whole pass took 90 to 130 s, mostly the app's own work. Three of the biggest pieces are gone: the shared device list is refrozen only for the devices that changed (the live stream rewrites the list every few seconds, and refreezing all 3,650 was a tenth of the server's time), saving the device list no longer walks all of it first looking for shared parts, and the check for long-range relay stations a plain relay could replace works from the links already found instead of searching the whole relay network again for each station (17 s, the longest single freeze of the server)."),
     ("2.2.7", "2026-12-25", "The one-time fill of the mining and salvage totals carries on after a restart from where it stopped, instead of starting over (each deploy restarts the app)."),

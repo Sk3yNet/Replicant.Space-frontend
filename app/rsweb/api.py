@@ -122,7 +122,11 @@ class RSClient:
                     return
             await asyncio.sleep(min(wait, 5.0))
 
+    remote_status: dict | None = None   # the page process (RS_ROLE web): the core's figures, polled (main.py)
+
     def rate_status(self) -> dict:
+        if self.remote_status is not None:
+            return dict(self.remote_status.get("rate") or {})
         return {
             "endpoints_held": [{"method": m, "path": pth, "since": v[1], "seconds": round(v[2])}
                                for (m, pth), v in self.endpoint_blocked.items()],
@@ -155,6 +159,9 @@ class RSClient:
         """`raw`: straight to the game, past the virtual print queue (vqueue.py, `self.vq`)."""
         method = method.upper()
         self.check_allowed(method, path)
+        if self.remote_status is not None:   # the page process never asks the game: the core does (one budget)
+            from .db import NeedsCore
+            raise NeedsCore(f"game request {method} {path} in the page process")
         if not self.configured:
             raise ApiError(0, "No API token configured (set RS_API_TOKEN)")
         if method == "POST" and self.before_post and not components_done and not raw:

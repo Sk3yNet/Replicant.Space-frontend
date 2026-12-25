@@ -242,6 +242,14 @@ async def life_bodies(db, reset: Any) -> list[dict]:
     async with lock:
         memo = _life_memo.get("bodies")
         st = await db.kv_get(LIFE_KV, {}) or {}
+        if getattr(db, "role", "") == "web":   # the core keeps the table; the page process reads what it saved
+            mark = (db, str(reset), int(st.get("seq") or 0))
+            if not memo or tuple(memo[:3]) != mark:
+                known = {r["designation"]: r for r in await db.fetchall("SELECT designation, stage, species, name, seq FROM life_bodies")}
+                memo = [*mark, known, [{"designation": b["designation"], "life_stage": b["stage"], "species": b["species"],
+                                        "name": b["name"]} for b in sorted(known.values(), key=lambda b: b["seq"])]]
+                _life_memo["bodies"] = memo
+            return memo[4]
         if st.get("reset") != str(reset):   # first use, or a new season: its scans start over
             await db.execute("DELETE FROM life_bodies")
             st, memo = {"reset": str(reset), "seq": 0}, None

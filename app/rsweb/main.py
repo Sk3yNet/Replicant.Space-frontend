@@ -9,7 +9,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import RSClient
@@ -57,8 +58,20 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     # minutes, so the stall watchdog's "where everything waits" dump of 2026-12-21 was gone before anyone read it
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
+    class _NoStatusLines(logging.Filter):   # the page process asks the core for its status every 2 s
+        def filter(self, record: logging.LogRecord) -> bool:
+            return "/_core/status" not in record.getMessage()
+    logging.getLogger("uvicorn.access").addFilter(_NoStatusLines())
+
+    from . import db as db_mod
+    role = db_mod.ROLE if db_mod.ROLE in ("core", "web") else ""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if role == "web":
+            async with _web_lifespan(app):
+                yield
+            return
         db = DB(s.db_path)
         boot = logging.getLogger("rsweb")
         t0 = time.monotonic()
@@ -78,6 +91,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         hub = Hub()
         worker = Worker(s, db, api, hub)
         app.state.settings, app.state.db, app.state.api, app.state.hub, app.state.worker = s, db, api, hub, worker
+        app.state.role = role
         from . import version as ver
         me, prev = await ver.register_start(db)
         for line in ver.start_notes(me, prev):
@@ -103,6 +117,35 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             except Exception:
                 pass
             await worker.stop()
+            await api.close()
+            await db.close()
+
+    @asynccontextmanager
+    async def _web_lifespan(app: FastAPI):
+        """The page process (RS_ROLE=web, corefwd.py): reads the database the core keeps; never writes, never asks the
+        game, runs no engine or stream."""
+        from . import corefwd
+        boot = logging.getLogger("rsweb")
+        boot.info("page process: waiting for the core at %s", corefwd.CORE_URL)
+        await corefwd.wait_for_core()
+        db = DB(s.db_path)
+        await db.open()
+        from . import history
+        history.WARM["done"] = True
+        api = RSClient(s, transport=transport)
+        api.remote_status = {}
+        hub = Hub()
+        worker = Worker(s, db, api, hub)
+        worker.stream_state = "connecting"
+        worker.automations.focused = lambda: bool((getattr(app.state, "core_status", None) or {}).get("focused"))
+        app.state.settings, app.state.db, app.state.api, app.state.hub, app.state.worker = s, db, api, hub, worker
+        app.state.role, app.state.warm, app.state.core_status = "web", None, {}
+        status = asyncio.create_task(corefwd.status_loop(app), name="core-status")
+        boot.info("page process ready")
+        try:
+            yield
+        finally:
+            status.cancel()
             await api.close()
             await db.close()
 
@@ -149,6 +192,18 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     from . import lan
     app.include_router(lan.router)
     app.add_middleware(lan.Middleware)
+
+    @app.get("/_core/status")
+    async def core_status(request: Request):
+        """For the page process of a split server (corefwd.status_loop): the figures its page headers show."""
+        st = request.app.state
+        if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "localhost"):
+            return JSONResponse({"error": "local only"}, status_code=403)
+        return {"rate": st.api.rate_status(), "stream_state": st.worker.stream_state,
+                "focused": bool(st.worker.automations.focused()), "role": getattr(st, "role", "")}
+    if role == "web":
+        from . import corefwd
+        app.add_middleware(corefwd.CoreForward)
     return app
 
 

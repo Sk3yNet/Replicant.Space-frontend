@@ -390,6 +390,7 @@ open them directly with `DEV_USER` unset and an `X-Auth-Request-Email` header, o
 | `POLL_TRAFFIC`, `POLL_OBJECTS` | 600, 900 s | beacon audit logs (one GET per deployed beacon) and incoming asteroids (one GET per tracked object; none when there are none) |
 | `VISIT_GAP_MINUTES` | 30 | idle gap that starts a new visit for the digest |
 | `DB_READERS` | 3 | read-only database connections for pages and engine reads (1–8): tabs and desk windows load side by side, and a slow read never holds up writes; each keeps its own page cache |
+| `RS_SPLIT` | 0 | `1` runs each account's server as two processes (2.3.0): the engine on a private port (tenant port + `RS_CORE_PORT_OFFSET`, default 1000) and the pages on the tenant port; pages are read-only and pass changes and live streams to the engine. About 300–500 MB more memory per account |
 
 ## Layout
 
