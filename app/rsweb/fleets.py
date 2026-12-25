@@ -195,20 +195,43 @@ def stowable(d: dict) -> bool:
     return not ("transport_drone" in t or "transport_hauler" in t)
 
 
+def _device_index(devices: list[dict]) -> dict:
+    from collections import Counter
+    return {"by": {x.get("device_code"): x for x in devices},
+            "stowed": Counter(x.get("stowed_in_device_code") for x in devices if x.get("stowed_in_device_code")),
+            "attached": Counter(x.get("attached_to_device_code") for x in devices if x.get("attached_to_device_code"))}
+
+
+def device_index(devices: list[dict]) -> dict:
+    """{"by": devices by code, "stowed" / "attached": {carrier: count aboard}}: built once per shared device list
+    (frozen.derived), so seats / tug / cargo_carrier no longer scan every device each time they are asked (2.2.5)."""
+    from .frozen import derived
+    return derived(devices, "fleet_index", _device_index)
+
+
+def _aboard(devices: list[dict], code, field: str) -> int:
+    """How many devices are stowed in (field "stowed") or attached to ("attached") `code`."""
+    from .frozen import FrozenList
+    if isinstance(devices, FrozenList):
+        return device_index(devices)[field].get(code, 0)
+    key = "stowed_in_device_code" if field == "stowed" else "attached_to_device_code"
+    return sum(1 for d in devices if d.get(key) == code)
+
+
 def seats(c: dict, devices: list[dict] | None = None) -> dict:
     """Free hold slots and attach points on a carrier right now."""
     inside = len(c.get("stowed_devices") or []) or _int(c.get("stow_used"))
     # v3.5.1: the game reports attach_used (counts devices our list may miss, e.g. one surging along)
     outside = max(len(c.get("attached_devices") or []), _int(c.get("attach_used")))
     if devices is not None:
-        inside = max(inside, sum(1 for d in devices if d.get("stowed_in_device_code") == c.get("device_code")))
-        outside = max(outside, sum(1 for d in devices if d.get("attached_to_device_code") == c.get("device_code")))
+        inside = max(inside, _aboard(devices, c.get("device_code"), "stowed"))
+        outside = max(outside, _aboard(devices, c.get("device_code"), "attached"))
     return {"hold": max(0, hold(c) - inside), "attach": max(0, capacity(c) - outside)}
 
 
 def tug(d: dict, devices: list[dict]) -> dict:
     """The device that actually flies when `d` moves: `d` itself, or what it is attached to / stowed in, up the chain."""
-    by = {x.get("device_code"): x for x in devices}
+    by = device_index(devices)["by"]
     seen = {d.get("device_code")}
     while True:
         up = d.get("attached_to_device_code") or d.get("stowed_in_device_code")
@@ -231,7 +254,7 @@ def cradle_free(c: dict, devices: list[dict] | None = None) -> int:
     if c.get("hosting_replicant"):
         inside = max(inside, 1)
     if devices is not None:
-        inside = max(inside, sum(1 for d in devices if d.get("stowed_in_device_code") == c.get("device_code")))
+        inside = max(inside, _aboard(devices, c.get("device_code"), "stowed"))
     return max(0, (_int(c.get("stow_capacity")) or 1) - inside)
 
 
@@ -242,7 +265,7 @@ def cargo_carrier(d: dict, devices: list[dict], stowable_: bool = True, attachab
     platform), that one's, up the chain. {"carrier": device that takes the cargo, "mode": "stow" | "attach", "free": n,
     "flies": device that travels (tug)} or None when nothing in the chain has room. A replicant matrix (`matrix`) goes
     into a matrix container's empty cradle: that is all a container is for."""
-    by = {x.get("device_code"): x for x in devices}
+    by = device_index(devices)["by"]
     if matrix and cradle_free(d, devices):
         return {"carrier": d, "mode": "stow", "free": cradle_free(d, devices), "flies": tug(d, devices)}
     c, seen = d, set()

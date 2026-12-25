@@ -2030,10 +2030,11 @@ def keep_escorts(wanted: dict[str, int], fleets: list[dict], devices: list[dict]
     return kept
 
 
-def riding_hosts(devices: list[dict], hosts: dict[str, str]) -> dict[str, str]:
+def riding_hosts(devices: list[dict], hosts: dict[str, str], by: dict | None = None) -> dict[str, str]:
     """Replicant hosts plus the carriers they ride in: a fleet carrier with a matrix container aboard, itself holding the
-    replicant's matrix, brings that replicant wherever it flies (each level up the attach / stow chain counts)."""
-    by = {d.get("device_code"): d for d in devices}
+    replicant's matrix, brings that replicant wherever it flies (each level up the attach / stow chain counts).
+    `by`: the devices by code, when the caller has it."""
+    by = by if by is not None else {d.get("device_code"): d for d in devices}
     out = dict(hosts)
     for code, rep in hosts.items():
         seen, c = {code}, code

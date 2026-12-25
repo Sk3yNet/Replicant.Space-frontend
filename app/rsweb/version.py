@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.2.4"
+VERSION = "2.2.5"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.2.5", "2026-12-25", "Beacon placement and carrier seat counts use lookups built once per device list: planning a beacon for each civilization body rebuilt maps of all 3,650 devices and sorted them every time (the civ beacon pass took 2 minutes live), and every free-seat check on a carrier counted through every device."),
     ("2.2.4", "2026-12-25", "Each system's mining and salvage history (sites seen, depleted sites, salvage found) is kept as a saved running total that takes in each new event as it arrives, instead of being read back from the event log for every scanned system. After each restart the planner did that for thousands of systems on a cold database and held the engine for minutes (live 2026-12-25, 155 s). The total is built once in the background and saved, so later restarts read one small table. Saved location details are also found by key range: the old pattern match read the whole saved-values table once per system."),
     ("2.2.3", "2026-12-25", "Engine redesign, step 3 continued: the tracked asteroids and the stored system surveys are shared, read-only views like the device list. The asteroid list (2.4 MB saved, plus every kept detection and warning) was rebuilt at each of its nine callers, and every evacuation check, rock chase, planner run and boot report decoded all stored surveys again. Both are now rebuilt only when what they come from changes (the asteroid list also every 15 seconds, so overdue rocks still follow the clock)."),
     ("2.2.2", "2026-12-25", "The asteroid poller reads the game first and takes the engine lock only to apply what it read: live it held the lock 171 s while it read one location per tracked object, so no event, job or pass could run. Engine rules that ask whether a device carries a replicant's matrix look it up in an index built once per device list instead of scanning all 3,650 devices for each device asked about (the rock chase spent most of its own time there)."),

@@ -416,6 +416,22 @@ def ride_for(v: dict, devices: list[dict], beacon: dict | None = None) -> dict |
     return fl.cargo_carrier(v, devices, stowable)
 
 
+def _placement_index(devices: list[dict]) -> tuple[dict, dict, set, dict]:
+    """(by code, {carrier: codes aboard}, codes towed, {star: its devices by code}) for placement."""
+    by = {d.get("device_code"): d for d in devices}
+    holds: dict[str, list[str]] = defaultdict(list)
+    attached: set[str] = set()
+    per_star: dict[str, list[dict]] = defaultdict(list)
+    for d in sorted(devices, key=lambda d: d.get("device_code") or ""):
+        per_star[star_of(d.get("location"))].append(d)
+        if d.get("stowed_in_device_code"):
+            holds[d["stowed_in_device_code"]].append(d["device_code"])
+        elif d.get("attached_to_device_code"):   # towed on a carrier's attach points: dropped with a detach
+            holds[d["attached_to_device_code"]].append(d["device_code"])
+            attached.add(d["device_code"])
+    return by, dict(holds), attached, dict(per_star)
+
+
 def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[str, list[str]],
               busy: set[str] | None = None, use_replicant_vessel: bool = True, keep: set[str] | None = None,
               bps: dict[str, dict] | None = None, vessel_print: bool = True, logistics: set[str] | None = None) -> dict:
@@ -432,20 +448,16 @@ def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[
     of a logistics fleet: there for automation, owner 2026-10-20). `print` only when vessel_print is
     True (the automatic pass passes False: a replicant's print lands in its vessel's queue). `keep` = locations whose
     beacon must stay (other event bodies)."""
+    from .frozen import derived
     busy, keep, logistics = busy or set(), keep or set(), logistics or set()
-    by = {d.get("device_code"): d for d in devices}
-    holds: dict[str, list[str]] = defaultdict(list)
-    attached: set[str] = set()
-    for d in devices:
-        if d.get("stowed_in_device_code"):
-            holds[d["stowed_in_device_code"]].append(d["device_code"])
-        elif d.get("attached_to_device_code"):   # towed on a carrier's attach points: dropped with a detach
-            holds[d["attached_to_device_code"]].append(d["device_code"])
-            attached.add(d["device_code"])
-    for carrier, kids in (stowed_map or {}).items():
-        for k in kids:
-            if k not in holds[carrier]:
-                holds[carrier].append(k)
+    # 2.2.5: the lookups over the whole device list are built once per shared device list, not per body asked about
+    # (civ_beacon_pass asks for every civilization body: 2 minutes a pass live 2026-12-25)
+    by, holds, attached, per_star = derived(devices, "placement", _placement_index)
+    if stowed_map:
+        holds = dict(holds)
+        for carrier, kids in stowed_map.items():
+            have = holds.get(carrier) or []
+            holds[carrier] = have + [k for k in kids if k not in have]
 
     def beacon_in(vessel: str) -> str | None:
         return next((k for k in holds.get(vessel, []) if beacon_type((by.get(k) or {}).get("device_type"))
@@ -457,8 +469,9 @@ def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[
         if h:
             hosts[h] = (code, r)
     from .logistics import riding_hosts
-    riders = riding_hosts(devices, {h: rep for h, (rep, _) in hosts.items()})   # + what tows or holds a replicant's host
+    riders = riding_hosts(devices, {h: rep for h, (rep, _) in hosts.items()}, by)   # + what tows or holds a replicant's host
     star = star_of(loc)
+    local = per_star.get(star, [])   # the system's own devices, by code
     rep_here = None
     for host, (rep, r) in hosts.items():
         rloc = r.get("location") or r.get("current_location") or (by.get(host) or {}).get("location")
@@ -475,7 +488,7 @@ def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[
         return (star_of(v.get("location")) == star and code not in busy
                 and not str(v.get("status") or "").startswith(("stowed", "travel", "cruis", "surg"))
                 and (use_replicant_vessel or code not in riders or code in logistics))
-    vessels = [v for v in sorted(devices, key=lambda d: (d.get("device_code") in riders, d.get("device_code") or ""))
+    vessels = [v for v in sorted(local, key=lambda d: d.get("device_code") in riders)
                if is_vessel(v) and free_to_fly(v) and not v.get("attached_to_device_code") and not v.get("stowed_in_device_code")]
 
     def moves(code: str) -> str:
@@ -491,12 +504,12 @@ def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[
                             f"and {'detach' if b in attached else 'deploy'} beacon {b}" + moves(code)}
     # any beacon of yours in this system that isn't at a civilization's body can be moved there — it logs the whole
     # system's traffic wherever it sits, so nothing is lost. Spare / civ-tagged ones first, then e.g. the Kuiper beacon.
-    loose = sorted((d for d in devices if beacon_type(d.get("device_type")) and star_of(d.get("location")) == star
+    loose = sorted((d for d in local if beacon_type(d.get("device_type")) and star_of(d.get("location")) == star
                     and deployed(d) and d.get("device_code") not in busy and d.get("location") not in keep
                     and d.get("location") != loc and "stow" in (d.get("available_commands") or ["stow"])),
                    key=lambda d: (not ({"civ", "spare"} & set(d.get("tags") or [])), d.get("device_code") or ""))
     rides, seen = [], set()
-    for v in sorted(devices, key=lambda d: (d.get("device_code") in riders, d.get("device_code") or "")):
+    for v in sorted(local, key=lambda d: d.get("device_code") in riders):
         if not loose or not is_vessel(v) or star_of(v.get("location")) != star or v.get("device_code") in busy:
             continue
         r = ride_for(v, devices, loose[0])
@@ -515,7 +528,7 @@ def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[
                         + ("detaches it" if r["mode"] == "attach" else "deploys it") + moves(code)}
     if loose and not rep_here:
         # there's a beacon to move but no free vessel with a hold right now: wait rather than print another
-        held = [v for v in devices if is_vessel(v) and star_of(v.get("location")) == star and ride_for(v, devices, loose[0])
+        held = [v for v in local if is_vessel(v) and star_of(v.get("location")) == star and ride_for(v, devices, loose[0])
                 and (use_replicant_vessel or v.get("device_code") not in riders or v.get("device_code") in logistics)]
         b = loose[0]
         return {"kind": "wait", "beacon": b["device_code"], "beacon_at": b["location"], "vessels": [v["device_code"] for v in held],
@@ -529,7 +542,7 @@ def placement(loc: str, devices: list[dict], replicants: dict, stowed_map: dict[
     from . import printqueue as pq
     # the system's autofactory — never a vessel, least of all one hosting a replicant (they take print orders too;
     # owner, 2026-10-15: civ beacons were landing on replicant vessels)
-    fac = pq.least_loaded([f for f in devices if "enqueue_print" in (f.get("available_commands") or [])
+    fac = pq.least_loaded([f for f in local if "enqueue_print" in (f.get("available_commands") or [])
                            and star_of(f.get("location")) == star and not is_vessel(f)
                            and f.get("device_code") not in hosts], bps or {})
     if fac:
