@@ -20,6 +20,25 @@ log = logging.getLogger("rsweb.perf")
 SLOW_MS = 1000
 RECENT = 500                       # requests remembered (in memory, since the server started)
 _cur: contextvars.ContextVar[dict | None] = contextvars.ContextVar("rsweb_perf", default=None)
+# an engine stage's own split of its time (stage_start / stage_split, 2.2.1): database, game requests, and waiting for
+# the game's request budget, so a slow stage shows whether the game or the app held it
+_stage: contextvars.ContextVar[dict | None] = contextvars.ContextVar("rsweb_stage", default=None)
+
+
+def stage_start() -> contextvars.Token:
+    return _stage.set({"db_ms": 0.0, "api_ms": 0.0, "budget_ms": 0.0})
+
+
+def stage_split(tok: contextvars.Token) -> dict:
+    m = _stage.get() or {}
+    _stage.reset(tok)
+    return m
+
+
+def note_budget_wait(ms: float) -> None:
+    s = _stage.get()
+    if s is not None:
+        s["budget_ms"] += ms
 requests: deque = deque(maxlen=RECENT)
 stages: dict[str, dict] = {}       # engine stage -> {n, last_ms, max_ms, total_ms}
 holds: dict[str, dict] = {}        # engine lock holder -> {n, last_ms, max_ms, total_ms}
@@ -37,6 +56,9 @@ def in_request() -> bool:
 
 
 def note_query(ms: float) -> None:
+    s = _stage.get()
+    if s is not None:
+        s["db_ms"] += ms
     m = _cur.get()
     if m is not None:
         m["db_n"] += 1
@@ -89,6 +111,9 @@ def writes_report(n: int = 20) -> dict:
 
 
 def note_api(ms: float) -> None:
+    s = _stage.get()
+    if s is not None:
+        s["api_ms"] += ms
     m = _cur.get()
     if m is not None:
         m["api_n"] += 1
@@ -152,8 +177,10 @@ def note_lock_wait(ms: float) -> None:
         waits["max_ms"] = max(waits["max_ms"], ms)
 
 
-def _acc(d: dict, name: str, ms: float, cpu_ms: float | None = None) -> None:
+def _acc(d: dict, name: str, ms: float, cpu_ms: float | None = None, split: dict | None = None) -> None:
     s = d.setdefault(name, {"n": 0, "last_ms": 0.0, "max_ms": 0.0, "total_ms": 0.0, "cpu_ms": 0.0})
+    for k, v in (split or {}).items():
+        s[k] = s.get(k, 0.0) + v
     s["n"] += 1
     s["last_ms"] = round(ms, 1)
     s["max_ms"] = round(max(s["max_ms"], ms), 1)
@@ -162,10 +189,11 @@ def _acc(d: dict, name: str, ms: float, cpu_ms: float | None = None) -> None:
         s["cpu_ms"] += cpu_ms
 
 
-def note_stage(name: str, ms: float, cpu_ms: float | None = None) -> None:
+def note_stage(name: str, ms: float, cpu_ms: float | None = None, split: dict | None = None) -> None:
     """cpu_ms: the event loop thread's own CPU time in the stage (time.thread_time), i.e. how long it kept pages
-    waiting; the rest of ms was spent awaiting the database or the game."""
-    _acc(stages, name, ms, cpu_ms)
+    waiting; split (stage_split): db_ms, api_ms (game requests) and budget_ms (waiting for the game's request budget).
+    What's left is worker threads (off_loop) and other tasks running on the loop meanwhile."""
+    _acc(stages, name, ms, cpu_ms, split)
 
 
 # event loop lag: a ticker that should wake every LAG_STEP s; how late it wakes is how long pages were held up
@@ -188,8 +216,9 @@ def sample_once(main_ident: int, stage_of) -> None:
     import sys
     f = sys._current_frames().get(main_ident)
     hot["samples"] += 1
-    if f is None or (f.f_code.co_name == "select" and "selectors" in f.f_code.co_filename):
-        return   # idle: the loop waits for something to do
+    if f is None or (f.f_code.co_name == "select" and "selectors" in f.f_code.co_filename) \
+            or (f.f_code.co_name == "run" and f.f_code.co_filename.endswith("runners.py")):
+        return   # idle: the loop waits for something to do (uvloop waits in C, so the top Python frame is runners.run)
     hot["busy"] += 1
     hot["inner"][_where(f)] = hot["inner"].get(_where(f), 0) + 1   # the innermost frame, library code included (json, re …)
     ours = []
@@ -369,7 +398,8 @@ def by_path() -> list[dict]:
 def _table(d: dict) -> list[dict]:
     return sorted(({"name": k, "n": v["n"], "last_ms": v["last_ms"], "max_ms": v["max_ms"],
                     "avg_ms": round(v["total_ms"] / max(v["n"], 1), 1),
-                    **({"avg_cpu_ms": round(v["cpu_ms"] / max(v["n"], 1), 1)} if v.get("cpu_ms") else {})}
+                    **({"avg_cpu_ms": round(v["cpu_ms"] / max(v["n"], 1), 1)} if v.get("cpu_ms") else {}),
+                    **{f"avg_{k2}": round(v[k2] / max(v["n"], 1), 1) for k2 in ("db_ms", "api_ms", "budget_ms") if v.get(k2)}}
                    for k, v in d.items()), key=lambda x: -x["avg_ms"])
 
 

@@ -179,7 +179,9 @@ class RSClient:
                                {"retry": until[0] - time.monotonic()})
             del self.endpoint_blocked[pattern]
         while True:
+            t_wait = time.perf_counter()
             await self._acquire(method, background)
+            perf.note_budget_wait((time.perf_counter() - t_wait) * 1000)
             if method in READ_METHODS:
                 perf.note_read(path)
             try:

@@ -590,6 +590,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 self.stage = stage
                 t_stage, c_stage = time.perf_counter(), time.thread_time()
                 views = VIEWS.set(stage not in self.no_views)
+                split = perf.stage_start()
                 try:   # one stage failing on odd data mustn't stop every stage after it, every tick
                     out = await getattr(self, stage)()
                 except asyncio.CancelledError:
@@ -617,7 +618,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     continue
                 finally:
                     VIEWS.reset(views)
-                    perf.note_stage(stage, (time.perf_counter() - t_stage) * 1000, (time.thread_time() - c_stage) * 1000)
+                    perf.note_stage(stage, (time.perf_counter() - t_stage) * 1000, (time.thread_time() - c_stage) * 1000,
+                                    perf.stage_split(split))
                 self.stage_errors.pop(stage, None)
                 self.stage_errors.pop(f"{stage}:escalated", None)
                 self.stage_failing.pop(stage, None)
