@@ -89,6 +89,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             from .vqueue import VirtualQueue
             api.vq = VirtualQueue(db)
         hub = Hub()
+        api.present = lambda: hub.listeners > 0   # every open page holds a live stream (forwarded here when split)
         worker = Worker(s, db, api, hub)
         app.state.settings, app.state.db, app.state.api, app.state.hub, app.state.worker = s, db, api, hub, worker
         app.state.role = role
