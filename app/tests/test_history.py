@@ -404,3 +404,19 @@ def test_system_resources_fold_matches_each_systems_own_history_and_follows_new_
         assert targets._fold["by"]["ABC"]["depleted"] == {"ABC-BELT-1-SITE-1"} and "XYZ" in targets._fold["by"]
         await db.close()
     asyncio.run(go())
+
+
+def test_frozen_device_view_refreezes_only_changed_rows(tmp_path):
+    async def go():
+        db = DB(str(tmp_path / "v.sqlite"))
+        await db.open()
+        await db.kv_set("devices", [{"device_code": "A", "tags": ["x"]}, {"device_code": "B", "tags": []}])
+        v1 = await db.kv_frozen("devices")
+        assert await db.kv_frozen("devices") is v1
+        await db.kv_set("devices", [{"device_code": "A", "tags": ["x"]}, {"device_code": "B", "tags": ["y"]},
+                                    {"device_code": "C"}])
+        v2 = await db.kv_frozen("devices")
+        assert v2 is not v1 and v2[0] is v1[0] and v2[1] is not v1[1]
+        assert [d["device_code"] for d in v2] == ["A", "B", "C"] and v2[1]["tags"] == ["y"]
+        await db.close()
+    asyncio.run(go())

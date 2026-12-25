@@ -250,7 +250,12 @@ def _row_codes(field: str | None, value: Any) -> list | None:
     codes, seen = [], {}
     try:
         for d in value:
-            h = hashlib.blake2b(marshal.dumps(d, 2), digest_size=8).hexdigest()
+            try:
+                b = marshal.dumps(d, 2)
+            except ValueError:   # parts of a shared view
+                from .frozen import thaw
+                b = marshal.dumps(thaw(d), 2)
+            h = hashlib.blake2b(b, digest_size=8).hexdigest()
             seen[h] = seen.get(h, 0) + 1
             codes.append(h if seen[h] == 1 else f"{h}#{seen[h]}")
     except ValueError:
@@ -306,6 +311,7 @@ class DB:
         self._cache: dict[str, Any] = {}
         self._derived: dict[tuple[str, str], Any] = {}
         self._packed: dict[str, bytes] = {}   # key -> the decoded value, marshaled (see kv_get)
+        self._frozen_items: dict[str, dict[bytes, Any]] = {}   # kv_frozen: each row's frozen copy by its bytes
         self._ver: dict[str, int] = {}        # key -> writes seen, so a read racing a write isn't kept
         self._digest: dict[str, bytes] = {}   # key -> digest of the JSON last written (see _kv_write)
         self._drows: dict[str, dict] = {}     # DICT_ROWS key -> {"obj": {code: entry}, "all": marshaled whole or None}
@@ -548,7 +554,7 @@ class DB:
 
     # --- key/value snapshots ---------------------------------------------
     async def kv_set(self, key: str, value: Any) -> None:
-        if key in ROW_KEYS or key in DICT_ROWS:   # rows are marshaled, which takes only plain dicts and lists
+        if key in DICT_ROWS:   # rows are marshaled, which takes only plain dicts and lists (ROW_KEYS: per row, _rows_write)
             from .frozen import plain
             value = plain(value)
         if key in SPLIT_KEYS:   # simulated devices / stockpiles / stars never mix with the real ones (sim.py)
@@ -660,7 +666,12 @@ class DB:
         raw, obj, changed = dict(old["raw"]), dict(old["obj"]), []
         try:
             for c, d in zip(codes, value):
-                b = marshal.dumps(d, 2)      # version 2: the same content gives the same bytes
+                try:
+                    b = marshal.dumps(d, 2)      # version 2: the same content gives the same bytes
+                except ValueError:   # a row holding parts of a shared view (frozen.py): marshal takes only plain ones
+                    from .frozen import thaw
+                    d = thaw(d)
+                    b = marshal.dumps(d, 2)
                 if raw.get(c) != b or c not in obj:
                     text = json.dumps(d)
                     o = marshal.dumps(json.loads(text))   # what a reader gets: as JSON gives it back
@@ -1053,8 +1064,32 @@ class DB:
     async def kv_frozen(self, key: str, default: Any = None) -> Any:
         """The saved value as a shared read-only view (frozen.py), decoded once per write: for the engine's hot reads
         (the device list was decoded a hundred times and more per pass). Change a copy, never the view."""
-        from .frozen import freeze
-        return await self.kv_derived(key, "frozen", freeze, default)
+        from .frozen import FrozenList, freeze
+        if key not in ROW_KEYS:
+            return await self.kv_derived(key, "frozen", freeze, default)
+        if (key, "frozen") in self._derived:
+            return self._derived[(key, "frozen")]
+        # one row per item: an item whose stored bytes didn't change keeps its frozen copy from the last view, so a
+        # write that changes a few devices refreezes those few, not all 3,650 (2.2.8: the stream writes the device list
+        # every few seconds, and refreezing it whole was a tenth of the server's time)
+        ver = self._ver.get(key, 0)
+        st = self._rows.get(key) or await self._rows_load(key)
+        if st is None or self._ver.get(key, 0) != ver:
+            return await self.kv_derived(key, "frozen", freeze, default)
+        old = self._frozen_items.get(key) or {}
+        items, keep = [], {}
+        for c in st["order"]:
+            b = st["obj"][c]
+            it = old.get(b)
+            if it is None:
+                it = freeze(marshal.loads(b))
+            keep[b] = it
+            items.append(it)
+        view = FrozenList(items)
+        if self._ver.get(key, 0) == ver:
+            self._frozen_items[key] = keep
+            self._derived[(key, "frozen")] = view
+        return view
 
     async def kv_updated(self, key: str) -> str | None:
         row = await self.fetchone("SELECT updated_at FROM kv WHERE key=?", (key,))

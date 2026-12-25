@@ -278,20 +278,53 @@ def swappable_stations(devices: list[dict], pos: dict[str, Any], bps: dict[str, 
     connects the system through another path, the station is replaced and goes spare): with the station's range cut to
     a relay's, every network keeps the same systems. Fewest-first by system name; check again after each swap, since
     two stations may each be redundant only while the other stays."""
-    base = partition(networks(devices, pos, bps))
+    # 2.2.8: from the links already found, not a fresh network search per station (each search binned and paired every
+    # node again: 17 s a pass live 2026-12-25). Cutting a station's range only takes links away, so it is enough to
+    # drop those of its system that the shorter range no longer makes and see whether the networks stay the same.
+    ns = nodes(devices, pos, bps)
+    found, groups = _linked(ns)
+    base = {frozenset(g) for g in groups}
+    by = {x.get("device_code"): x for x in devices}
     out = []
     for d in devices:
         if d.get("device_type") != STATION or reach(d, bps) is None or any(
                 str(t).startswith(("contract:", "at:")) for t in d.get("tags") or []):
             continue
         s = star_of(d.get("location"))
-        if s in out:
+        if s in out or s not in ns:
             continue
         relay = {k: v for k, v in d.items() if k not in RANGE_KEYS}
         relay["device_type"] = "ftl_relay"
-        if partition(networks([relay if x is d else x for x in devices], pos, bps)) == base:
+        rs = [r for r in [reach(relay, bps)] + [reach(by[c], bps) for c in ns[s]["devices"]
+                                                if c in by and by[c] is not d] if r is not None]
+        if _same_networks(ns, found, base, s, max(rs) if rs else None):
             out.append(s)
     return sorted(out)
+
+
+def _same_networks(ns: dict, found: list[dict], base: set, s: str, new_r: float | None) -> bool:
+    """Whether the networks keep the same systems with node `s`'s range cut to new_r (None: the node goes)."""
+    stars = [x for x in ns if not (new_r is None and x == s)]
+    parent = {x: x for x in stars}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for e in found:
+        a, b = e["a"], e["b"]
+        if s in (a, b):
+            if new_r is None:
+                continue
+            o = b if a == s else a
+            if not links(math.dist(ns[s]["xyz"], ns[o]["xyz"]), new_r, ns[o]["range"]):
+                continue
+        parent[find(a)] = find(b)
+    groups: dict[str, set] = defaultdict(set)
+    for x in stars:
+        groups[find(x)].add(x)
+    return {frozenset(g) for g in groups.values()} == base
 
 
 def coverage(net: dict, pos: dict[str, Any], replicant_stars: set[str]) -> dict:
