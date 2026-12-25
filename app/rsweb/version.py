@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.2.6"
+VERSION = "2.2.7"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.2.7", "2026-12-25", "The one-time fill of the mining and salvage totals carries on after a restart from where it stopped, instead of starting over (each deploy restarts the app)."),
     ("2.2.6", "2026-12-25", "The one-time fill of the mining and salvage totals (2.2.4) ran on the engine's own database reader, because it was started from inside an engine pass, so every engine read queued behind it (the rock chase spent 113 s waiting on the database). Background work started from the engine now runs on the shared readers. Diagnostics: each stage also names its slowest database statements and the time it waited for a shared reader another task was filling."),
     ("2.2.5", "2026-12-25", "Beacon placement and carrier seat counts use lookups built once per device list: planning a beacon for each civilization body rebuilt maps of all 3,650 devices and sorted them every time (the civ beacon pass took 2 minutes live), and every free-seat check on a carrier counted through every device."),
     ("2.2.4", "2026-12-25", "Each system's mining and salvage history (sites seen, depleted sites, salvage found) is kept as a saved running total that takes in each new event as it arrives, instead of being read back from the event log for every scanned system. After each restart the planner did that for thousands of systems on a cold database and held the engine for minutes (live 2026-12-25, 155 s). The total is built once in the background and saved, so later restarts read one small table. Saved location details are also found by key range: the old pattern match read the whole saved-values table once per system."),

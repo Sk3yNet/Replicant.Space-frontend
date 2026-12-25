@@ -460,12 +460,17 @@ async def _res_fold(db) -> dict | None:
         st = await db.kv_get(RES_STATE_KV, None) or {}
         known = _fold["db"] is db   # this process saw the fold start over: the saved one is stale too
         _fold.update(db=db, reset=reset, kept=kept, gen=None, ready=False, by={}, seq=0)
-        if st.get("reset") == reset and st.get("ready") and not known:
+        if st.get("reset") == reset and int(st.get("seq") or 0) > 0 and not known:
+            # saved: ready, or a fill a restart cut short (each deploy restarts): carry on from where it was
             for r in await db.fetchall("SELECT star, data FROM star_resources"):
                 d = json.loads(r["data"])
                 _fold["by"][r["star"]] = {"depleted": set(d.get("depleted") or ()), "sites": d.get("sites") or {},
                                           "salvage": d.get("salvage") or {}}
-            _fold.update(seq=int(st.get("seq") or 0), ready=True)
+            _fold.update(seq=int(st.get("seq") or 0), ready=bool(st.get("ready")))
+            if not _fold["ready"]:
+                from .db import detached_task
+                _fold["task"] = detached_task(_res_build(db, _fold), "star-resources-fold")
+                return None
         else:
             await db.execute("DELETE FROM star_resources")
             if await _res_read(db, _fold, RES_FIRST):   # a small history (a new account, tests): built right here
