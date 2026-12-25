@@ -215,7 +215,7 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
     series: dict[str, list[float]] = {}
     for r in await db.fetchall("SELECT resource, qty FROM inventory_history WHERE ts >= ? ORDER BY ts", (since,)):
         series.setdefault(r["resource"], []).append(r["qty"])
-    scanned = {r["star"]: json.loads(r["data"]) for r in await db.fetchall("SELECT star, data FROM systems")}
+    scanned = await db.system_scans()
     xyz = {}
     for k, p in pos.items():
         if isinstance(p, dict):

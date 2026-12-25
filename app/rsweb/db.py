@@ -1145,6 +1145,26 @@ class DB:
         top = (await self.fetchone("SELECT MAX(seq) AS s FROM events", engine=engine) or {}).get("s") or 0
         return "events NOT INDEXED" if after and top - after < self.NEW_ROWS_PK else "events"
 
+    async def system_scans(self) -> dict:
+        """Every stored system survey by star, decoded: a shared, read-only view (frozen), read again only when a
+        survey is written (systems_ver). 2.2.3: evacuations, the rock chase, the planner and boot each decoded all of
+        them on every call. Readers copy what they change (frozen.thaw)."""
+        from .frozen import freeze
+        ver = await self.systems_ver()
+        memo = getattr(self, "_scans_memo", None)
+        if memo and memo[0] == ver:
+            return memo[1]
+        scans = {}
+        for r in await self.fetchall("SELECT star, data FROM systems"):
+            try:
+                scans[r["star"]] = json.loads(r["data"] or "{}")
+            except (TypeError, ValueError):
+                continue
+        view = freeze(scans)
+        if await self.systems_ver() == ver:
+            self._scans_memo = (ver, view)
+        return view
+
     async def systems_ver(self) -> int:
         """Moves on every insert, update or delete of a stored survey (table systems_ver, kept by triggers)."""
         row = await self.fetchone("SELECT ver FROM systems_ver WHERE id = 1")

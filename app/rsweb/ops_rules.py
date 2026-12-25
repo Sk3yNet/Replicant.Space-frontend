@@ -757,12 +757,7 @@ class OpsRules:
         memo = getattr(self, "_rescan_memo", None)
         key = (gen, st["region"], st["filter"])
         if gen is None or not memo or memo[0] != key:
-            scans = {}
-            for r in await self.db.fetchall("SELECT star, data FROM systems"):
-                try:
-                    scans[r["star"]] = json.loads(r["data"] or "{}")
-                except (TypeError, ValueError):
-                    continue
+            scans = await self.system_scans()
             by = await self.star_lookup("by")
             region_of = {k: (v or {}).get("region") for k, v in by.items()}
             memo = (key, await off_loop(lr.candidates, scans, region_of, st["region"], st["filter"]))
@@ -1638,15 +1633,42 @@ class OpsRules:
             m = 5
         return max(60, min(base, m * 60))
 
-    async def defence_objects(self) -> dict[str, dict]:
-        """Tracked objects, after picking up detections and closures from the event log."""
+    OBJECTS_MEMO_S = 15   # a rebuild at least this often: overdue / concluded follow the clock
+
+    async def defence_objects(self, fresh: bool = False) -> dict[str, dict]:
+        """Tracked objects, after picking up detections and closures from the event log: a shared, read-only view
+        (2.2.3), rebuilt when the saved objects, launches, kept events or monitor reports change, or after
+        OBJECTS_MEMO_S. It was rebuilt from the 2.4 MB saved value and every kept event at each of its 9 callers.
+        `fresh`: a plain copy to change (sync_objects)."""
+        import time as _time
+        from .frozen import VIEWS, freeze, thaw
+        db = self.db
+
+        async def key() -> tuple:
+            n = len(await db.kept_rows("defence", self._DEFENCE_WHERE))
+            tf = await db.fetchone("SELECT MAX(seq) AS m FROM event_latest WHERE event = 'terraform.status'")
+            return (db._ver.get("objects", 0), db._ver.get("launched_rocks", 0), db.gen["kept"], n, (tf or {}).get("m"),
+                    int(_time.time() // self.OBJECTS_MEMO_S))
+        k = await key()
+        memo = getattr(self, "_objects_memo", None)
+        if memo and memo[0] == k:
+            view = memo[1]
+        else:
+            view = freeze(await self._build_defence_objects())
+            if await key() == k:   # nothing written meanwhile
+                self._objects_memo = (k, view)
+        return thaw(view) if fresh or not VIEWS.get() else view
+
+    _DEFENCE_WHERE = ("event='system.object_detected' "
+                      "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', "
+                      "'system.object_impacted', 'system.impact_warning', 'system.object_off_target')")
+
+    async def _build_defence_objects(self) -> dict[str, dict]:
         import json as _json
         from . import defence as dfn
         objs = await self.db.kv_get("objects", {}) or {}
         # kept kinds, read once and then only new ones (db.kept_rows): every call re-read them all (8 callers)
-        rows = await self.db.kept_rows("defence", "event='system.object_detected' "
-                                       "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', "
-                                       "'system.object_impacted', 'system.impact_warning', 'system.object_off_target')")
+        rows = await self.db.kept_rows("defence", self._DEFENCE_WHERE)
         for r in rows:
             p = _json.loads(r["payload"] or "{}")
             # v3.5.0 events carry no designation: the envelope's location is the object (docs catalogue)
@@ -1845,7 +1867,7 @@ class OpsRules:
             if isinstance(got, ApiError):
                 raise got
             return got
-        objs = await self.defence_objects()
+        objs = await self.defence_objects(fresh=True)
         read = 0
         for des, o in list(objs.items()):   # a warning not matched to an object yet: the system's scan names it
             if o.get("unresolved") and not o.get("closed") and not (only and des != only):

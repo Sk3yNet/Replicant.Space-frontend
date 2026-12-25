@@ -698,17 +698,17 @@ class LoadoutMixin:
 
     async def evacuation_inputs(self) -> tuple[dict, set[str], dict]:
         """(tracked objects, objects the game warned us about in the last two hours, system scans by star)."""
-        import json as _json
         objs = await self.defence_objects()
         # warned in the last two hours (defence_objects files each warning under its asteroid's designation)
         warned = {des for des, o in objs.items() if _ts(o.get("warned_at")) and (_now() - _ts(o["warned_at"])).total_seconds() < 7200}
-        scans = {}
-        for r in await self.db.fetchall("SELECT star, data FROM systems"):
-            try:
-                scans[r["star"]] = _json.loads(r["data"] or "{}")
-            except ValueError:
-                pass
-        return objs, warned, scans
+        return objs, warned, await self.system_scans()
+
+    async def system_scans(self) -> dict[str, dict]:
+        """Every stored system survey by star: a shared, read-only view, read again only when a survey is written
+        (db.systems_ver). 2.2.3: each call decoded every survey (evacuations, the rock chase, the planner)."""
+        from .frozen import VIEWS, thaw
+        view = await self.db.system_scans()
+        return view if VIEWS.get() else thaw(view)
 
     async def evacuation_targets(self, devices: list[dict], stars: dict) -> dict[str, str]:
         """{object location: where its stockpile goes} for every object due within the evacuation window."""
