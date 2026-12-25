@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.3.3"
+VERSION = "2.3.4"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.3.4", "2026-12-25", "Worn fleet members aboard a vessel at home get deployed for repairs again until they are (Joe: Surveyor 9 sat at NIO from 2026-11-30, its 5 worn drones stowed in its vessel where NIO's maintenance drone could not reach them). Each member was tried once for good, a refused deploy too, so one refusal left the fleet waiting for ever. Now a member still aboard is tried again every 6 hours, and a refused deploy is a warning in the log."),
     ("2.3.3", "2026-12-25", "The Waiolani rescan trial can finish (Joe asked how it turned out): a survey fleet on a long scouting run never went back to a system it had already passed in that run, and Surveyor 10 had passed NIO and WII the day before the widened trial began, so 6 of its 7 planets sat unscanned for a day. A system with planets left to rescan is now visited once more in the same run."),
     ("2.3.2", "2026-12-25", "Fix: 2.3.1 failed to start the engine process on the server (its SQLite refuses a database-qualified table name inside a trigger), so the app was down from 18:50 UTC. The change-log triggers name their table plainly."),
     ("2.3.1", "2026-12-25", "The two-process server is on by default (RS_SPLIT=0 turns it off): pages run apart from the engine. Both processes now stop together within the account manager's 10 s, so a restart never leaves one behind holding its port."),

@@ -1582,6 +1582,28 @@ def test_worn_fleets_return_home_and_deploy_for_repairs(client):
     assert fl["m1"]["mission"]["recall_now"] and fl["m1"]["mission"]["repair_return"]
     assert "Miners: home for repairs" in out and "Back: deployed WORNM002 for repairs" in out
     assert sent == [("/devices/WORNM002", {"command": "deploy"})]
+    # 2.3.4 (Joe 2026-12-25: Surveyor 9's worn drones sat stowed at NIO for 25 days): a refused deploy, or a member
+    # still aboard later, is tried again after REPAIR_DEPLOY_EVERY_H, not marked done for good
+    assert set(fl["m2"]["repair_deploys"]) == {"WORNM002"}
+
+    async def refuse(method, path, body, label):
+        sent.append((path, body))
+        return False, None, "Device is unfurling"
+    eng.send, sent[:] = refuse, []
+    try:
+        client.portal.call(eng.repair_return_pass)   # tried just now: not yet
+        assert sent == []
+        f2 = {f["id"]: f for f in client.portal.call(eng.fleets)}["m2"]
+        f2["repair_deploys"] = ["WORNM002"]   # the old list form: no time, so due
+        assert eng.repair_deploy_due(f2, ["WORNM002"]) == ["WORNM002"]
+        f2["repair_deploys"] = {"WORNM002": "2026-01-01T00:00:00+00:00"}
+        client.portal.call(eng.save_fleets, [fl["m1"], f2])
+        out = client.portal.call(eng.repair_return_pass)
+    finally:
+        eng.send = real
+    assert sent == [("/devices/WORNM002", {"command": "deploy"})] and "deploying WORNM002 for repairs failed" in out[-1]
+    f2 = {f["id"]: f for f in client.portal.call(eng.fleets)}["m2"]
+    assert f2["repair_deploys"]["WORNM002"] > "2026-01-01T00:00:00+00:00"
 
 
 # --- 1.189.0: a device's page says what it's doing ------------------------------------------------------------------

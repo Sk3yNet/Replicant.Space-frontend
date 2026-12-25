@@ -1951,9 +1951,27 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         return [d["device_code"] for d in fl.members(f, devices)
                 if (_cap(d) < start_at if start_at is not None else _cap(d) <= self.SCOUT_MIN_CAPACITY)]
 
+    REPAIR_DEPLOY_EVERY_H = 6.0   # a worn member still aboard is deployed for repairs again no sooner than this
+
+    def repair_deploy_due(self, f: dict, weak: list[str]) -> list[str]:
+        """The worn members whose deploy for repairs is due: never tried, or tried REPAIR_DEPLOY_EVERY_H ago and still
+        aboard (deploy_for_repairs skips deployed ones). f["repair_deploys"] is {code: last try}. Until 2.3.4 it was a
+        list marking each member tried once for good, failed deploys too: Surveyor 9's 5 worn drones stayed stowed in
+        its vessel at NIO from 2026-11-30 to 12-25, out of reach of NIO's maintenance drone (Joe asked)."""
+        tried = f.get("repair_deploys")
+        tried = tried if isinstance(tried, dict) else {}   # the old list: no times, so due now
+        due = []
+        for c in weak:
+            at = _ts(tried.get(c))
+            if not at or (_now() - at).total_seconds() >= self.REPAIR_DEPLOY_EVERY_H * 3600:
+                due.append(c)
+        return due
+
     async def deploy_for_repairs(self, f: dict, weak: list[str], devices: list[dict]) -> list[str]:
         """Only deployed devices get repaired: deploy the fleet's worn members still stowed in (or attached to) a vessel
-        parked in its home system. Readiness counts deployed members at home, so the next run takes them aboard again."""
+        parked in its home system. Readiness counts deployed members at home, so the next run takes them aboard again.
+        Each try is timed in f["repair_deploys"] (repair_deploy_due), refused or not: a refused deploy is a warning and
+        is tried again later."""
         from . import fleets as fl
         by = {d.get("device_code"): d for d in devices}
         home, out = f.get("home") or "", []
@@ -1965,8 +1983,14 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 continue
             ok, _resp, err = await self.send("POST", f"/devices/{code}", {"command": "deploy"},
                                              f"auto: deploy {code} for repairs ({f.get('name') or f.get('id')})")
-            out.append(f"{f.get('name') or f.get('id')}: deployed {code} for repairs" if ok
-                       else f"{f.get('name') or f.get('id')}: deploying {code} for repairs failed: {err}")
+            tried = f.get("repair_deploys") if isinstance(f.get("repair_deploys"), dict) else {}
+            f["repair_deploys"] = {**tried, code: now_iso()}
+            if ok:
+                out.append(f"{f.get('name') or f.get('id')}: deployed {code} for repairs")
+            else:
+                note = f"{f.get('name') or f.get('id')}: deploying {code} for repairs failed: {err}"
+                out.append(note)
+                await self.log("fleets", note + f" (tries again in {self.REPAIR_DEPLOY_EVERY_H:g} h)", "warning")
         return out
 
     async def repair_return_pass(self) -> list[str]:
@@ -1997,14 +2021,12 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if f.get("auto_scout"):
                 continue   # auto_scout_pass deploys those
             weak = self.scout_unhealthy(f, devices, self.SCOUT_START_CAPACITY)
-            tried = set(f.get("repair_deploys") or [])
-            sent = await self.deploy_for_repairs(f, [c for c in weak if c not in tried], devices) if weak else []
+            sent = await self.deploy_for_repairs(f, self.repair_deploy_due(f, weak), devices) if weak else []
             if sent:
                 out += sent
-                f["repair_deploys"] = sorted(tried | {c for c in weak if any(c in x for x in sent)})
                 changed = True
             elif not weak and f.get("repair_deploys"):
-                f["repair_deploys"] = []
+                f["repair_deploys"] = {}
                 changed = True
         if changed:
             await self.save_fleets(items)
@@ -2113,11 +2135,10 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     out.append(f"{f['name']}: {moved} (for repairs)")
                     changed = True
                     continue
-                tried = set(f.get("repair_deploys") or [])
-                sent = await self.deploy_for_repairs(f, [c for c in weak if c not in tried], devices)
-                if sent:   # once per worn member: the device list may lag the deploy
+                sent = await self.deploy_for_repairs(f, self.repair_deploy_due(f, weak), devices)
+                if sent:
                     out += sent
-                    f["repair_deploys"], changed = sorted(tried | {c for c in weak if any(c in x for x in sent)}), True
+                    changed = True
                 if not f.get("repair_wait_since"):   # since it came home (a fleet home before this rule: its mission's end)
                     m = f.get("mission") or {}
                     f["repair_wait_since"] = (m.get("phase_at") if m.get("status") == "done" and m.get("phase_at")
@@ -2132,7 +2153,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     f["scout_note"], changed = note, True
                 continue
             if f.get("repair_deploys"):
-                f["repair_deploys"], changed = [], True
+                f["repair_deploys"], changed = {}, True
             if f.pop("repair_wait_since", None) or f.pop("repair_orders", None):
                 changed = True
             r = fl.readiness(f, devices)
