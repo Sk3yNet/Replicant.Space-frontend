@@ -79,6 +79,10 @@ def note_query(ms: float, sql: str | None = None) -> None:
 
 
 def note_kv(key: str, size: int, ms: float) -> None:
+    s = _stage.get()
+    if s is not None:   # the saved values a stage decoded (a copy each read), by key
+        kv = s.setdefault("kv_ms", {})
+        kv[key] = kv.get(key, 0.0) + ms
     m = _cur.get()
     if m is not None:
         k = m["kv"].setdefault(key, [0, 0, 0.0])
@@ -193,6 +197,13 @@ def note_lock_wait(ms: float) -> None:
 def _acc(d: dict, name: str, ms: float, cpu_ms: float | None = None, split: dict | None = None) -> None:
     s = d.setdefault(name, {"n": 0, "last_ms": 0.0, "max_ms": 0.0, "total_ms": 0.0, "cpu_ms": 0.0})
     for k, v in (split or {}).items():
+        if k == "kv_ms":   # the stage's costliest saved-value reads, summed over its runs (top 8 kept)
+            kv = s.setdefault("kv_ms", {})
+            for q, ms_q in v.items():
+                kv[q] = round(kv.get(q, 0.0) + ms_q, 1)
+            if len(kv) > 8:
+                s["kv_ms"] = dict(sorted(kv.items(), key=lambda x: -x[1])[:8])
+            continue
         if k == "slow_sql":   # the stage's slowest statements, across its runs
             slow = s.setdefault("slow_sql", {})
             for q, ms_q in v.items():
@@ -420,7 +431,8 @@ def _table(d: dict) -> list[dict]:
                     "avg_ms": round(v["total_ms"] / max(v["n"], 1), 1),
                     **({"avg_cpu_ms": round(v["cpu_ms"] / max(v["n"], 1), 1)} if v.get("cpu_ms") else {}),
                     **{f"avg_{k2}": round(v[k2] / max(v["n"], 1), 1) for k2 in ("db_ms", "api_ms", "budget_ms", "wait_ms") if v.get(k2)},
-                    **({"slow_sql": v["slow_sql"]} if v.get("slow_sql") else {})}
+                    **({"slow_sql": v["slow_sql"]} if v.get("slow_sql") else {}),
+                    **({"kv_ms": v["kv_ms"]} if v.get("kv_ms") else {})}
                    for k, v in d.items()), key=lambda x: -x["avg_ms"])
 
 

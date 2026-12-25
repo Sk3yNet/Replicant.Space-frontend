@@ -1633,7 +1633,7 @@ class OpsRules:
             m = 5
         return max(60, min(base, m * 60))
 
-    OBJECTS_MEMO_S = 15   # a rebuild at least this often: overdue / concluded follow the clock
+    OBJECTS_MEMO_S = 300   # a rebuild at least this often; sooner when an impact time or overdue window ends
 
     async def defence_objects(self, fresh: bool = False) -> dict[str, dict]:
         """Tracked objects, after picking up detections and closures from the event log: a shared, read-only view
@@ -1647,17 +1647,31 @@ class OpsRules:
         async def key() -> tuple:
             n = len(await db.kept_rows("defence", self._DEFENCE_WHERE))
             tf = await db.fetchone("SELECT MAX(seq) AS m FROM event_latest WHERE event = 'terraform.status'")
-            return (db._ver.get("objects", 0), db._ver.get("launched_rocks", 0), db.gen["kept"], n, (tf or {}).get("m"),
-                    int(_time.time() // self.OBJECTS_MEMO_S))
+            return (db._ver.get("objects", 0), db._ver.get("launched_rocks", 0), db.gen["kept"], n, (tf or {}).get("m"))
         k = await key()
         memo = getattr(self, "_objects_memo", None)
-        if memo and memo[0] == k:
+        if memo and memo[0] == k and _time.time() < memo[2]:
             view = memo[1]
         else:
             view = freeze(await self._build_defence_objects())
             if await key() == k:   # nothing written meanwhile
-                self._objects_memo = (k, view)
+                self._objects_memo = (k, view, self._objects_valid_until(view))
         return thaw(view) if fresh or not VIEWS.get() else view
+
+    def _objects_valid_until(self, objs: dict) -> float:
+        """When the tracked objects next change by the clock alone: the next impact time or end of the overdue
+        window (a rock turns overdue, then concluded), at most OBJECTS_MEMO_S from now."""
+        import time as _time
+        from . import defence as dfn
+        now = _time.time()
+        until = now + self.OBJECTS_MEMO_S
+        for o in objs.values():
+            eta = _ts(o.get("impact_eta"))
+            if eta:
+                for t in (eta.timestamp(), eta.timestamp() + dfn.OVERDUE_H * 3600):
+                    if t > now:
+                        until = min(until, t + 0.5)
+        return until
 
     _DEFENCE_WHERE = ("event='system.object_detected' "
                       "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('system.object_diverted', "

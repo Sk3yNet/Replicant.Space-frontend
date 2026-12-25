@@ -151,9 +151,24 @@ def filtered(entries: list[dict], mine: set[str], star: str = "", others_only: b
 
 
 # --- civilization contact ---------------------------------------------------------------------------------------
+_inh_memo: list = [None, None, None]   # [systems, bodies, answer]: inhabited() of the shared life_sources
+
+
 def inhabited(systems: dict[str, dict], bodies: list[dict] | None = None) -> dict[str, dict]:
     """Bodies with life, from stored system scans and then survey scans of single bodies (`bodies`, oldest first, so
-    the latest word wins): {designation: {life_stage, species, star}}."""
+    the latest word wins): {designation: {life_stage, species, star}}. For the shared life_sources the answer is
+    shared too (2.2.9: worked out again at every caller, several times a pass): don't change it."""
+    if systems is not None and systems is _inh_memo[0] and bodies is _inh_memo[1]:
+        return _inh_memo[2]
+    out = _inhabited(systems, bodies)
+    if systems is _life_memo.get("systems", (None, None, None))[2]:
+        from .frozen import freeze
+        out = freeze(out)
+        _inh_memo[:] = [systems, bodies, out]
+    return out
+
+
+def _inhabited(systems: dict[str, dict], bodies: list[dict] | None = None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for star, scan in (systems or {}).items():
         for p in (scan or {}).get("planets") or []:
