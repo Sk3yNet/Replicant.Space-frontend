@@ -53,14 +53,15 @@ async def main(port: int) -> int:
     first = waits[next(iter(done))]
     if first != "stop":
         print(f"split: the {first} process exited; stopping the other", flush=True)
-    for proc in (web, core):   # pages first, then the engine (it saves its state on the way out)
+    async def _end(proc: asyncio.subprocess.Process) -> None:
         if proc.returncode is None:
             proc.send_signal(signal.SIGTERM)
             try:
-                await asyncio.wait_for(proc.wait(), 15)
+                await asyncio.wait_for(proc.wait(), 8)   # within the manager's 10 s, so no process is left behind
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
+    await asyncio.gather(_end(web), _end(core))
     for t in pipes:
         try:
             await asyncio.wait_for(t, 2)
