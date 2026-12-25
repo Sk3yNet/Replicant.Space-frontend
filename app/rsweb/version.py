@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.3.2"
+VERSION = "2.3.3"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.3.3", "2026-12-25", "The Waiolani rescan trial can finish (Joe asked how it turned out): a survey fleet on a long scouting run never went back to a system it had already passed in that run, and Surveyor 10 had passed NIO and WII the day before the widened trial began, so 6 of its 7 planets sat unscanned for a day. A system with planets left to rescan is now visited once more in the same run."),
     ("2.3.2", "2026-12-25", "Fix: 2.3.1 failed to start the engine process on the server (its SQLite refuses a database-qualified table name inside a trigger), so the app was down from 18:50 UTC. The change-log triggers name their table plainly."),
     ("2.3.1", "2026-12-25", "The two-process server is on by default (RS_SPLIT=0 turns it off): pages run apart from the engine. Both processes now stop together within the account manager's 10 s, so a restart never leaves one behind holding its port."),
     ("2.3.0", "2026-12-25", "Engine redesign step 4: an account's server can run as two processes, the engine (with the event stream, the game polls and every command or change) and the pages (read-only, each in its own CPU core and event loop), so a long engine pass no longer holds up a page and drawing a page no longer slows a pass. The page process passes changes, live updates, diagnostics and the Claude connector to the engine process, and each process learns what the other changed through a change log the database keeps. Off until switched on with RS_SPLIT=1 on the account manager; both processes start, stop and restart together."),
