@@ -241,23 +241,23 @@ class _NoWrites:
 
 _CHANGE_TRIGGERS = """
 CREATE TEMP TRIGGER IF NOT EXISTS chg_kv_ins AFTER INSERT ON main.kv BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_kv_upd AFTER UPDATE OF value ON main.kv WHEN OLD.value IS NOT NEW.value BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_kv_del AFTER DELETE ON main.kv BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_dr_ins AFTER INSERT ON main.device_rows BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_dr_upd AFTER UPDATE ON main.device_rows BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_dr_del AFTER DELETE ON main.device_rows BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_kr_ins AFTER INSERT ON main.kv_rows BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_kr_upd AFTER UPDATE ON main.kv_rows BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (NEW.key, '{src}'); END;
 CREATE TEMP TRIGGER IF NOT EXISTS chg_kr_del AFTER DELETE ON main.kv_rows BEGIN
-  INSERT INTO main.kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
+  INSERT INTO kv_changes(key, src) VALUES (OLD.key, '{src}'); END;
 """
 
 
