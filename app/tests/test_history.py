@@ -202,3 +202,48 @@ def test_old_salvage_messages_dropped_and_raw_copies_cleared(tmp_path):
         assert left == [{"id": "2", "payload": None}, {"id": "3", "payload": None}]
         await db.close()
     asyncio.run(go())
+
+
+def test_latest_event_reads_through_event_latest_and_systems_ver_moves(tmp_path):
+    """2.0.0: "newest event of these kinds for a device" is one event_latest row and one primary-key read, and the
+    stored-survey memo key is a counter kept by triggers (no COUNT(*) / MAX(updated_at) over every survey)."""
+    import asyncio
+    from rsweb.db import DB
+    from rsweb.lost import gone_rows
+
+    async def go():
+        db = DB(str(tmp_path / "l.sqlite"))
+        await db.open()
+        n = iter(range(100))
+
+        async def ev(event, dev, **p):
+            await db.insert_event({"id": f"e{next(n)}", "event": event, "device_code": dev, "payload": p})
+        await ev("directive.set", "C1", directive="mine")
+        await ev("directive.cleared", "C1")
+        await ev("directive.set", "C2", directive="haul")
+        await ev("travel.departed", "C1", origin="A-1")
+        row = await db.latest_event("C1", prefix="directive.", cols="event, payload")
+        assert row["event"] == "directive.cleared"
+        assert (await db.latest_event("C2", ("directive.set", "directive.cleared")))["event"] == "directive.set"
+        assert await db.latest_event("C3", prefix="directive.") is None
+        seqs = await db.latest_seqs(prefix="directive.")
+        assert set(seqs) == {"C1", "C2"}
+        assert [r["device_code"] for r in await db.events_by_seq(seqs.values(), cols="device_code")] == ["C1", "C2"]
+        # gone for good: destroyed counts, a changed_owner that was received does not
+        await ev("device.destroyed", "D1")
+        await ev("device.changed_owner", "D2", received=True)
+        await ev("device.changed_owner", "D3", to_replicant="R9")
+        assert {r["device_code"] for r in await gone_rows(db, ["D1", "D2", "D3", "D4"])} == {"D1", "D3"}
+        # incremental prefix folds read only the new rows
+        top = (await db.fetchone("SELECT MAX(seq) AS s FROM events"))["s"]
+        await ev("directive.completed", "C2")
+        assert [r["event"] for r in await db.new_events("seq, event", top, "directive.")] == ["directive.completed"]
+        assert await db.events_after(top) == "events NOT INDEXED"
+        assert await db.events_after(0) == "events"
+        v0 = await db.systems_ver()
+        await db.execute("INSERT INTO systems(star, data, updated_at) VALUES('S', '{}', 'x')")
+        v1 = await db.systems_ver()
+        await db.execute("DELETE FROM systems WHERE star='S'")
+        assert v0 < v1 < await db.systems_ver()
+        await db.close()
+    asyncio.run(go())

@@ -89,7 +89,7 @@ async def sessions(db, days: int = 30, now: datetime | None = None) -> list[dict
     since = _iso((now or datetime.now(timezone.utc)) - timedelta(days=days))
     return await db.fetchall(
         "SELECT device_code, SUM(json_extract(payload, '$.quantity_mined')) AS q, COUNT(*) AS n FROM events "
-        "WHERE event = 'mining.stopped' AND received_at >= ? GROUP BY device_code", (since,))
+        "WHERE event = 'mining.stopped' AND seq > ? AND received_at >= ? GROUP BY device_code", (await db.seq_since(since), since))
 
 
 def report(fleets: list[dict], devices: list[dict], hours: list[dict], reported: list[dict] | None = None,

@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS event_latest (
     seq INTEGER NOT NULL,
     PRIMARY KEY (dkey, event)
 );
+-- the newest event of a kind across devices (latest_seqs by kind, MAX(seq) per kind)
+CREATE INDEX IF NOT EXISTS ix_event_latest_event ON event_latest(event, seq);
 
 -- Things in progress with a known finish time (travel, prints, scans ...).
 CREATE TABLE IF NOT EXISTS timers (
@@ -262,7 +264,19 @@ CREATE TRIGGER IF NOT EXISTS systems_cols_ins AFTER INSERT ON systems BEGIN
     UPDATE systems SET {_SYS_SET.format(d="NEW.data")} WHERE star = NEW.star; END;
 CREATE TRIGGER IF NOT EXISTS systems_cols_upd AFTER UPDATE OF data ON systems BEGIN
     UPDATE systems SET {_SYS_SET.format(d="NEW.data")} WHERE star = NEW.star; END;
+-- a counter every write to systems moves: readers that memoize on the stored surveys key on it (db.systems_ver)
+-- instead of COUNT(*) / MAX(updated_at), which read every survey's row (pathing_pass waited on one 1,231 s, 2026-12-25)
+CREATE TABLE IF NOT EXISTS systems_ver (id INTEGER PRIMARY KEY CHECK (id = 1), ver INTEGER NOT NULL);
+INSERT OR IGNORE INTO systems_ver(id, ver) VALUES (1, 0);
+CREATE TRIGGER IF NOT EXISTS systems_ver_ins AFTER INSERT ON systems BEGIN UPDATE systems_ver SET ver = ver + 1; END;
+CREATE TRIGGER IF NOT EXISTS systems_ver_upd AFTER UPDATE ON systems BEGIN UPDATE systems_ver SET ver = ver + 1; END;
+CREATE TRIGGER IF NOT EXISTS systems_ver_del AFTER DELETE ON systems BEGIN UPDATE systems_ver SET ver = ver + 1; END;
 """
+
+
+# Each connection's own page cache: SQLite's default is 2 MB, so every read past it went back to the file (and, cold,
+# to a slow disk). 32 MB a connection keeps the hot tables and indexes decoded; 5 connections = 160 MB at most.
+CONN_PRAGMAS = "PRAGMA cache_size=-32768"
 
 
 class DB:
@@ -294,6 +308,7 @@ class DB:
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.set_trace_callback(perf.sql_tracer("write"))   # stall dumps name the statement a thread runs
+        await self.conn.execute(CONN_PRAGMAS)
         await self.conn.executescript(SCHEMA)
         await self._system_columns()
         async with self.conn.execute("PRAGMA table_info(events)") as cur:
@@ -310,6 +325,7 @@ class DB:
             c = await aiosqlite.connect(self.path)
             c.row_factory = aiosqlite.Row
             await c.execute("PRAGMA query_only=1")
+            await c.execute(CONN_PRAGMAS)
             await c.set_trace_callback(perf.sql_tracer(f"read {len(self.rpool) + 1}"))
             self.rpool.append(c)
             self._busy[id(c)] = 0
@@ -1051,6 +1067,88 @@ class DB:
         if ev.get("event") == "scan.completed":
             self.gen["scans"] += 1
         return cur.rowcount > 0
+
+    # Reads of "the newest event of these kinds for this device" go through event_latest (one row per device and
+    # kind, kept by insert_event) and then one primary-key read: never an index walk over the device's or the kind's
+    # whole history. Live 2026-12-25, one such walk (the newest ami.transport.digest of a controller, read through
+    # ix_events_event over 42,000 rows of a 2.3 GB file) held the engine 620 s.
+    @staticmethod
+    def _kinds_sql(kinds: Iterable[str] = (), prefix: str | None = None) -> tuple[str, tuple]:
+        kinds = tuple(kinds)
+        parts, args = [], []
+        if kinds:
+            parts.append(f"event IN ({','.join('?' * len(kinds))})")
+            args += kinds
+        if prefix:
+            parts.append("(event >= ? AND event < ?)")
+            args += [prefix, prefix[:-1] + chr(ord(prefix[-1]) + 1)]
+        return ("(" + " OR ".join(parts) + ")") if parts else "1", tuple(args)
+
+    async def latest_event(self, device_code: str | None, kinds: Iterable[str] = (), prefix: str | None = None,
+                           cols: str = "*") -> dict | None:
+        """The newest stored event of `kinds` (or any kind starting with `prefix`, e.g. "directive.") for one device
+        ('' or None: events without a device)."""
+        where, args = self._kinds_sql(kinds, prefix)
+        return await self.fetchone(f"SELECT {cols} FROM events WHERE seq = (SELECT MAX(seq) FROM event_latest "
+                                   f"WHERE dkey = ? AND {where})", (device_code or "", *args))
+
+    async def latest_seqs(self, kinds: Iterable[str] = (), prefix: str | None = None,
+                          device_codes: Iterable[str] | None = None) -> dict[str, int]:
+        """{device code: seq of its newest event of `kinds` / `prefix`} for every device (or only `device_codes`)."""
+        where, args = self._kinds_sql(kinds, prefix)
+        if device_codes is not None:
+            codes = [c for c in dict.fromkeys(device_codes) if c]
+            if not codes:
+                return {}
+            out: dict[str, int] = {}
+            for i in range(0, len(codes), 500):
+                part = codes[i:i + 500]
+                for r in await self.fetchall(f"SELECT dkey, MAX(seq) AS s FROM event_latest WHERE dkey IN "
+                                             f"({','.join('?' * len(part))}) AND {where} GROUP BY dkey", (*part, *args)):
+                    out[r["dkey"]] = r["s"]
+            return out
+        return {r["dkey"]: r["s"] for r in await self.fetchall(
+            f"SELECT dkey, MAX(seq) AS s FROM event_latest WHERE {where} GROUP BY dkey", args)}
+
+    async def events_by_seq(self, seqs: Iterable[int], cols: str = "*") -> list[dict]:
+        """Rows for these seqs (primary-key reads), oldest first."""
+        seqs = sorted({int(s) for s in seqs if s})
+        out: list[dict] = []
+        for i in range(0, len(seqs), 500):
+            part = seqs[i:i + 500]
+            out += await self.fetchall(f"SELECT {cols} FROM events WHERE seq IN ({','.join('?' * len(part))}) ORDER BY seq",
+                                       tuple(part))
+        return out
+
+    NEW_ROWS_PK = 20_000   # fewer new rows than this: a kind-range read takes them by the primary key
+
+    async def new_events(self, cols: str, after: int, prefix: str, extra: str = "", args: Iterable[Any] = ()) -> list[dict]:
+        """Events of every kind starting with `prefix` stored after seq `after`, oldest first (incremental folds).
+        A kind range plus `seq > ?` can't use the kind index's seq order, so it walked every stored row of the
+        prefix (260,000 ami.* rows per fold); when few rows are new, the primary-key range reads just those."""
+        hi = prefix[:-1] + chr(ord(prefix[-1]) + 1)
+        return await self.fetchall(f"SELECT {cols} FROM {await self.events_after(after)} WHERE seq > ? "
+                                   f"AND (event >= ? AND event < ?) {extra} ORDER BY seq", (after, prefix, hi, *args))
+
+    async def events_after(self, after: int, engine: bool | None = None) -> str:
+        """The FROM target for a read of the events stored after seq `after`: `events NOT INDEXED` (the primary-key
+        range: only the new rows) when few are new, else plain `events` (the planner's index of the kinds)."""
+        top = (await self.fetchone("SELECT MAX(seq) AS s FROM events", engine=engine) or {}).get("s") or 0
+        return "events NOT INDEXED" if after and top - after < self.NEW_ROWS_PK else "events"
+
+    async def systems_ver(self) -> int:
+        """Moves on every insert, update or delete of a stored survey (table systems_ver, kept by triggers)."""
+        row = await self.fetchone("SELECT ver FROM systems_ver WHERE id = 1")
+        return int((row or {}).get("ver") or 0)
+
+    async def seq_since(self, iso: str) -> int:
+        """The last seq received before `iso` (0: none): `seq > seq_since(t)` bounds a read to events received from t
+        on, a range on the primary key or on an (event, seq) index instead of a walk over every event of a kind."""
+        row = await self.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1", (iso,))
+        if row:
+            return int(row["seq"]) - 1
+        row = await self.fetchone("SELECT MAX(seq) AS s FROM events")
+        return int((row or {}).get("s") or 0)
 
 
 def row_event(row: dict) -> dict:

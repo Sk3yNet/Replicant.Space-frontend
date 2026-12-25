@@ -66,8 +66,7 @@ async def managed_by(db) -> dict[str, str]:
     if memo.get("gen") != gen:
         memo.update(seq=0, gen=gen, out={})
         await db.kv_set(MANAGED_KV, {"seq": 0, "out": {}})
-    rows = await db.fetchall("SELECT seq, device_code, event, payload FROM events WHERE (event >= 'ami.' AND event < 'ami/') AND seq > ? "
-                             "ORDER BY seq", (memo["seq"],))
+    rows = await db.new_events("seq, device_code, event, payload", memo["seq"], "ami.")
     out: dict[str, str] = memo["out"]
     for r in rows:
         p = json.loads(r["payload"] or "{}")
@@ -111,8 +110,7 @@ async def controller_idle(db, ctrl: dict) -> tuple[bool, str]:
         if state.startswith(("exhausted", "idle", "done", "complete", "no_targets", "no_sources")):
             return True, f"{dirv.get('name')}: {state.split(':')[0]}"
         return False, f"{dirv.get('name')}: {state.split(':')[0] or 'running'}"
-    row = await db.fetchone("SELECT event, created_at FROM events WHERE device_code=? AND event LIKE 'directive.%' "
-                            "ORDER BY seq DESC LIMIT 1", (ctrl.get("device_code"),))
+    row = await db.latest_event(ctrl.get("device_code"), prefix="directive.", cols="event, created_at")
     if row and row["event"] in FINISHED:
         return True, f"last directive {row['event'].split('.')[1]}"
     if status.startswith(("idle", "inactive")) or not status:

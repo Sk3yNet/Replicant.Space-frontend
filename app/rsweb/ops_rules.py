@@ -1721,8 +1721,8 @@ class OpsRules:
         # detected. Tracked from the report, with the world as a place it strikes, so the evacuation doesn't wait for
         # the game's one-hour warning.
         rows = await self.db.fetchall(
-            "SELECT e.location, e.payload, e.created_at FROM events e JOIN (SELECT MAX(seq) AS s FROM events "
-            "WHERE event='terraform.status' AND COALESCE(category, '') != 'simulation' GROUP BY location) m ON e.seq = m.s")
+            "SELECT e.location, e.payload, e.created_at FROM event_latest l JOIN events e ON e.seq = l.seq "
+            "WHERE l.event = 'terraform.status' AND COALESCE(e.category, '') != 'simulation'")   # each monitor's newest
         for r in rows:
             try:
                 p = _json.loads(r["payload"] or "{}") or {}

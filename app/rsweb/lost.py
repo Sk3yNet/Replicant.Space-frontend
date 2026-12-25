@@ -68,16 +68,32 @@ async def returned_by_cancel(db, since: str) -> dict[str, str]:
     return out
 
 
+async def gone_rows(db, codes) -> list[dict]:
+    """The newest gone-for-good event (ingest.GONE_EVENTS, or a device.changed_owner that sent it away) of each of
+    `codes`, newest first: through event_latest and primary-key reads, never a walk over every event of each device
+    (read on every device sync with a device missing)."""
+    from .ingest import GONE_EVENTS
+    codes = [c for c in dict.fromkeys(codes) if c]
+    kinds = (*GONE_EVENTS, "device.changed_owner")
+    rows: list[dict] = []
+    for i in range(0, len(codes), 500):
+        part = codes[i:i + 500]
+        rows += await db.fetchall(
+            f"SELECT l.dkey AS device_code, e.seq, e.event, e.location, e.payload FROM event_latest l JOIN events e "
+            f"ON e.seq = l.seq WHERE l.dkey IN ({','.join('?' * len(part))}) AND l.event IN ({','.join('?' * len(kinds))})",
+            (*part, *kinds))
+    out = [r for r in rows if r["event"] != "device.changed_owner" or '"received"' not in (r["payload"] or "")]
+    return sorted(out, key=lambda r: -r["seq"])
+
+
 async def reasons(db, codes: list[str]) -> dict[str, str]:
     """Why each of these devices left the list, from the events: {code: reason} for those with an explanation."""
     import json as _json
-    from .ingest import GONE_EVENTS, GONE_SQL
     codes = [c for c in codes if c]
     if not codes:
         return {}
     out: dict[str, str] = {}
-    for r in await db.fetchall(f"SELECT event, device_code, location, payload FROM events WHERE {GONE_SQL} "
-                               f"AND device_code IN ({','.join('?' * len(codes))}) ORDER BY seq DESC", (*GONE_EVENTS, *codes)):
+    for r in await gone_rows(db, codes):
         if r["device_code"] in out:
             continue
         try:
@@ -281,11 +297,7 @@ async def track(db, devices: list[dict]) -> dict:
     candidates = [c for c in s["lost"] if c not in listed]
     gone: set[str] = set()
     if candidates:
-        from .ingest import GONE_EVENTS, GONE_SQL
-        rows = await db.fetchall(
-            f"SELECT DISTINCT device_code FROM events WHERE {GONE_SQL} "
-            f"AND device_code IN ({','.join('?' * len(candidates))})", (*GONE_EVENTS, *candidates))
-        gone = {r["device_code"] for r in rows}
+        gone = {r["device_code"] for r in await gone_rows(db, candidates)}
         # paid away in a trade or contract: not lost, just no longer yours
         traded = await given_away(db, {c: (s["lost"][c].get("last_location"), s["lost"][c].get("type")) for c in candidates
                                        if c not in gone})

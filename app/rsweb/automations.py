@@ -2115,8 +2115,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if code in busy:
                 continue
             sent = _ts(e.get("sent_at"))
-            if sent and (_now() - sent).total_seconds() > 600 and not await self.db.fetchone(
-                    "SELECT 1 FROM events WHERE event='device.decommissioned' AND device_code=?", (code,)):
+            if sent and (_now() - sent).total_seconds() > 600 and not await self.db.latest_event(code, ("device.decommissioned",), cols="1"):
                 # its job ended (failed, timed out, canceled) and the device is still here: try again
                 e.pop("sent_at", None)
                 await self.log("decommission", f"{code}: still here after its decommission job ended — trying again")
@@ -2423,8 +2422,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             return True
         origin = p.get("origin")
         if not origin:
-            row = await self.db.fetchone("SELECT payload FROM events WHERE device_code=? AND event='travel.departed' "
-                                         "ORDER BY seq DESC LIMIT 1", (ev.get("device_code"),))
+            row = await self.db.latest_event(ev.get("device_code"), ("travel.departed",), cols="payload")
             origin = (json.loads(row["payload"] or "{}") if row else {}).get("origin")
         return bool(origin) and star_of(origin) != star
 
