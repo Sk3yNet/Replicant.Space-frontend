@@ -416,8 +416,12 @@ async def build_digest(db: DB, since: str) -> dict:
     hit = _digests.get(key)
     if hit and time.monotonic() - hit[0] < DIGEST_SECONDS:
         return hit[1]
+    # a seq range found through the arrival index: "WHERE received_at > ? ORDER BY seq" let SQLite walk the whole
+    # events table in seq order (2+ GB live), 400-700 s per Dashboard load on 2026-12-25, and two of them with a
+    # connector search took every read connection while the engine waited behind them (asteroid sync stalled 10 min)
     rows = await db.fetchall(
-        "SELECT * FROM events WHERE received_at > ? ORDER BY seq", (since,)
+        "SELECT * FROM events WHERE seq > COALESCE((SELECT seq FROM events WHERE received_at > ? "
+        "ORDER BY received_at LIMIT 1) - 1, (SELECT MAX(seq) FROM events)) ORDER BY seq", (since,)
     )
     s = await asyncio.to_thread(_digest_events, rows)
     out = await _digest_finish(db, since, s)

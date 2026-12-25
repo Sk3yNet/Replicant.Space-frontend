@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 import hashlib
 import json
@@ -197,7 +198,11 @@ def now_iso() -> str:
 # caller annotating star dicts (the map does) doesn't change the cached catalog.
 CACHED = {"stars"}
 STUCK_READ_S = 5.0   # a read connection busy this long with one statement is passed over while another is free
-READ_POOL = max(1, min(8, int(os.environ.get("DB_READERS", "3") or 3)))   # page read connections
+READ_POOL = max(1, min(8, int(os.environ.get("DB_READERS", "4") or 4)))   # read connections (the first for the engine)
+# True in a task holding the engine lock (engine_base.EngineLock): its reads may use the first read connection, which
+# pages never take. Live 2026-12-25 three slow page/connector scans held every reader, and the asteroid sync waited 10 min
+# behind them with the engine lock held: nothing ran. A slow page read now delays only pages.
+ENGINE_READ: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_read", default=False)
 SPLIT_KEYS = ("devices", "inventory", "stars")   # their VIRT… (simulated) part goes to sim:<key>
 # lists stored one row per item (device_rows) instead of one JSON value: key -> the item field that names the row (None:
 # a digest of the item, for append-only lists such as the log). Jobs and the log were rewritten whole on every job step
@@ -341,7 +346,7 @@ class DB:
         if self.conn:
             await self.conn.close()
 
-    def _reader(self) -> aiosqlite.Connection:
+    def _reader(self, engine: bool | None = None) -> aiosqlite.Connection:
         """The connection for a read: the least busy read-only one, for pages and the engine alike.
 
         Every write runs on `conn`, one statement at a time on its worker thread, and commits at once, so a reader sees
@@ -356,12 +361,17 @@ class DB:
         # each, the tie went to the first, which sat 630 s in the asteroid event scan, and every page of the full
         # device read (vqueue.merge reads kv per page) queued behind it: the list froze 74 min and stock prints piled up.
         now = time.monotonic()
+        if engine is None:
+            engine = ENGINE_READ.get()
+        pool = self.rpool if engine or len(self.rpool) < 2 else self.rpool[1:]   # the first is kept free for the engine
 
         def load(c):
             began = self._began.get(id(c)) or ()
             oldest = min(began) if began else now
             return (now - oldest > STUCK_READ_S, self._busy.get(id(c), 0), -oldest)
-        return min(self.rpool, key=load)
+        if engine and not (self._busy.get(id(self.rpool[0]), 0)):
+            return self.rpool[0]
+        return min(pool, key=load)
 
     def _enter(self, conn) -> float:
         t = time.monotonic()
@@ -418,9 +428,9 @@ class DB:
         await self.conn.commit()
         perf.note_query((time.perf_counter() - t0) * 1000)
 
-    async def fetchall(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
+    async def fetchall(self, sql: str, params: Iterable[Any] = (), engine: bool | None = None) -> list[dict]:
         t0 = time.perf_counter()
-        conn = self._reader()
+        conn = self._reader(engine)
         began = self._enter(conn)
         try:
             async with conn.execute(sql, tuple(params)) as cur:
@@ -442,8 +452,9 @@ class DB:
             memo = self._kept.get(key)
             if not memo or memo["gen"] != self.gen["kept"]:
                 memo = {"gen": self.gen["kept"], "seq": 0, "rows": []}
+            # on the engine's reader even for a page: the engine waits on this lock while a page holds it (2026-12-25)
             new = await self.fetchall(f"SELECT {cols} FROM events WHERE ({where}) AND seq > ? ORDER BY seq",
-                                      (*tuple(params), memo["seq"]))
+                                      (*tuple(params), memo["seq"]), engine=True)
             if new:
                 memo["rows"] = memo["rows"] + new   # a new list: a caller still walking the old one isn't disturbed
                 memo["seq"] = new[-1]["seq"]
@@ -458,11 +469,13 @@ class DB:
         async with self._kept_locks.setdefault("recent:" + key, asyncio.Lock()):
             memo = self._recent.get(key)
             if not memo or memo["gen"] != self.gen["all"]:
-                row = await self.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1", (since,))
+                row = await self.fetchone("SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1",
+                                          (since,), engine=True)
                 memo = {"gen": self.gen["all"], "seq": (row["seq"] - 1) if row else
-                        ((await self.fetchone("SELECT COALESCE(MAX(seq), 0) AS s FROM events")) or {}).get("s") or 0, "rows": []}
+                        ((await self.fetchone("SELECT COALESCE(MAX(seq), 0) AS s FROM events", engine=True)) or {}).get("s")
+                        or 0, "rows": []}
             new = await self.fetchall(f"SELECT {cols} FROM events WHERE seq > ? AND ({where}) ORDER BY seq",
-                                      (memo["seq"], *tuple(params)))
+                                      (memo["seq"], *tuple(params)), engine=True)
             rows = [r for r in memo["rows"] if (r.get("received_at") or "") >= since] + new
             memo = {**memo, "rows": rows, "seq": new[-1]["seq"] if new else memo["seq"]}
             if memo["gen"] == self.gen["all"]:
@@ -485,9 +498,9 @@ class DB:
         finally:
             await conn.close()
 
-    async def fetchone(self, sql: str, params: Iterable[Any] = ()) -> dict | None:
+    async def fetchone(self, sql: str, params: Iterable[Any] = (), engine: bool | None = None) -> dict | None:
         t0 = time.perf_counter()
-        conn = self._reader()
+        conn = self._reader(engine)
         began = self._enter(conn)
         try:
             async with conn.execute(sql, tuple(params)) as cur:

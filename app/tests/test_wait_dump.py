@@ -21,4 +21,4 @@ def test_wait_dump_walks_awaits_and_names_sql(tmp_path):
     d = asyncio.run(run())
     line = [l for l in d.splitlines() if l.startswith("task probe")][0]
     assert "inner" in line and "middle" in line, line
-    assert "SELECT 42 AS answer" in d and "read 1 connection" in d, d
+    assert "SELECT 42 AS answer" in d and "read 2 connection" in d, d   # reader 1 is the engine's (1.637.0)

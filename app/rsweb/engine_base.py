@@ -17,6 +17,7 @@ from typing import Any
 from .api import ApiError
 from .db import now_iso, row_event
 from . import perf
+from . import db as db_mod
 from .shapes import as_amounts  # noqa: F401  (kept for rule authors)
 
 log = logging.getLogger("rsweb.auto")
@@ -361,6 +362,7 @@ class EngineLock:
         if (waited := (time.monotonic() - t0) * 1000) > 1:
             perf.note_lock_wait(waited)   # counted only inside a page request
         self._owner, self._depth = me, 1
+        self._read_tok = db_mod.ENGINE_READ.set(True)   # this task's reads may use the engine's own read connection
         self.holder = me.get_name() if me is not None else "?"
         self.since = time.monotonic()
         return True
@@ -371,6 +373,12 @@ class EngineLock:
             if self.since is not None:
                 perf.note_hold(self.holder or "?", (time.monotonic() - self.since) * 1000)
             self._owner, self._depth, self.holder, self.since = None, 0, None, None
+            tok, self._read_tok = getattr(self, "_read_tok", None), None
+            if tok is not None:
+                try:
+                    db_mod.ENGINE_READ.reset(tok)
+                except ValueError:   # released from another context than it was taken in
+                    db_mod.ENGINE_READ.set(False)
             self._lock.release()
 
     async def __aenter__(self) -> "EngineLock":

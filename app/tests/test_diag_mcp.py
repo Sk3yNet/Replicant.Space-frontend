@@ -81,6 +81,15 @@ def test_oauth_flow_and_read_only_tools(client):
         out = _rpc(client, at, "tools/call", {"name": name, "arguments": args}).json()["result"]
         assert not out["isError"], (name, out)
         json.loads(out["content"][0]["text"])
+    # event prefix and since read through the indexes (1.637.0), with the same answers as LIKE and created_at did
+    db = client.app.state.db
+    for i, (ev, at_) in enumerate((("print.completed", "2026-12-24T10:00:00Z"), ("print.completed", "2026-12-25T01:00:00Z"),
+                                   ("print.started", "2026-12-25T01:00:00Z"), ("printx.done", "2026-12-25T01:00:00Z"))):
+        client.portal.call(db.execute, "INSERT INTO events (id, event, payload, created_at, received_at) VALUES (?,?,?,?,?)",
+                           (f"diag-{i}", ev, '{"blueprint": "fusion_barge"}', at_, at_))
+    got = json.loads(_rpc(client, at, "tools/call", {"name": "game_events", "arguments": {
+        "event": "print.", "since": "2026-12-25T00:00:00Z", "text": "fusion"}}).json()["result"]["content"][0]["text"])
+    assert sorted(e["event"] for e in got["events"]) == ["print.completed", "print.started"]
     devs = json.loads(_rpc(client, at, "tools/call", {"name": "devices", "arguments": {"limit": 2}}).json()
                       ["result"]["content"][0]["text"])
     assert devs["count"] > 0 and len(devs["devices"]) == 2

@@ -27,9 +27,10 @@ def test_page_reads_spread_over_the_read_pool(tmp_path):
             perf.start()
             return await db.fetchall("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < 200000) "
                                      "SELECT count(*) AS c FROM n")
-        out = await asyncio.gather(*(page() for _ in range(len(db.rpool))))
+        out = await asyncio.gather(*(page() for _ in range(len(db.rpool) - 1)))
         assert all(r[0]["c"] == 200000 for r in out)
-        assert len(set(used)) == len(db.rpool)              # each concurrent page got a free connection
+        assert len(set(used)) == len(db.rpool) - 1          # each concurrent page got a free connection
+        assert id(db.rpool[0]) not in used                  # never the engine's own (1.637.0)
         assert all(v == 0 for v in db._busy.values())
         perf.start()
         assert (await db.fetchone("SELECT value FROM kv WHERE key='k'")) is not None
@@ -68,7 +69,7 @@ def test_a_read_passes_over_a_connection_stuck_in_a_long_scan(tmp_path):
     async def go():
         db = DB(str(tmp_path / "t.sqlite"))
         await db.open()
-        a, b, c = db.rpool[:3]
+        a, b, c = db.rpool[1:4]                       # the readers pages use
         now = time.monotonic()
         for conn, began in ((a, now - 630), (b, now - 1), (c, now - 0.5)):
             db._busy[id(conn)] = 1
@@ -81,9 +82,35 @@ def test_a_read_passes_over_a_connection_stuck_in_a_long_scan(tmp_path):
         db._began[id(b)] = [now - dbmod.STUCK_READ_S - 1] * 3
         db._began[id(c)] = [now - dbmod.STUCK_READ_S - 2] * 3
         assert db._reader() is a                      # all stuck: the least busy
+        assert db._reader(engine=True) is db.rpool[0]  # the engine's own stays free of them
         for conn in (a, b, c):
             db._busy[id(conn)], db._began[id(conn)] = 0, []
         await db.fetchall("SELECT 1")
         assert all(v == 0 for v in db._busy.values()) and not any(db._began.values())
+        await db.close()
+    asyncio.run(go())
+
+
+def test_engine_reads_never_queue_behind_slow_page_reads(tmp_path):
+    """Live 2026-12-25: two Dashboard digests (full events scans) and a connector search held every reader for 7-22 min;
+    the asteroid sync held the engine lock waiting behind them, and nothing ran. The first reader is the engine's alone."""
+    from rsweb.engine_base import EngineLock
+
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite"))
+        await db.open()
+        slow = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < 3000000) SELECT count(*) AS c FROM n"
+        pages = [asyncio.create_task(db.fetchall(slow)) for _ in range(len(db.rpool) - 1)]
+        await asyncio.sleep(0.05)
+        lock = EngineLock()
+
+        async def engine():
+            async with lock:
+                return await db.fetchone("SELECT 1 AS one")
+        assert (await asyncio.wait_for(engine(), 1.0))["one"] == 1
+        assert not any(p.done() for p in pages)
+        # a page holding a shared event memo's lock refreshes it on the engine's reader: the engine may wait on that lock
+        assert await asyncio.wait_for(db.kept_rows("t", "event='x'"), 1.0) == []
+        await asyncio.gather(*pages)
         await db.close()
     asyncio.run(go())

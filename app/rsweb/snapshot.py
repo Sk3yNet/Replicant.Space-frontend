@@ -218,8 +218,8 @@ async def capture(api, db, eng, stars: set[str] | None = None, max_requests: int
                              "device": r["device_code"], "type": r["device_type"]}
                             for r in await db.fetchall(
                                 "SELECT event, location, created_at, payload, device_code, device_type FROM events "
-                                "WHERE event LIKE 'system.%' "
-                                "OR event LIKE 'diversion.%' OR event IN ('device.lost', 'device.destroyed') "
+                                "WHERE (event >= 'system.' AND event < 'system/') "   # ranges use the event index
+                                "OR (event >= 'diversion.' AND event < 'diversion/') OR event IN ('device.lost', 'device.destroyed') "
                                 "ORDER BY seq DESC LIMIT 150")],
         "engine": {**eng.engine_status(), **(await db.kv_get("engine_tick", {}) or {})},   # is the tick loop alive?
         "fleets": [{"id": f.get("id"), "name": f.get("name"), "role": f.get("role"), "home": f.get("home"),

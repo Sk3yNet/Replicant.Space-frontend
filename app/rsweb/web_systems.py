@@ -294,7 +294,8 @@ async def system_resources_refresh(request: Request, star: str, user: str = Depe
     pat = re.compile(rf"\b{re.escape(star)}-BELT-\d+\b")
     for d in st["devices"]:
         belts += pat.findall(d.get("location") or "")
-    for r in await db.fetchall("SELECT DISTINCT location FROM events WHERE location LIKE ?", (f"{star}-BELT-%",)):
+    for r in await db.fetchall("SELECT DISTINCT location FROM events WHERE location >= ? AND location < ?",
+                                 (f"{star}-BELT-", f"{star}-BELT.")):   # a range on the location index, not a LIKE scan
         belts += pat.findall(r["location"] or "")
     belts = list(dict.fromkeys(b.upper() for b in belts if "-SITE-" not in b))
     res = await system_resources(db, star)

@@ -2021,8 +2021,15 @@ async def query_events(request: Request, category: str, event: str, device: str,
     sql, params = "SELECT * FROM events WHERE 1=1", []
     if category:
         sql += " AND category=?"; params.append(category)
-    if event:
-        sql += " AND event LIKE ?"; params.append(event.replace("*", "%"))
+    if event:   # exact names and prefixes read the event index; LIKE (case-insensitive) scans the whole table
+        pat = event.replace("*", "%").lower()
+        head = pat[:-1] if pat.endswith("%") else pat
+        if "%" in head or not head:   # "_" is part of event names here, not a wildcard
+            sql += " AND event LIKE ?"; params.append(pat)
+        elif pat.endswith("%"):
+            sql += " AND event >= ? AND event < ?"; params += [head, head[:-1] + chr(ord(head[-1]) + 1)]
+        else:
+            sql += " AND event = ?"; params.append(head)
     if device:
         sql += " AND device_code=?"; params.append(device.upper())
     if q:

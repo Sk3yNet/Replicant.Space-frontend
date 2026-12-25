@@ -454,17 +454,21 @@ async def call(app, name: str, args: dict) -> Any:
         sql = ("SELECT seq, event, category, device_code, device_type, star, location, payload, created_at "
                "FROM events WHERE 1=1")
         p: list = []
-        if args.get("event"):
-            sql += " AND event LIKE ?"; p.append(args["event"] + "%")
+        if args.get("event"):   # a prefix as a range on the event index (LIKE can't use it: a scan of the whole table)
+            ev = args["event"]
+            sql += " AND event >= ? AND event < ?"; p += [ev, ev[:-1] + chr(ord(ev[-1]) + 1)]
         for k, col in (("device", "device_code"), ("star", "star"), ("location", "location"), ("category", "category")):
             if args.get(k):
                 sql += f" AND {col}=?"; p.append(args[k].upper() if k != "category" else args[k])
-        if args.get("since"):
-            sql += " AND created_at>=?"; p.append(args["since"])
+        if args.get("since"):   # bounded through the arrival index (created_at has none); an event arrives after it's made
+            sql += (" AND seq >= (SELECT seq FROM events WHERE received_at >= ? ORDER BY received_at LIMIT 1)"
+                    " AND created_at>=?"); p += [args["since"], args["since"]]
         if args.get("text"):
             sql += " AND payload LIKE ?"; p.append(f"%{args['text']}%")
         sql += " ORDER BY seq DESC LIMIT ?"; p.append(_lim(args, 50, 500))
-        rows = await db.fetchall(sql, p)
+        # on a connection of its own: a rare match still reads far back, and on the shared readers that search held one
+        # for 22 min on 2026-12-25 while pages and the engine queued behind it
+        rows = (await db.side_fetchall([(sql, tuple(p))]))[0]
         for r in rows:
             try:
                 r["payload"] = json.loads(r["payload"]) if r.get("payload") else None
