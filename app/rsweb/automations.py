@@ -127,10 +127,11 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         self.task = asyncio.create_task(self._tick_loop(), name="automations")
         self.lag_task = asyncio.create_task(perf.watch_loop(lambda: self.stage), name="loop-lag")
         self.watch_task = asyncio.create_task(self._watchdog_loop(), name="lock-watchdog")
+        self.job_task = asyncio.create_task(self._job_loop(), name="jobs")
         perf.start_sampler(lambda: self.stage)
 
     async def stop(self) -> None:
-        for t in (self.task, getattr(self, "lag_task", None), getattr(self, "watch_task", None)):
+        for t in (self.task, getattr(self, "lag_task", None), getattr(self, "watch_task", None), getattr(self, "job_task", None)):
             if t:
                 t.cancel()
                 await asyncio.gather(t, return_exceptions=True)
@@ -190,6 +191,28 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 log.exception("automation tick failed")
                 await self.note_tick(error=f"{type(e).__name__}: {e} (during {self.stage or '?'})")
             await asyncio.sleep(60)
+
+    async def _job_loop(self) -> None:
+        """Jobs between ticks (2.1.0): every JOB_EVERY seconds the due jobs advance under the lock, taking their turn
+        between stages, so a retry or a timed-out step doesn't wait for the next tick."""
+        await asyncio.sleep(30)
+        while True:
+            await asyncio.sleep(JOB_EVERY)
+            try:
+                if self.focused() or (self.lock.locked() and self.lock.held_for() > LOCK_ALERT_SECONDS):
+                    continue
+                async with self.lock:
+                    prev, self.stage = self.stage, "jobs"
+                    t0, c0 = time.perf_counter(), time.thread_time()
+                    try:
+                        await self.job_pass(light=True)
+                    finally:
+                        perf.note_stage("job_loop", (time.perf_counter() - t0) * 1000, (time.thread_time() - c0) * 1000)
+                        self.stage = prev
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("job loop failed")
 
     async def _watchdog_loop(self) -> None:
         """The watchdog on its own: from the tick loop it only ran between ticks, so a tick (or the stream) stuck for
@@ -442,7 +465,70 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     log.exception("arrival rules failed")
                     await self.log("engine", f"arrival handling failed: {e}", "alert")
 
+    async def job_pass(self, held: bool | None = None, now=None, light: bool = False) -> None:
+        """Advance the jobs that are due: retries whose time came, steps that timed out, trips that arrived unseen.
+        Runs under the engine lock at the start of every tick and on its own every JOB_EVERY seconds (_job_loop), so a
+        job no longer waits a whole pass (110 s on average, 23 min at worst on 2026-12-25) for its next step. `light` (the
+        loop): skips the look for trips that arrived without their event, which reads the device list per trip."""
+        now = now or _now()
+        held = await self.held() if held is None else held
+        for job in await self.jobs():
+            if held and not job.get("forced") and not (job.get("meta") or {}).get("through_hold"):
+                continue
+            if job["status"] == "running":
+                await self._advance(job["id"])  # e.g. a rate-limited retry
+                continue
+            if job["status"] != "waiting":
+                continue
+            st = job["steps"][job["idx"]]
+            if st.get("status") == "confirm":   # held for a Confirm before 1.418.0: now never sent
+                await self._block_far(job, st, st.get("hold") or "beyond the sector range")
+                continue
+            if st.get("status") == "retrying":
+                # a trip waiting for its surge hop to land reads the device fresh itself (the list may be minutes old)
+                off = None if st.get("from_spot") else await self._off_course(st, job)
+                if off:   # turned back or went elsewhere: the retried step was meant for the destination
+                    st["status"], st["error"], job["status"] = "failed", off, "failed"
+                    await self._update(job)
+                    await self.log(job["rule"], f"stopped: {job['title']} — {off}", stop_level(job), notify=True, job=job)
+                    continue
+                if now >= (_ts(st.get("retry_at")) or now):
+                    st["status"], job["status"] = "pending", "running"
+                    await self._update(job)
+                    await self._advance(job["id"])
+                continue
+            started = _ts(st.get("started_at")) or now
+            if not light and (st.get("method") == "WAIT" or "travel.arrived" in (st.get("wait") or [])) \
+                    and (now - started).total_seconds() > 60 and await self._arrived_now(st, job):
+                st["status"], st["note"] = "done", "already there"
+                job["idx"] += 1
+                job["status"] = "running"
+                await self._update(job)
+                await self._advance(job["id"])
+                continue
+            if (now - started).total_seconds() > st.get("timeout", STEP_TIMEOUT) \
+                    and "travel.arrived" in (st.get("wait") or []) and await self._still_travelling(st, job, now):
+                continue   # still on its way (or out of sight mid-surge): keep waiting
+            if (now - started).total_seconds() > st.get("timeout", STEP_TIMEOUT) and "travel.arrived" in (st.get("wait") or []):
+                miss = await self._not_arrived(st, job)
+                if miss:   # not where the job sent it: don't go on to deploy / unload somewhere else
+                    st["status"], st["error"], job["status"] = "failed", miss, "failed"
+                    await self._update(job)
+                    await self.log(job["rule"], f"stopped: {job['title']} — {miss}", stop_level(job), notify=True, job=job)
+                    continue
+            if (now - started).total_seconds() > st.get("timeout", STEP_TIMEOUT):
+                st["status"] = "skipped"
+                st["error"] = "timed out waiting for " + "/".join(st["wait"])
+                job["idx"] += 1
+                job["status"] = "running"
+                await self._update(job)
+                await self.log(job["rule"], f"{job['title']}: '{st['desc']}' timed out, moving on", "alert")
+                await self._advance(job["id"])
+
     async def tick(self) -> None:
+        # The engine lock is taken per stage, not for the whole tick (2.1.0): between stages the stream's events, the
+        # job loop and locked page actions get their turn (asyncio.Lock is first come, first served), instead of
+        # waiting out every stage of a pass.
         async with self.lock:
             now = _now()
             self.stage = "jobs"
@@ -464,73 +550,23 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             except Exception:
                 log.exception("ghost attachment check failed")
             held = await self.held()
-            for job in await self.jobs():
-                if held and not job.get("forced") and not (job.get("meta") or {}).get("through_hold"):
-                    continue
-                if job["status"] == "running":
-                    await self._advance(job["id"])  # e.g. a rate-limited retry
-                    continue
-                if job["status"] != "waiting":
-                    continue
-                st = job["steps"][job["idx"]]
-                if st.get("status") == "confirm":   # held for a Confirm before 1.418.0: now never sent
-                    await self._block_far(job, st, st.get("hold") or "beyond the sector range")
-                    continue
-                if st.get("status") == "retrying":
-                    # a trip waiting for its surge hop to land reads the device fresh itself (the list may be minutes old)
-                    off = None if st.get("from_spot") else await self._off_course(st, job)
-                    if off:   # turned back or went elsewhere: the retried step was meant for the destination
-                        st["status"], st["error"], job["status"] = "failed", off, "failed"
-                        await self._update(job)
-                        await self.log(job["rule"], f"stopped: {job['title']} — {off}", stop_level(job), notify=True, job=job)
-                        continue
-                    if now >= (_ts(st.get("retry_at")) or now):
-                        st["status"], job["status"] = "pending", "running"
-                        await self._update(job)
-                        await self._advance(job["id"])
-                    continue
-                started = _ts(st.get("started_at")) or now
-                if (st.get("method") == "WAIT" or "travel.arrived" in (st.get("wait") or [])) \
-                        and (now - started).total_seconds() > 60 and await self._arrived_now(st, job):
-                    st["status"], st["note"] = "done", "already there"
-                    job["idx"] += 1
-                    job["status"] = "running"
-                    await self._update(job)
-                    await self._advance(job["id"])
-                    continue
-                if (now - started).total_seconds() > st.get("timeout", STEP_TIMEOUT) \
-                        and "travel.arrived" in (st.get("wait") or []) and await self._still_travelling(st, job, now):
-                    continue   # still on its way (or out of sight mid-surge): keep waiting
-                if (now - started).total_seconds() > st.get("timeout", STEP_TIMEOUT) and "travel.arrived" in (st.get("wait") or []):
-                    miss = await self._not_arrived(st, job)
-                    if miss:   # not where the job sent it: don't go on to deploy / unload somewhere else
-                        st["status"], st["error"], job["status"] = "failed", miss, "failed"
-                        await self._update(job)
-                        await self.log(job["rule"], f"stopped: {job['title']} — {miss}", stop_level(job), notify=True, job=job)
-                        continue
-                if (now - started).total_seconds() > st.get("timeout", STEP_TIMEOUT):
-                    st["status"] = "skipped"
-                    st["error"] = "timed out waiting for " + "/".join(st["wait"])
-                    job["idx"] += 1
-                    job["status"] = "running"
-                    await self._update(job)
-                    await self.log(job["rule"], f"{job['title']}: '{st['desc']}' timed out, moving on", "alert")
-                    await self._advance(job["id"])
+            await self.job_pass(held, now)
             if held:   # paused for a season change: nothing else runs until you resume
                 self.stage = None
                 await self.note_tick()
                 return
-            for stage in ("season_snapshot_pass", "evacuate_pass", "rock_mining_pass", "rock_chase_pass", "terraformer_pass", "run_fleets", "auto_deals_pass", "trade_post_pass", "autobuy_pass", "mega_order_pass", "contract_supply_pass", "dispatch_pass", "component_pass", "print_reroute_pass", "fill_fleets", "matrix_pickup_pass", "fleet_owners", "dispatch_new_prints", "rule_contracts", "refresh_known_belts", "track_viability",
-                          "rule_consolidate", "rule_reopen_sites", "rule_salvage", "rest_dry_controllers", "rule_restart_idle_miners",
-                          "run_due_schedules", "run_due_repeats", "civ_beacon_pass", "maintenance_pass",
-                          "decommission_queue_pass", "trail_follow_pass", "trail_pass", "fleet_rename_pass", "place_tag_pass", "rider_pass", "stray_pass", "pathing_pass", "observatory_pass", "auto_scout_pass", "repair_return_pass", "hub_watch_pass", "hub_stand_down_pass", "bootstrap_pass", "pending_home_pass", "ward_orders_pass", "relay_rollout_pass", "relay_target_pass", "dark_relay_pass", "season_rescan_pass", "life_rescan_pass", "station_swap_pass", "news_pass", "station_jobs_pass", "sim_pass", "prospector_pass", "stock_pass", "vqueue_pass", "chatter_pass", "shop_rollcall_pass", "info_beacon_pass"):
-                every, at = SPREAD.get(stage, (1, 0))
-                if self.tick_n and self.tick_n % every != at:
-                    continue   # a heavy pass that runs every few ticks, on a tick of its own (all run on the first)
-                if self.focused():
-                    break   # a swoop run started: the rest of this tick waits for the next one
+        for stage in ("season_snapshot_pass", "evacuate_pass", "rock_mining_pass", "rock_chase_pass", "terraformer_pass", "run_fleets", "auto_deals_pass", "trade_post_pass", "autobuy_pass", "mega_order_pass", "contract_supply_pass", "dispatch_pass", "component_pass", "print_reroute_pass", "fill_fleets", "matrix_pickup_pass", "fleet_owners", "dispatch_new_prints", "rule_contracts", "refresh_known_belts", "track_viability",
+                      "rule_consolidate", "rule_reopen_sites", "rule_salvage", "rest_dry_controllers", "rule_restart_idle_miners",
+                      "run_due_schedules", "run_due_repeats", "civ_beacon_pass", "maintenance_pass",
+                      "decommission_queue_pass", "trail_follow_pass", "trail_pass", "fleet_rename_pass", "place_tag_pass", "rider_pass", "stray_pass", "pathing_pass", "observatory_pass", "auto_scout_pass", "repair_return_pass", "hub_watch_pass", "hub_stand_down_pass", "bootstrap_pass", "pending_home_pass", "ward_orders_pass", "relay_rollout_pass", "relay_target_pass", "dark_relay_pass", "season_rescan_pass", "life_rescan_pass", "station_swap_pass", "news_pass", "station_jobs_pass", "sim_pass", "prospector_pass", "stock_pass", "vqueue_pass", "chatter_pass", "shop_rollcall_pass", "info_beacon_pass"):
+            every, at = SPREAD.get(stage, (1, 0))
+            if self.tick_n and self.tick_n % every != at:
+                continue   # a heavy pass that runs every few ticks, on a tick of its own (all run on the first)
+            if self.focused():
+                break   # a swoop run started: the rest of this tick waits for the next one
+            await asyncio.sleep(0)   # let waiting page requests run between stages
+            async with self.lock:
                 self.stage = stage
-                await asyncio.sleep(0)   # let waiting page requests run between stages
                 t_stage, c_stage = time.perf_counter(), time.thread_time()
                 try:   # one stage failing on odd data mustn't stop every stage after it, every tick
                     out = await getattr(self, stage)()
@@ -567,6 +603,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                         if line not in seen:
                             await self.log("civ_beacons", line)
                     self._civ_lines = set(out or [])
+        async with self.lock:
             self.stage = None
             self.tick_n += 1
             await self.note_tick()

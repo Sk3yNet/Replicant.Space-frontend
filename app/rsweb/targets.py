@@ -341,9 +341,17 @@ async def _system_resources(db, star: str, inventory: list) -> dict:
     salvage: dict[str, dict] = {}
     from . import season
     reset = await season.reset_at(db)   # salvage found before a season reset is gone with it
-    rows = await db.fetchall("SELECT event, payload, created_at, received_at FROM events WHERE (star=? OR (location >= ? AND location < ?)) "
-                             "AND +event IN ('site.depleted', 'salvage.depleted', 'salvage.discovered', 'mining.started', "
-                             "'mining.retargeted', 'mining.relocated') ORDER BY seq", (star, *_loc_range(star)))   # +event: the star / location indexes, not ix_events_event
+    # Each half on the index that holds both of its columns, so rows of other kinds (the system's thousands of scans)
+    # are passed over inside the index without reading them: with `+event` the OR read every event of the system,
+    # and pathing_pass, which asks for every scanned system, waited minutes on it after a restart (2026-12-25).
+    kinds = ("site.depleted", "salvage.depleted", "salvage.discovered", "mining.started", "mining.retargeted", "mining.relocated")
+    marks = ",".join("?" * len(kinds))
+    rows = await db.fetchall(
+        f"SELECT seq, event, payload, created_at, received_at FROM events INDEXED BY ix_events_star_event "
+        f"WHERE star = ? AND event IN ({marks}) UNION "
+        f"SELECT seq, event, payload, created_at, received_at FROM events INDEXED BY ix_events_loc_event "
+        f"WHERE location >= ? AND location < ? AND event IN ({marks}) ORDER BY seq",
+        (star, *kinds, *_loc_range(star), *kinds))
     for r in rows:
         if season.before(r["created_at"] or r["received_at"], reset):
             continue
