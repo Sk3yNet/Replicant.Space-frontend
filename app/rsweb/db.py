@@ -15,11 +15,15 @@ import aiosqlite
 
 from . import perf
 
+# mining and salvage events: targets folds them per system into star_resources (gen["res"] moves on each)
+RES_KINDS = ("site.depleted", "salvage.depleted", "salvage.discovered", "mining.started", "mining.retargeted", "mining.relocated")
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA journal_size_limit=67108864;
 PRAGMA synchronous=NORMAL;
 
+CREATE TABLE IF NOT EXISTS star_resources (star TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -346,7 +350,7 @@ class DB:
         """Move what a simulation left among the real data (before 1.109.0) to its own place: VIRT… systems, stockpile
         keys, devices, stockpiles and stars; its events are kept (jobs wait on them) but marked category simulation."""
         await self.conn.execute("DELETE FROM systems WHERE star LIKE 'VIRT%'")
-        await self.conn.execute("DELETE FROM kv WHERE key LIKE 'loc:VIRT%'")
+        await self.conn.execute("DELETE FROM kv WHERE key >= 'loc:VIRT' AND key < 'loc:VIRU'")
         await self.conn.execute("UPDATE events SET category='simulation' WHERE (star LIKE 'VIRT%' OR location LIKE 'VIRT%') "
                                 "AND category != 'simulation'")
         await self.conn.commit()
@@ -1075,6 +1079,8 @@ class DB:
         self.touch_star(ev.get("location"))
         if ev.get("event") == "scan.completed":
             self.gen["scans"] += 1
+        if ev.get("event") in RES_KINDS:
+            self.gen["res"] = self.gen.get("res", 0) + 1
         return cur.rowcount > 0
 
     # Reads of "the newest event of these kinds for this device" go through event_latest (one row per device and

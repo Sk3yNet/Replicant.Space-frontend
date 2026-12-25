@@ -371,3 +371,36 @@ def test_derived_index_is_kept_per_view_and_rebuilt_for_plain_lists():
     devs = frozen.freeze([{"device_code": "C1"}, {"device_code": "M1", "device_type": "replicant_matrix",
                                                   "stowed_in_device_code": "C1"}, {"device_code": "C2"}])
     assert logistics.holds_replicant(devs[0], devs) and not logistics.holds_replicant(devs[2], devs)
+
+
+def test_system_resources_fold_matches_each_systems_own_history_and_follows_new_events(tmp_path):
+    from rsweb import targets
+
+    async def go():
+        db = DB(str(tmp_path / "f.sqlite"))
+        await db.open()
+        n = 0
+
+        async def ev(event, loc, payload):
+            nonlocal n
+            n += 1
+            await db.insert_event({"id": f"r{n}", "event": event, "star": loc.split("-")[0], "location": loc,
+                                   "payload": payload, "created_at": _iso(0)})
+        await ev("mining.started", "ABC-BELT-1", {"site": "ABC-BELT-1-SITE-1", "resource_type": "iron"})
+        await ev("salvage.discovered", "ABC-3", {"designation": "ABC-3-SAL-1", "name": "wreck", "resources": {"iron": 50}})
+        await ev("mining.started", "XYZ-BELT-2", {"site": "XYZ-BELT-2-SITE-4", "resource_type": "ice"})
+        targets._fold["db"] = None
+        a = await targets.system_resources(db, "ABC")
+        assert targets._fold.get("ready") and set(targets._fold["by"]) == {"ABC", "XYZ"}
+        assert {s["code"] for s in a["sites"]} == {"ABC-BELT-1-SITE-1"}
+        await ev("site.depleted", "ABC-BELT-1", {"site": "ABC-BELT-1-SITE-1"})
+        b = await targets.system_resources(db, "ABC")
+        hist = await targets._res_history(db, "ABC", None)
+        assert targets._fold["by"]["ABC"]["depleted"] == hist[0] == {"ABC-BELT-1-SITE-1"}
+        assert targets._fold["by"]["ABC"]["salvage"].keys() == hist[2].keys()
+        assert b is not a
+        targets._fold["db"] = None   # a restart: the saved fold is read back, no history read
+        await targets.system_resources(db, "XYZ")
+        assert targets._fold["by"]["ABC"]["depleted"] == {"ABC-BELT-1-SITE-1"} and "XYZ" in targets._fold["by"]
+        await db.close()
+    asyncio.run(go())

@@ -8,6 +8,8 @@ Sources, newest knowledge wins for notes:
 """
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import re
 from collections import defaultdict
@@ -144,7 +146,8 @@ async def system_targets(db, star: str) -> dict:
                 seen[c] = at
 
     # cached location details (resource sites etc.)
-    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key LIKE ?", (f"loc:{star}%",)):
+    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key >= ? AND key < ?",
+                                (f"loc:{star}", _after_prefix(f"loc:{star}"))):
         loc_code = r["key"][4:]
         if not (loc_code == star or loc_code.startswith(star + "-")):
             continue
@@ -290,6 +293,12 @@ def _site_code(site: dict) -> str | None:
 
 
 _res_memo: dict[str, tuple[tuple, dict]] = {}
+
+
+def _after_prefix(p: str) -> str:
+    """The first string after every string that starts with `p`: `key >= p AND key < _after_prefix(p)` is a prefix
+    match on the primary key (LIKE is case-blind, so SQLite scanned the whole kv table for it: once per system)."""
+    return p[:-1] + chr(ord(p[-1]) + 1)
 _inv_memo: list = [None, [], {}]
 
 
@@ -328,6 +337,152 @@ async def system_resources(db, star: str) -> dict:
     return out
 
 
+from .db import RES_KINDS   # noqa: E402  (db.gen["res"] moves when one of these is stored)
+
+
+def _res_apply(acc: dict, r: dict, p: dict, star: str) -> None:
+    """One mining / salvage event into a system's history {depleted: set, sites: {}, salvage: {}}."""
+    if r["event"] in ("site.depleted", "salvage.depleted"):
+        acc["depleted"].add(p.get("site") or "")
+    elif r["event"] == "salvage.discovered":
+        code = p.get("designation") or p.get("location")
+        if code and in_star(code, star):
+            amounts, total = site_quantity(p)
+            acc["salvage"][code] = {"code": code, "name": p.get("name"), "type": p.get("salvage_type"), "amounts": amounts,
+                                    "base": dict(amounts), "total": total, "at": r["created_at"], "source": "discovered"}
+    else:
+        code = p.get("new_site") if r["event"] == "mining.relocated" else p.get("site")
+        if code and in_star(code, star) and code not in acc["sites"]:
+            acc["sites"][code] = {"code": code, "belt": code.rsplit("-SITE-", 1)[0],
+                                  "resource": p.get("resource_type") or p.get("new_resource"),
+                                  "level": p.get("availability"), "amounts": {}, "total": None, "at": None, "source": "mining"}
+
+
+async def _res_history(db, star: str, reset) -> tuple[set, dict, dict]:
+    """A system's mining / salvage history read from its own events (before the fold is built, and in tests)."""
+    from . import season
+    # Each half on the index that holds both of its columns, so rows of other kinds (the system's thousands of scans)
+    # are passed over inside the index without reading them: with `+event` the OR read every event of the system,
+    # and pathing_pass, which asks for every scanned system, waited minutes on it after a restart (2026-12-25).
+    marks = ",".join("?" * len(RES_KINDS))
+    rows = await db.fetchall(
+        f"SELECT seq, event, payload, created_at, received_at FROM events INDEXED BY ix_events_star_event "
+        f"WHERE star = ? AND event IN ({marks}) UNION "
+        f"SELECT seq, event, payload, created_at, received_at FROM events INDEXED BY ix_events_loc_event "
+        f"WHERE location >= ? AND location < ? AND event IN ({marks}) ORDER BY seq",
+        (star, *RES_KINDS, *_loc_range(star), *RES_KINDS))
+    acc = {"depleted": set(), "sites": {}, "salvage": {}}
+    for r in rows:
+        if season.before(r["created_at"] or r["received_at"], reset):
+            continue
+        _res_apply(acc, r, json.loads(r["payload"] or "{}"), star)
+    return acc["depleted"], acc["sites"], acc["salvage"]
+
+
+# The fold: every system's mining / salvage history, built once in the background (outside the engine lock) and then
+# kept up by reading only the new events of these kinds (db.gen["res"] moves when one is stored). Saved in the
+# star_resources table, so a restart reads one small table instead of two index reads per scanned system: after each
+# 2.x restart pathing_pass held the engine for minutes asking for every system's history on a cold 2.3 GB file.
+RES_STATE_KV = "star_resources_state"
+RES_CHUNK = 50_000   # seqs per background read (live 3.3 M events: about 70 reads)
+RES_FIRST = 50_000   # read inline on the first call when the whole history is that short (a new account, tests)
+_fold: dict = {"db": None, "seq": 0, "reset": None, "gen": None, "by": None, "task": None}
+
+
+def _res_blank() -> dict:
+    return {"depleted": set(), "sites": {}, "salvage": {}}
+
+
+async def _res_read(db, fold: dict, window: int | None = None) -> bool:
+    """Fold events of RES_KINDS after fold["seq"] (the next `window` seqs, else all) into fold["by"]; saves the
+    systems it changed. True when caught up. A window, not a LIMIT: with ORDER BY seq over several kinds SQLite reads
+    every later row of them before it sorts, so each chunk would have read the whole rest of the history."""
+    from . import season
+    marks = ",".join("?" * len(RES_KINDS))
+    top = None
+    if window:
+        row = await db.fetchone("SELECT MAX(seq) AS m FROM events")
+        top = int((row or {}).get("m") or 0)
+    hi = fold["seq"] + window if window else None
+    rows = await db.fetchall(
+        f"SELECT seq, event, star, location, payload, created_at, received_at FROM events INDEXED BY ix_events_event "
+        f"WHERE event IN ({marks}) AND seq > ?" + (" AND seq <= ?" if hi else "") + " ORDER BY seq",
+        (*RES_KINDS, fold["seq"], *((hi,) if hi else ())))
+    changed: set[str] = set()
+    for r in rows:
+        fold["seq"] = max(fold["seq"], r["seq"])
+        if season.before(r["created_at"] or r["received_at"], fold["reset"]):
+            continue
+        try:
+            p = json.loads(r["payload"] or "{}")
+        except ValueError:
+            continue
+        for star in {str(x).split("-")[0].upper() for x in (r["star"], r["location"]) if x} - {""}:
+            if star.startswith("VIRT"):
+                continue   # simulated systems: their events are deleted with the run
+            _res_apply(fold["by"].setdefault(star, _res_blank()), r, p, star)
+            changed.add(star)
+    if changed:
+        await db.executemany("INSERT INTO star_resources(star, data) VALUES(?, ?) ON CONFLICT(star) DO UPDATE SET data=excluded.data",
+                             [(st, json.dumps({**fold["by"][st], "depleted": sorted(fold["by"][st]["depleted"])}))
+                              for st in changed])
+    if hi:
+        fold["seq"] = max(fold["seq"], min(hi, top))
+    await db.kv_set(RES_STATE_KV, {"seq": fold["seq"], "reset": fold["reset"], "ready": fold.get("ready", False)})
+    return not hi or hi >= top
+
+
+async def _res_build(db, fold: dict) -> None:
+    """Catch the fold up in chunks, without the engine lock, then mark it ready."""
+    try:
+        while not await _res_read(db, fold, RES_CHUNK):
+            await asyncio.sleep(0)
+        fold["ready"] = True
+        await db.kv_set(RES_STATE_KV, {"seq": fold["seq"], "reset": fold["reset"], "ready": True})
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger("rsweb.targets").exception("system resources fold failed; it starts over on the next read")
+        fold["db"] = None
+    finally:
+        fold["task"] = None
+
+
+async def _res_fold(db) -> dict | None:
+    """{star: history} once the fold is built and caught up; None until then (callers read the system's own events)."""
+    from . import season
+    if not hasattr(db, "gen") or not hasattr(db, "executemany"):
+        return None
+    reset = await season.reset_at(db)
+    kept = db.gen.get("kept", 0)   # moves on deletes other than routine expiry (a simulation's cleanup): start over
+    if _fold["db"] is not db or _fold["reset"] != reset or _fold.get("kept") != kept:
+        if _fold.get("task"):
+            return None   # a build for this database is running
+        st = await db.kv_get(RES_STATE_KV, None) or {}
+        known = _fold["db"] is db   # this process saw the fold start over: the saved one is stale too
+        _fold.update(db=db, reset=reset, kept=kept, gen=None, ready=False, by={}, seq=0)
+        if st.get("reset") == reset and st.get("ready") and not known:
+            for r in await db.fetchall("SELECT star, data FROM star_resources"):
+                d = json.loads(r["data"])
+                _fold["by"][r["star"]] = {"depleted": set(d.get("depleted") or ()), "sites": d.get("sites") or {},
+                                          "salvage": d.get("salvage") or {}}
+            _fold.update(seq=int(st.get("seq") or 0), ready=True)
+        else:
+            await db.execute("DELETE FROM star_resources")
+            if await _res_read(db, _fold, RES_FIRST):   # a small history (a new account, tests): built right here
+                _fold["ready"] = True
+                await db.kv_set(RES_STATE_KV, {"seq": _fold["seq"], "reset": reset, "ready": True})
+            else:   # the rest outside the engine lock (a one-time fill under it held everything, 2026-12-21)
+                _fold["task"] = asyncio.create_task(_res_build(db, _fold), name="star-resources-fold")
+                return None
+    if not _fold.get("ready"):
+        return None
+    gen = db.gen.get("res", 0)
+    if _fold["gen"] != gen:
+        await _res_read(db, _fold)
+        _fold["gen"] = gen
+    return _fold["by"]
+
+
 async def _system_resources(db, star: str, inventory: list) -> dict:
     """Mining sites and salvage in a system with the quantities we know, plus stockpiles.
 
@@ -336,43 +491,20 @@ async def _system_resources(db, star: str, inventory: list) -> dict:
     salvage locations) and `salvage.discovered` events; depleted ones are marked.
     """
     star = (star or "").upper()
-    depleted: set[str] = set()
-    sites: dict[str, dict] = {}
-    salvage: dict[str, dict] = {}
     from . import season
-    reset = await season.reset_at(db)   # salvage found before a season reset is gone with it
-    # Each half on the index that holds both of its columns, so rows of other kinds (the system's thousands of scans)
-    # are passed over inside the index without reading them: with `+event` the OR read every event of the system,
-    # and pathing_pass, which asks for every scanned system, waited minutes on it after a restart (2026-12-25).
-    kinds = ("site.depleted", "salvage.depleted", "salvage.discovered", "mining.started", "mining.retargeted", "mining.relocated")
-    marks = ",".join("?" * len(kinds))
-    rows = await db.fetchall(
-        f"SELECT seq, event, payload, created_at, received_at FROM events INDEXED BY ix_events_star_event "
-        f"WHERE star = ? AND event IN ({marks}) UNION "
-        f"SELECT seq, event, payload, created_at, received_at FROM events INDEXED BY ix_events_loc_event "
-        f"WHERE location >= ? AND location < ? AND event IN ({marks}) ORDER BY seq",
-        (star, *kinds, *_loc_range(star), *kinds))
-    for r in rows:
-        if season.before(r["created_at"] or r["received_at"], reset):
-            continue
-        p = json.loads(r["payload"] or "{}")
-        if r["event"] in ("site.depleted", "salvage.depleted"):
-            depleted.add(p.get("site") or "")
-        elif r["event"] == "salvage.discovered":
-            code = p.get("designation") or p.get("location")
-            if code and in_star(code, star):
-                amounts, total = site_quantity(p)
-                salvage[code] = {"code": code, "name": p.get("name"), "type": p.get("salvage_type"), "amounts": amounts,
-                                 "base": dict(amounts), "total": total, "at": r["created_at"], "source": "discovered"}
-        else:
-            code = p.get("new_site") if r["event"] == "mining.relocated" else p.get("site")
-            if code and in_star(code, star) and code not in sites:
-                sites[code] = {"code": code, "belt": code.rsplit("-SITE-", 1)[0], "resource": p.get("resource_type") or p.get("new_resource"),
-                               "level": p.get("availability"), "amounts": {}, "total": None, "at": None, "source": "mining"}
+    fold = await _res_fold(db)
+    if fold is not None:   # the mining / salvage history of every system, folded as it arrives (2.2.4)
+        acc = fold.get(star) or {}
+        depleted = set(acc.get("depleted") or ())
+        sites = copy.deepcopy(acc.get("sites") or {})
+        salvage = copy.deepcopy(acc.get("salvage") or {})
+    else:
+        depleted, sites, salvage = await _res_history(db, star, await season.reset_at(db))
     known_at = None
     listed: dict[str, set[str]] = {}   # belt -> sites its latest detail lists (anything else there has closed)
     body_listed: dict[str, set[str]] = {}   # body -> salvage its latest detail lists (anything else there is used up)
-    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key LIKE ?", (f"loc:{star}-%",)):
+    for r in await db.fetchall("SELECT key, value, updated_at FROM kv WHERE key >= ? AND key < ?",
+                                (f"loc:{star}-", f"loc:{star}.")):
         loc = r["key"][4:]
         detail = json.loads(r["value"])
         if "resource_sites" in detail and (detail.get("location_type") == "belt" or "-BELT-" in loc and "-SITE-" not in loc):

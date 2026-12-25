@@ -468,7 +468,7 @@ async def _candidates(request: Request) -> dict:
                  if is_factory(d) and d.get("location")}
     commandable = await request.app.state.worker.automations.commandable(st["devices"])
     rows, dropped, unsurveyed = [], [], []
-    for r in await db.fetchall("SELECT key, value FROM kv WHERE key LIKE 'loc:%'"):
+    for r in await db.fetchall("SELECT key, value FROM kv WHERE key >= 'loc:' AND key < 'loc;'"):
         try:
             body = tc.body_of(json.loads(r["value"]))
         except ValueError:
@@ -492,7 +492,7 @@ async def _candidates(request: Request) -> dict:
     rows.sort(key=lambda x: (bool(x["blocked"]), x["ticks"], x["body"]))
     scans = {r["star"]: json.loads(r["data"]) for r in await db.fetchall("SELECT star, data FROM systems")}
     known = tc.bodies_to_read(scans, await db.kv_get("surveyed", {}) or {}, await db.kv_get("ami_surveyed", {}) or {})
-    have = {r["key"][4:] for r in await db.fetchall("SELECT key FROM kv WHERE key LIKE 'loc:%'")}
+    have = {r["key"][4:] for r in await db.fetchall("SELECT key FROM kv WHERE key >= 'loc:' AND key < 'loc;'")}
     return dict(rows=rows, dropped=sorted(dropped, key=lambda x: x["body"]), unsurveyed=sorted(unsurveyed),
                 to_read=[b for b in known if b not in have], species=species, target=target, targets=targets,
                 attrs=[a for a in tf.ATTRS if a in targets], units=tf.UNITS, kit=kit, max_ly=q.get("max_ly") or "",
