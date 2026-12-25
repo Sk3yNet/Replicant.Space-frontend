@@ -68,10 +68,11 @@ def rows(spots: dict[str, list[str]], hist: dict[str, dict[str, list[tuple[str, 
 async def loaded(db, spots: dict[str, list[str]], since: str) -> dict[str, dict[str, float]]:
     """{hub: {resource: units}} carriers loaded at the hub's printing spots since `since` (transport.collected)."""
     out: dict[str, dict[str, float]] = {}
+    first = await db.seq_since(since) if spots else 0
     for hub, locs in (spots or {}).items():
         for loc in [l for l in locs or [] if l]:
             for r in await db.fetchall("SELECT payload FROM events WHERE location = ? AND event = 'transport.collected' "
-                                       "AND received_at >= ?", (loc, since)):
+                                       "AND seq > ? AND received_at >= ?", (loc, first, since)):
                 try:
                     got = (json.loads(r["payload"] or "{}") or {}).get("resources") or {}
                 except (TypeError, ValueError):

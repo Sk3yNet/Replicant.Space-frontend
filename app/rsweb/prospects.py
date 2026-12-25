@@ -183,9 +183,8 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
     0.15 s for a busy one with a few hundred thousand events), and the Fleets page ranks from each mining fleet's
     home, so this is worked out once and kept for a minute."""
     import time
-    srow = await db.fetchone("SELECT COUNT(*) n, MAX(updated_at) u FROM systems")
     sig = (await db.kv_updated("stars"), await db.kv_updated("devices"), await db.kv_updated("fleets"),
-           await db.kv_updated("loadouts"), srow["n"] if srow else 0, srow["u"] if srow else None, len(devices))
+           await db.kv_updated("loadouts"), await db.systems_ver(), len(devices))
     hit = _INPUTS.get(id(db))
     if hit and hit[1] is db and hit[2] == sig and time.monotonic() - hit[0] < INPUTS_TTL:
         return hit[3]

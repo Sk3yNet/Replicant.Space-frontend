@@ -111,9 +111,8 @@ async def _current(db, dev: dict) -> dict | None:
         state = "waiting" if status.startswith("waiting_for_resources") else "printing"
         return {"state": state, "device_type": pr.get("device_type"), "started_at": pr.get("started_at"),
                 "completes_at": pr.get("completes_at"), "tags": pr.get("tags") or [], "progress": pr.get("progress_percent")}
-    row = await db.fetchone("SELECT event, payload, created_at FROM events WHERE device_code=? "
-                            "AND event IN ('print.started', 'print.completed', 'print.cancelled') ORDER BY seq DESC LIMIT 1",
-                            (dev.get("device_code"),))
+    row = await db.latest_event(dev.get("device_code"), ("print.started", "print.completed", "print.cancelled"),
+                                cols="event, payload, created_at")
     started = None
     if row and row["event"] == "print.started":
         p = json.loads(row["payload"] or "{}")

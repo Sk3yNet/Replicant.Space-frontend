@@ -72,8 +72,7 @@ async def cargo_context(db, api, device: dict, blueprints: list[dict]) -> dict:
         loc = device.get("location") or loc
     except Exception:
         pass
-    row = await db.fetchone("SELECT payload FROM events WHERE device_code=? AND event IN "
-                            "('transport.collected','transport.delivered') ORDER BY seq DESC LIMIT 1", (code,))
+    row = await db.latest_event(code, ("transport.collected", "transport.delivered"), cols="payload")
     last = json.loads(row["payload"]) if row else None
     # stock at the device's location: live if possible, else the last sync
     available: dict[str, float] = {}
@@ -104,10 +103,8 @@ async def in_transit(db, devices: list[dict], jobs: list[dict]) -> dict:
     codes = [d.get("device_code") for d in devices if d.get("device_code")]
     last: dict[str, dict] = {}
     if codes:
-        rows = await db.fetchall(
-            "SELECT e.device_code, e.payload FROM events e JOIN (SELECT device_code, MAX(seq) AS s FROM events "
-            "WHERE event IN ('transport.collected', 'transport.delivered') GROUP BY device_code) m "
-            "ON e.device_code = m.device_code AND e.seq = m.s")
+        seqs = await db.latest_seqs(("transport.collected", "transport.delivered"), device_codes=codes)
+        rows = await db.events_by_seq(seqs.values(), cols="device_code, payload")
         for r in rows:
             try:
                 last[r["device_code"]] = json.loads(r["payload"] or "{}")

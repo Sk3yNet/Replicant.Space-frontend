@@ -82,8 +82,7 @@ async def load(db) -> dict[str, dict]:
         memo = _LOAD_MEMO.get("base")
         if not key or not memo or memo[0] is not db or memo[1] != key:
             memo = [db, key, 0, {}]
-        rows = await db.fetchall("SELECT seq, event, payload, created_at, received_at FROM events WHERE (event >= 'event.' "
-                                 "AND event < 'event/') AND seq > ? ORDER BY seq", (memo[2],))
+        rows = await db.new_events("seq, event, payload, created_at, received_at", memo[2], "event.")
         if rows:
             _fold(memo[3], rows, reset)
             memo[2] = rows[-1]["seq"]

@@ -1217,10 +1217,8 @@ class Worker:
         missing = [d.get("device_code") for d in prev if d.get("device_code") not in listed]
         gone: set[str] = set()
         if missing and not partial:
-            rows = await self.db.fetchall(
-                f"SELECT DISTINCT device_code FROM events WHERE {GONE_SQL} AND device_code IN ({','.join('?' * len(missing))})",
-                (*GONE_EVENTS, *missing))
-            gone = {r["device_code"] for r in rows}
+            from .lost import gone_rows
+            gone = {r["device_code"] for r in await gone_rows(self.db, missing)}
             # paid away in a trade or contract: gone at once, not kept as an unlisted (lost) device for 12 h
             from .lost import given_away
             by_prev = {d.get("device_code"): d for d in prev}

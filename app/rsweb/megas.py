@@ -38,9 +38,8 @@ def in_scan(data: Any) -> dict[str, str]:
 
 async def known(db) -> dict[str, list[str]]:
     from .sim import DATACENTER
-    stamp = await db.fetchone("SELECT COUNT(*) AS n, MAX(updated_at) AS t FROM systems")
-    ev = await db.fetchone("SELECT MAX(seq) AS s FROM events WHERE event = 'megastructure.contributed'")
-    key = (stamp["n"], stamp["t"], ev["s"])
+    ev = await db.fetchone("SELECT MAX(seq) AS s FROM event_latest WHERE event = 'megastructure.contributed'")
+    key = (await db.systems_ver(), ev["s"])
     if _cache["key"] == key:
         return _cache["val"]
     codes, stations, types = {DATACENTER}, set(), {DATACENTER: "datacenter"}

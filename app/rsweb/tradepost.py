@@ -62,8 +62,9 @@ async def fresh_listings(db, cache: dict, codes: list[str], now) -> dict[str, li
     if not keep:
         return {}
     rows = await db.fetchall(
-        f"SELECT device_code, MAX(received_at) AS last FROM events WHERE (event >= 'trade.' AND event < 'trade/') "
-        f"AND device_code IN ({','.join('?' * len(keep))}) GROUP BY device_code", tuple(keep))
+        f"SELECT l.dkey AS device_code, MAX(e.received_at) AS last FROM event_latest l JOIN events e ON e.seq = l.seq "
+        f"WHERE (l.event >= 'trade.' AND l.event < 'trade/') AND l.dkey IN ({','.join('?' * len(keep))}) GROUP BY l.dkey",
+        tuple(keep))
     touched = {r["device_code"] for r in rows if (r["last"] or "") >= keep[r["device_code"]]}
     return {c: cache[c]["trades"] for c in keep if c not in touched}
 

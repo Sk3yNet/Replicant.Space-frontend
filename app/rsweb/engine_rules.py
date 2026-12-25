@@ -256,8 +256,8 @@ class MiningRulesMixin:
         listed all five, and the controller was relaunched onto nothing — and overheated."""
         if not since:
             return set()
-        rows = await self.db.fetchall("SELECT payload FROM events WHERE event='site.depleted' AND received_at >= ? "
-                                      "AND payload LIKE ?", (since, f'%"{belt}-%'))
+        rows = await self.db.fetchall("SELECT payload FROM events WHERE event='site.depleted' AND seq > ? "
+                                      "AND received_at >= ? AND payload LIKE ?", (await self.db.seq_since(since), since, f'%"{belt}-%'))
         out = set()
         for r in rows:
             try:
@@ -589,8 +589,7 @@ class MiningRulesMixin:
                         continue
                     if reopening and survey_here and not no_belt:
                         continue  # sites are being re-opened by survey drones; keep mining rather than switch to salvage
-                    row = await self.db.fetchone("SELECT event, payload FROM events WHERE device_code=? AND event LIKE 'directive.%' "
-                                                 "ORDER BY seq DESC LIMIT 1", (code,))
+                    row = await self.db.latest_event(code, prefix="directive.", cols="event, payload")
                     cur = json.loads(row["payload"] or "{}") if row else {}
                     on_salvage = (row and row["event"] == "directive.set" and cur.get("directive") == "gather_salvage"
                                   and (cur.get("configuration") or {}).get("location") not in dead_sal | {sv.body_of(c) for c in dead_sal} | spent)
@@ -719,9 +718,7 @@ class MiningRulesMixin:
                                                 await self.depleted_since(belt, reads.get(belt)))
             have = site_res[belt]
             if resource == "same":
-                row = await self.db.fetchone(
-                    "SELECT payload FROM events WHERE device_code=? AND event IN ('mining.started','mining.stopped','mining.retargeted') "
-                    "ORDER BY seq DESC LIMIT 1", (code,))
+                row = await self.db.latest_event(code, ("mining.started", "mining.stopped", "mining.retargeted"), cols="payload")
                 pl = json.loads(row["payload"]) if row else {}
                 resource = pl.get("resource_type") or pl.get("new_resource") or "structural"
                 # what waiting prints lack, if its belt has it (owner 2026-10-22) — first what the factories this belt

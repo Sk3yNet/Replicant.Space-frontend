@@ -835,8 +835,7 @@ class LoadoutMixin:
                 spots |= {str((dirv.get("config") or {}).get(k) or "") for k in ("collect", "deliver")}
             spots |= {str(((sent.get(code) or {}).get("configuration") or {}).get(k) or "") for k in ("collect", "deliver")}
             spots |= {str((shuttles.get(code) or {}).get(k) or "") for k in ("collect", "deliver")}
-            row = await self.db.fetchone("SELECT payload, received_at FROM events WHERE event='ami.transport.digest' "
-                                         "AND device_code=? ORDER BY seq DESC LIMIT 1", (code,))
+            row = await self.db.latest_event(code, ("ami.transport.digest",), cols="payload, received_at")
             try:
                 rep = (json.loads(row["payload"] or "{}").get("report") or {}) if row else {}
             except ValueError:
@@ -1021,8 +1020,7 @@ class LoadoutMixin:
                                              or str(d.get("ami_directive_status") or "active") != "active"}
                 live.add(d["device_code"])
                 continue
-            row = await self.db.fetchone("SELECT event, payload, created_at FROM events WHERE device_code=? AND event LIKE 'directive.%' "
-                                         "ORDER BY seq DESC LIMIT 1", (d["device_code"],))
+            row = await self.db.latest_event(d["device_code"], prefix="directive.", cols="event, payload, created_at")
             if row:
                 pl = json.loads(row["payload"] or "{}")
                 current[d["device_code"]] = {"directive": pl.get("directive"), "configuration": pl.get("configuration"),

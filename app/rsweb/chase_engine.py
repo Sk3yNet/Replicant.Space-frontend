@@ -940,8 +940,7 @@ class ChaseMixin:
         import json as _json
         codes = sorted({d.get("controller_device_code") for d in k.get("ferried") or [] if d.get("controller_device_code")})
         for code in codes:
-            row = await self.db.fetchone("SELECT payload FROM events WHERE +event='ami.transport.digest' AND device_code=? "
-                                         "ORDER BY seq DESC LIMIT 1", (code,))
+            row = await self.db.latest_event(code, ("ami.transport.digest",), cols="payload")
             try:
                 p = _json.loads(row["payload"] or "{}") if row else {}
             except ValueError:
