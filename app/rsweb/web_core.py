@@ -1291,9 +1291,9 @@ async def system_view_model(request: Request, star: str, scan: dict, st: dict, s
 async def mining_sites(db, star: str) -> dict[str, str]:
     """{device code: the site its last mining.started / retargeted / relocated event names} in a system."""
     out: dict[str, str] = {}
-    for r in await db.fetchall("SELECT device_code, event, payload FROM events WHERE event IN ('mining.started', "
-                               "'mining.retargeted', 'mining.relocated') AND (star = ? OR location LIKE ?) ORDER BY seq",
-                               (star, f"{star}-%")):
+    for r in await db.fetchall("SELECT device_code, event, payload FROM events WHERE +event IN ('mining.started', "
+                               "'mining.retargeted', 'mining.relocated') AND (star = ? OR (location >= ? AND location < ?)) ORDER BY seq",
+                               (star, f"{star}-", f"{star}.")):
         try:
             p = json.loads(r["payload"] or "{}") or {}
         except ValueError:

@@ -903,3 +903,23 @@ def test_rock_full_marks_are_read_as_floats_and_old_ones_dropped(client):  # noq
         "OLD-OBJ-1": (now - timedelta(seconds=FULL_HOLD_S + 60)).isoformat(), "NEW-OBJ-2": now.isoformat()})
     assert client.portal.call(e.rock_chase_pass) == ["Chaser: → SOL-OBJ-1 to mine rares"]
     assert set(client.portal.call(db.kv_get, "rock_full")) == {"NEW-OBJ-2"}
+
+
+def test_rock_leaver_skips_the_load_inside_the_impact_hour(client):  # noqa: F811
+    """Live 2026-12-25: three Chaser_4 freighters whose load-first "off the rock" jobs hadn't started were destroyed with
+    XANDUNYR-OBJ-115. Inside the hour the freighter only flies."""
+    fr = {"device_code": "FR1", "device_type": "cargo_freighter", "location": "SOL-OBJ-1", "status": "idle",
+          "tags": ["fleet:rc"], "features": ["transport", "cruise"], "cargo_capacity": 500, "cargo_used": 0,
+          "available_commands": ["travel", "collect_resources"]}
+    db, e = _setup(client, [rig("RIG1", "SOL-3-L4"), fr], {"SOL-OBJ-1": rock(minutes=40, pct={"rares": 0})},
+                   {"launch_at": "SOL-3"})
+    inv = client.portal.call(db.kv_get, "inventory") or []
+    client.portal.call(db.kv_set, "inventory", inv + [{"location": "SOL-OBJ-1", "items": {"rares": 40}}])
+    f = client.portal.call(e.fleets)
+    f[0]["chase_run"] = {"phase": "idle", "drops": {"SOL-OBJ-1": "SOL-3-L4"}, "searched": {"SOL": iso(0)}}
+    client.portal.call(e.save_fleets, f)
+    client.portal.call(e.rock_chase_pass)
+    job = next(j for j in client.portal.call(e.jobs) if "FR1 off SOL-OBJ-1" in j["title"])
+    bodies = [st.get("body") or {} for st in job["steps"]]
+    assert bodies[0] == {"command": "travel", "destination": "SOL-3-L4"}
+    assert not any(b.get("command") in ("collect_resources", "deposit_resources") for b in bodies)
