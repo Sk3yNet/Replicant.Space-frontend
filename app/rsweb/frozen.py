@@ -99,3 +99,24 @@ def has_frozen(v: Any) -> bool:
 def plain(v: Any) -> Any:
     """`v` itself when nothing in it is a view, else a plain copy (for writers that marshal what they store)."""
     return thaw(v) if has_frozen(v) else v
+
+
+# Indexes derived from a view (a game engine's lookup tables over one world state): built once per view and shared,
+# because a view never changes. Keyed by the view's id with the view itself held, so the id can't be reused while the
+# entry lives; each name keeps its last DERIVED_KEEP views (the device list changes every few seconds).
+_derived: dict[str, list[tuple[Any, Any]]] = {}
+DERIVED_KEEP = 2
+
+
+def derived(view: Any, name: str, fn) -> Any:
+    """fn(view), remembered while `view` is a read-only view; for a plain (changeable) value, fn(view) every time."""
+    if not isinstance(view, (FrozenDict, FrozenList)):
+        return fn(view)
+    rows = _derived.setdefault(name, [])
+    for v, out in rows:
+        if v is view:
+            return out
+    out = fn(view)
+    rows.insert(0, (view, out))
+    del rows[DERIVED_KEEP:]
+    return out

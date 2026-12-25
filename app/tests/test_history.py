@@ -353,3 +353,21 @@ def test_a_stage_caught_changing_the_view_runs_on_copies_after(monkeypatch):
     assert logged and "demo changed the shared device list" in logged[0]
     from rsweb import frozen
     frozen.RAISED.clear()
+
+
+def test_derived_index_is_kept_per_view_and_rebuilt_for_plain_lists():
+    from rsweb import frozen, logistics
+    calls = []
+
+    def build(v):
+        calls.append(1)
+        return len(v)
+    view = frozen.freeze([{"device_code": "A"}])
+    assert frozen.derived(view, "t", build) == 1 and frozen.derived(view, "t", build) == 1 and len(calls) == 1
+    plain = [{"device_code": "A"}]
+    frozen.derived(plain, "t", build)
+    frozen.derived(plain, "t", build)
+    assert len(calls) == 3
+    devs = frozen.freeze([{"device_code": "C1"}, {"device_code": "M1", "device_type": "replicant_matrix",
+                                                  "stowed_in_device_code": "C1"}, {"device_code": "C2"}])
+    assert logistics.holds_replicant(devs[0], devs) and not logistics.holds_replicant(devs[2], devs)

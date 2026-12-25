@@ -1968,8 +1968,18 @@ def holds_replicant(d: dict, devices: list[dict]) -> bool:
             or {"matrix", "cradle"} & set(d.get("features") or []):
         return True
     code = d.get("device_code")
-    return any("matrix" in (x.get("device_type") or "") for x in devices
-               if code and code in (x.get("stowed_in_device_code"), x.get("attached_to_device_code")))
+    return bool(code) and code in matrix_holders(devices)
+
+
+def _matrix_holders(devices: list[dict]) -> frozenset:
+    return frozenset(c for x in devices if "matrix" in (x.get("device_type") or "")
+                     for c in (x.get("stowed_in_device_code"), x.get("attached_to_device_code")) if c)
+
+
+def matrix_holders(devices: list[dict]) -> frozenset:
+    """Codes of the devices a matrix rides in or on (one look over the list, kept per shared device view)."""
+    from .frozen import derived
+    return derived(devices, "matrix_holders", _matrix_holders)
 
 
 def stray_aboard(carrier: dict, devices: list[dict], own: set[str], busy: set[str]) -> list[dict]:

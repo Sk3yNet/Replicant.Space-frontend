@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.2.1"
+VERSION = "2.2.2"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.2.2", "2026-12-25", "The asteroid poller reads the game first and takes the engine lock only to apply what it read: live it held the lock 171 s while it read one location per tracked object, so no event, job or pass could run. Engine rules that ask whether a device carries a replicant's matrix look it up in an index built once per device list instead of scanning all 3,650 devices for each device asked about (the rock chase spent most of its own time there)."),
     ("2.2.1", "2026-12-25", "Diagnostics: each engine stage now reports how its time splits between database reads, game requests and waiting for the game's request budget, so a slow stage shows whether the game or the app held it (live, a rock chase took 266 s with only 14 s of its own work). The sampling profiler also stops counting the idle event loop as busy (it waits in C under uvloop)."),
     ("2.2.0", "2026-12-25", "Engine redesign, step 3 begins: the engine reads one shared, read-only device list instead of decoding a fresh copy of all 3,650 devices (about 30 ms each) every time a rule asks for it, which was well over a hundred times a pass. The shared list is decoded once per change and refuses edits, so no rule can change it by accident; the few passes that note a command's effect on their own list as they go (pinning spares, stock tags) work on a copy. If a pass is ever caught changing the shared list, it is logged once and that pass uses copies from then on, so automation carries on."),
     ("2.1.0", "2026-12-25", "Engine redesign, step 2 of 4: jobs get a fast lane. The engine lock is now taken stage by stage instead of for the whole pass, so incoming game events (an arrival, a finished stow), page actions and jobs get their turn between stages instead of waiting out a pass that averaged 110 s. A job loop also advances due jobs every 10 seconds (rate-limit retries, timed-out steps), so a job no longer waits for the next pass to take its next step: three freighters were lost to a rock on 2026-12-25 before their first step ran. Also: a system's mining and salvage history is read through the indexes that hold both the place and the kind, so the planner's look at every scanned system no longer reads each system's thousands of scans (after the 2.0.0 restart that held the first pass over 10 minutes). Next: one live world in memory."),

@@ -1814,18 +1814,44 @@ class OpsRules:
                                              if _ts(i.get("at")) and (_now() - _ts(i["at"])).total_seconds() < 3 * 3600)
         return out
 
-    async def sync_objects(self, manual: bool = False, only: str | None = None) -> dict:
-        """Read every active incoming object, alert on changes, and (rule on) act."""
+    async def object_reads(self, only: str | None = None) -> dict:
+        """The game's answers sync_objects needs, read without the engine lock (2.2.2: the poller held the lock
+        171 s live 2026-12-25 while it read one location per tracked object): {"/locations/X": body or ApiError}."""
+        from .api import ApiError
+        objs = await self.defence_objects()
+        paths = [f"/locations/{des.split('-')[0]}" for des, o in objs.items()
+                 if o.get("unresolved") and not o.get("closed") and not (only and des != only)]
+        paths += [f"/locations/{des}" for des, o in objs.items() if not o.get("closed") and not (only and des != only)]
+        out: dict = {}
+        for path in dict.fromkeys(paths):
+            try:
+                out[path] = await self.api.request("GET", path, background=True) or {}
+            except ApiError as e:
+                out[path] = e
+        return out
+
+    async def sync_objects(self, manual: bool = False, only: str | None = None, reads: dict | None = None) -> dict:
+        """Read every active incoming object, alert on changes, and (rule on) act. `reads`: answers already fetched
+        (object_reads); a path missing from it is read now."""
         from . import defence as dfn
         from .api import ApiError
         from .shapes import normalize_blueprints
+        reads = reads or {}
+
+        async def get(path: str) -> dict:
+            got = reads.get(path)
+            if got is None:
+                return await self.api.request("GET", path, background=True) or {}
+            if isinstance(got, ApiError):
+                raise got
+            return got
         objs = await self.defence_objects()
         read = 0
         for des, o in list(objs.items()):   # a warning not matched to an object yet: the system's scan names it
             if o.get("unresolved") and not o.get("closed") and not (only and des != only):
                 star = des.split("-")[0]
                 try:
-                    found = dfn.objects_in_scan(await self.api.request("GET", f"/locations/{star}", background=True) or {}, star)
+                    found = dfn.objects_in_scan(await get(f"/locations/{star}"), star)
                 except ApiError:
                     continue
                 if found:
@@ -1839,7 +1865,7 @@ class OpsRules:
                 continue
             eta = _ts(o.get("impact_eta"))
             try:
-                body = await self.api.request("GET", f"/locations/{des}", background=True) or {}
+                body = await get(f"/locations/{des}")
             except ApiError as e:
                 if e.status == 404:
                     o["closed"] = "gone"
@@ -1907,13 +1933,15 @@ class OpsRules:
         return {"read": read, "lines": lines}
 
     async def poll_objects(self) -> dict:
+        reads = await self.object_reads()   # the game first, without holding the engine
         async with self.lock:
-            return await self.sync_objects()
+            return await self.sync_objects(reads=reads)
 
     async def _locked_sync_objects(self) -> None:
         try:
+            reads = await self.object_reads()
             async with self.lock:
-                await self.sync_objects()
+                await self.sync_objects(reads=reads)
         except Exception:  # noqa: BLE001
             log.exception("asteroid sync failed")
 
