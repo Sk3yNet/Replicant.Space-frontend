@@ -496,7 +496,10 @@ class DB:
                     self.gen["kept"] += 1
             if self.role == "core" and s["id"] - s.get("pruned", 0) > CHANGES_KEEP:   # the page process reads within seconds
                 s["pruned"] = s["id"]
-                await self.execute("DELETE FROM kv_changes WHERE id < ?", (s["id"] - CHANGES_KEEP,))
+                # straight on the connection: execute() would count it as deleted kept rows (" KV" in the statement)
+                # and start every memo over the kept events (2.3.0-2.3.4: the AMI fold reread every ami.* event)
+                await self.conn.execute("DELETE FROM kv_changes WHERE id < ?", (s["id"] - CHANGES_KEEP,))
+                await self.conn.commit()
             if self.role == "web":
                 new = await self.fetchall("SELECT seq, event, star, location FROM events WHERE seq > ? ORDER BY seq LIMIT 5001",
                                           (s["seq"],))

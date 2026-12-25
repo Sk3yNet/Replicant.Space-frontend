@@ -58,3 +58,22 @@ def test_core_prunes_old_change_rows(tmp_path, monkeypatch):
         finally:
             await core.close()
     asyncio.run(run())
+
+
+def test_pruning_the_change_log_keeps_the_kept_memos(tmp_path, monkeypatch):
+    async def run():
+        core, _web = _pair(tmp_path, monkeypatch)
+        monkeypatch.setattr(dbm, "CHANGES_KEEP", 5)
+        await core.open()
+        try:
+            for i in range(30):
+                await core.kv_set(f"k{i}", i)
+            kept, every = core.gen["kept"], core.gen["all"]
+            core._sync["id"] = 30
+            core._sync["at"] = 0.0
+            await core.sync_others(True)
+            assert (await core.fetchone("SELECT COUNT(*) AS n FROM kv_changes"))["n"] < 10
+            assert (core.gen["kept"], core.gen["all"]) == (kept, every)
+        finally:
+            await core.close()
+    asyncio.run(run())
