@@ -1169,7 +1169,7 @@ def richest_belt(star: str, scan: dict | None) -> str | None:
     """The system's richest belt, or None when it has none (KELMONENT, seen live 2026-10-06: the code we used to make up,
     KELMONENT-1-BELT-1, was refused with "Invalid destination format")."""
     belts = belts_in(scan)
-    score = {"rich": 4, "high": 3, "moderate": 2, "low": 1, "scarce": 0}
+    score = {"rich": 4, "abundant": 3.5, "high": 3, "moderate": 2, "low": 1, "scarce": 0}
     if not belts:
         return None
     best = max(belts, key=lambda b: sum(score.get(v, 0) for v in (b.get("resources") or {}).values()))
@@ -1821,6 +1821,44 @@ def migrate(cfg: dict, fleets: list[dict], pos: dict[str, dict] | None = None) -
     cfg.pop("systems", None)
     cfg.pop("roles", None)
     cfg["fleets_migrated"] = True
+    return cfg, fleets, True
+
+
+MINING_PLAN_FLAG = "mining_plan_2026_12_26"
+TRIAL_FLEET, TRIAL_RIGS = "miner-8", 3
+
+
+def mining_plan(cfg: dict, fleets: list[dict], now: str = "") -> tuple[dict, list[dict], bool]:
+    """One-time change Joe approved 2026-12-26 ("apply all your recommendations"). Belts are search-bound: 5 searches
+    of about 2 h 15 min find ~2,900, which 8 rigs mine in about 20 min, so rigs sat idle 85-90 % of the time.
+    - The Mining template gets a mobile fleet (36 seats): a whole fleet moves in one trip instead of piecemeal through
+      logistics (Miner_3's rigs waited 1-4.5 h each). A surge carrier's 9 seats don't hold even a 3-rig fleet (13).
+    - Miner_8 leaves the template for a 24 h trial with 3 rigs (and the mobile fleet); compare its site.depleted
+      count (33 on 12-25/26) before cutting the template. Its other rigs go back as spares.
+    Returns (cfg, fleets, changed)."""
+    cfg, fleets = dict(cfg or {}), [dict(f) for f in fleets or []]
+    if cfg.get(MINING_PLAN_FLAG):
+        return cfg, fleets, False
+    phases = [dict(p) for p in cfg.get("phases") or []]
+    for p in phases:
+        if p.get("id") == "printing-hub":
+            wants = dict(p.get("wants") or {})
+            if not int(str(wants.get("mobile_fleet") or 0).strip() or 0):
+                wants["mobile_fleet"] = 1
+            p["wants"] = wants
+    cfg["phases"] = phases
+    tpl = next((p for p in phases if p.get("id") == "printing-hub"), None)
+    for f in fleets:
+        if f.get("id") == TRIAL_FLEET and f.get("template") == "printing-hub" and tpl:
+            wants = dict(tpl.get("wants") or {})
+            wants["mining_rig"] = TRIAL_RIGS
+            f["wants"] = template_wants({"wants": wants})
+            f["zero"] = sorted(t for t, n in wants.items() if t and str(n).strip() == "0")
+            f["stock"] = dict(tpl.get("stock") or {})
+            f["pick_matrix"] = bool(tpl.get("pick_matrix"))
+            f["template"] = None
+            f["trial"] = {"started": now, "rigs": TRIAL_RIGS, "from_template": "printing-hub", "sites_per_day_before": 33}
+    cfg[MINING_PLAN_FLAG] = True
     return cfg, fleets, True
 
 

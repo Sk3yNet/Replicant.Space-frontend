@@ -17,10 +17,10 @@ import json
 import math
 from typing import Any
 
-from .targets import LEVELS
+from .targets import GOOD_LEVELS, LEVELS
 
 DENSITY = {"dense": 1.0, "moderate": 0.85, "sparse": 0.65}   # guesses: the game doesn't say how long the gaps are
-YIELD = {"scarce": 1, "low": 2, "moderate": 4, "high": 7, "rich": 10}   # per mining tick, relative ("up to 10×")
+YIELD = {"scarce": 1, "low": 2, "moderate": 4, "high": 7, "abundant": 8.5, "rich": 10}   # per mining tick, relative ("up to 10×")
 RARITY = {"structural": 1.0, "silicates": 1.2, "carbon": 1.2, "conductive": 1.5, "volatiles": 2.5, "rares": 3.0}
 VERDICT = {"ok": 15, "watch": 8, "consider moving": 3}   # anything else (learning, untracked…) is unknown: 8
 # how much more a wanted resource weighs at full want (owner 2026-10-22: fleets should go where the materials the
@@ -75,14 +75,14 @@ def score(star: str, scan: dict | None, res: dict | None, viability: list[dict],
             rich, best_belt = val, b
     parts = {"richness": round(40 * rich, 1)}
     if best_belt:
-        top = sorted(((r, l) for r, l in (best_belt.get("resources") or {}).items() if l in ("rich", "high")),
+        top = sorted(((r, l) for r, l in (best_belt.get("resources") or {}).items() if l in GOOD_LEVELS),
                      key=lambda x: -LEVELS.index(x[1]))
         out["best"] = [r for r, _ in top]
         if top:
             out["reasons"].append(", ".join(f"{l} {r}" for r, l in top[:3]))
         if best_belt.get("density"):
             out["reasons"].append(f"{best_belt['density']} belt")
-        if (best_belt.get("resources") or {}).get("rares") in ("high", "rich"):
+        if (best_belt.get("resources") or {}).get("rares") in GOOD_LEVELS:
             out["reasons"].append("good rares")
         hit = [r for r, _ in top if wanted.get(r, 0) > 0.3]
         if hit:

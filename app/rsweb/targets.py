@@ -21,7 +21,10 @@ from .db import now_iso
 from .commands import moon_numbers
 from .shapes import as_amounts
 
-LEVELS = ["scarce", "low", "moderate", "high", "rich"]
+# "abundant" is a game rating too (NIONOOO rares and volatiles, live 2026-12-26); it was missing here, so those
+# resources scored nothing. Its place between high and rich is unverified live.
+LEVELS = ["scarce", "low", "moderate", "high", "abundant", "rich"]
+GOOD_LEVELS = ("high", "abundant", "rich")
 CATEGORY_ORDER = ["belt", "site", "salvage", "stockpile", "planet", "moon", "lagrange", "object", "outer", "asteroid", "star",
                   "other"]
 CATEGORY_LABEL = {"belt": "Asteroid belts", "site": "Resource sites", "salvage": "Salvage", "stockpile": "Stockpiles",
@@ -59,7 +62,7 @@ def _res_note(resources: Any) -> str:
         return ""
     ranked = sorted(((r, lvl) for r, lvl in resources.items() if isinstance(lvl, str)),
                     key=lambda x: -(LEVELS.index(x[1]) if x[1] in LEVELS else -1))
-    good = [f"{r} {lvl}" for r, lvl in ranked if lvl in ("high", "rich")]
+    good = [f"{r} {lvl}" for r, lvl in ranked if lvl in GOOD_LEVELS]
     return ", ".join(good[:3]) or ", ".join(f"{r} {lvl}" for r, lvl in ranked[:2])
 
 
