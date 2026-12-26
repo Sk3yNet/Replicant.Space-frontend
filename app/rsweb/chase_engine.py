@@ -375,7 +375,8 @@ class ChaseMixin:
     async def _chase_refill(self, f: dict, run: dict, ctx: dict, k: dict) -> list[str]:
         """Types the fleet is short of (a vector charge used up by a launch, a lost freighter) come from the nearest
         spares by logistics, as for a terraformer at work (tf_engine._tf_fetch): delivered to where the fleet's carrier
-        waits in its home system, and they join on arrival. The loadout pass never fills a chaser (it isn't stationed)."""
+        waits in its home system, and they join on arrival; what no spare covers is printed nearby (_tf_print). The loadout
+        pass never fills a chaser (it isn't stationed)."""
         from . import fleets as fl
         from . import rockchase as rc
         fetch = run.setdefault("fetch", {})
@@ -395,6 +396,13 @@ class ChaseMixin:
             return []
         steps: list[dict] = []
         out = await self._tf_fetch(f, spot, run, ctx, ms, fetch, steps)
+        # what no spare covers is printed for the fleet (Joe 2026-12-26: Chaser_4 waited for 3 cargo freighters with no
+        # spare anywhere); the prints carry the fleet tag, so _tf_fetch brings them once they're out
+        short = {t: n - sum(1 for v in fetch.values() if v["type"] == t) for t, n in fl.short_list(f, ctx["devices"]).items()}
+        # vector charges are used up by every launch and cost volatiles (the 12-17 drain): they stay spares-only
+        short = {t: n for t, n in short.items() if n > 0 and t != "vector_charge"}
+        if short:
+            out += await self._tf_print(f, spot, run, ctx, short, rule="rock_chaser")
         if fetch:
             run["fetch_at"] = spot
         else:

@@ -798,7 +798,8 @@ class TerraformerMixin:
                 out.append(f"extra {t} print off {fac}'s queue")
         return out
 
-    async def _tf_print(self, f: dict, planet: str, run: dict, ctx: dict, short: dict[str, int]) -> list[str]:
+    async def _tf_print(self, f: dict, planet: str, run: dict, ctx: dict, short: dict[str, int],
+                        rule: str = "terraformer") -> list[str]:
         """What no spare covers is printed for the fleet (Joe 2026-11-17: a terraformer works one world for a long time
         and gets new devices there, like a stationed fleet at home). Prints go on the autofactories nearest the planet
         (within the supply range) tagged with the fleet, so each one is a member in another system once printed and
@@ -851,7 +852,7 @@ class TerraformerMixin:
         if not steps:
             return []
         codes = sorted({s["path"].rsplit("/", 1)[-1] for s in steps})
-        await self.create_job("terraformer", f"{f['name']}: print {fl.summarize(need)} for {planet}", codes[0], steps,
+        await self.create_job(rule, f"{f['name']}: print {fl.summarize(need)} for {planet}", codes[0], steps,
                               {"devices": codes, "fleet": f["id"], "print": need})
         for t in need:
             printed[t] = now_iso()

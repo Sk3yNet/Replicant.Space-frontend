@@ -876,6 +876,12 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         # the loadout pass plans to send these home and waits for a carrier: not "nothing is bringing it home"
         lines = (await self.db.kv_get("loadouts_last", {}) or {}).get("lines") or []
         queued = {ln.split(" ", 1)[0] for ln in lines if "is away from its fleet's home" in ln}
+        # a fleet move's batches are logistics device requests waiting for a carrier (Joe 2026-12-26: Miner_3's 8 rigs
+        # were said to have "nothing bringing them home" while their MEKBEDA → DINGULAY batch waited for one)
+        from .logistics import KV_STATE as _LG_STATE
+        for r in (await self.db.kv_get(_LG_STATE, {}) or {}).get("requests") or []:
+            if r.get("kind") == "devices":
+                queued |= set(r.get("devices") or [])
         why = fl.stuck_reasons(lines)
         for s in cur:
             s["queued"] = s["code"] in queued

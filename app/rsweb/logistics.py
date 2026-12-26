@@ -293,6 +293,25 @@ def _short(price: dict, have: dict) -> dict[str, float]:
     return {r: n - have.get(r, 0.0) for r, n in as_amounts(price).items() if n - have.get(r, 0.0) >= 1}
 
 
+def _paced(cost: dict, have: dict, prints: int, factories: int, avail: dict | None = None) -> dict[str, float]:
+    """What a factory spot's print queue still needs, paced by the input the account can't cover (Joe 2026-12-26: 30
+    carriers hauled structural and silicates for 79 NIO harmonic emitters while 276k conductive, more than the account
+    held, kept them from printing for days, and every other request waited). `avail`: what the account's other piles can
+    spare. When some resource can't pay for the whole queue, that one is needed in full and every other one only as far
+    ahead of it (at the spot or on its way) as one print per factory, at least a tenth of the queue."""
+    cost = as_amounts(cost)
+    full = _short(cost, have)
+    if not avail or prints <= max(1, factories) or len(cost) < 2:
+        return full
+    cost = {r: n for r, n in cost.items() if n > 0}
+    afford = {r: (have.get(r, 0.0) + avail.get(r, 0.0)) / n for r, n in cost.items()}
+    low = min(afford, key=lambda r: (afford[r], r))
+    if afford[low] >= 1:
+        return full
+    ahead = min(1.0, have.get(low, 0.0) / cost[low] + max(0.1, max(1, factories) / prints))
+    return _short({r: (n if r == low else n * ahead) for r, n in cost.items()}, have)
+
+
 def _add(a: dict, b: dict, sign: float = 1.0) -> dict:
     out = dict(a)
     for r, q in (b or {}).items():
@@ -523,8 +542,12 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
                         tot[x] = tot.get(x, 0.0) + q
             hub_cache[star] = tot
         return hub_cache[star]
+    account: dict[str, float] = {}   # what every pile can spare, for pacing print queues (_paced)
+    for l, sp in spare.items():
+        for x, q in sp.items():
+            account[x] = account.get(x, 0.0) + q
     for loc, e in sorted(costs.items()):
-        need = _short(e["cost"], have(loc))
+        need = _paced(e["cost"], have(loc), sum(e["types"].values()), len(e["factories"]), account)
         types = ", ".join(f"{n}× {t.replace('_', ' ')}" for t, n in sorted(e["types"].items()))
         for_stock = e.get("stock_only", False)
         out.append({"id": f"print:{loc}", "kind": "print", "to": loc, "need": need, "price": e["cost"],
