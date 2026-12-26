@@ -50,3 +50,23 @@ def test_a_member_in_a_planned_fleet_move_is_waiting_not_forgotten(client):  # n
     client.portal.call(e.stray_pass)
     st = client.portal.call(db.kv_get, "fleet_strays", {})
     assert st["MD3"]["queued"] is True
+
+
+def test_a_carrier_on_a_paced_print_run_tops_up_with_what_the_queue_needs_later():
+    # Joe 2026-12-26: rather than strictly the scarce material, carriers round up with other wanted ones when convenient
+    from test_logistics import FLEETS, POS, SURGE, dev
+    bps = {"mining_drone": {"device_type": "mining_drone", "resources": {"carbon": 40, "rares": 10}}}
+    devs = [dev("F1", "cargo_freighter", "A-1", cargo_capacity=1000, **SURGE),
+            dev("AF", "autofactory", "B-2", tags=[], status="waiting_for_resources",
+                print_queue=[{"device_type": "mining_drone", "quantity": 10}], printing={"device_type": "mining_drone"})]
+    p = lg.plan(fleets=FLEETS, devices=devs, bps=bps, inventory={"A-1": {"carbon": 10000, "rares": 50}}, pos=POS,
+                commandable={"A", "B"}, hosts={}, busy=set(), reach=100, contracts=[], trades=[], incoming={},
+                replicants={}, drop=lambda s: f"{s}-1")
+    req = next(r for r in p["requests"] if r["id"] == "print:B-2")
+    assert req["need"]["rares"] == 110 and req["need"]["carbon"] == 44   # 11 prints (the waiting one too): carbon a tenth
+    run = next(r for r in p["runs"] if r["req"] == "print:B-2")
+    carry = {}
+    for c in run["cargos"]:
+        for x, q in c["carry"].items():
+            carry[x] = carry.get(x, 0) + q
+    assert carry == {"rares": 50, "carbon": 440}   # all the rares there are, and the rest of the queue's carbon

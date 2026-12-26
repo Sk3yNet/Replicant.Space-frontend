@@ -561,11 +561,15 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
             account[x] = account.get(x, 0.0) + q
     for loc, e in sorted(costs.items()):
         need = _paced(e["cost"], have(loc), sum(e["types"].values()), len(e["factories"]), account)
+        # held back by the pacing: carriers going anyway top up with it at their stops (Joe 2026-12-26)
+        topup = {x: q - need.get(x, 0.0) for x, q in _short(e["cost"], have(loc)).items() if q - need.get(x, 0.0) >= 1}
         types = ", ".join(f"{n}× {t.replace('_', ' ')}" for t, n in sorted(e["types"].items()))
         for_stock = e.get("stock_only", False)
         out.append({"id": f"print:{loc}", "kind": "print", "to": loc, "need": need, "price": e["cost"],
                     "tier": 4 if for_stock else 1, "waiting": e["waiting"], "job": e.get("job", False),
                     "label": f"prints at {loc}: {types}" + (" (keep in stock)" if for_stock else "")})
+        if topup:
+            out[-1]["topup"] = topup
     for c in contracts:
         out.append({"id": f"contract:{c['designation']}", "kind": "contract", "to": c["location"], "price": c["price"],
                     "need": _short(c["price"], have(c["location"])), "label": f"contract {c.get('title') or c['designation']}",
@@ -1349,6 +1353,20 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                                 carry[x] = carry.get(x, 0) + q
                                 taken[x] = taken.get(x, 0) + q
                     r["_rest"] = {x: q for x, q in rest_.items() if q >= 1}
+                topup_ = r.get("topup")
+                if topup_ and carry and cap >= 1:   # a paced print queue (_paced): room left takes what it will need later
+                    for g_ in legs:
+                        l = g_["pile"]
+                        for x in sorted(topup_, key=lambda x: -topup_[x]):
+                            q = math.floor(min(topup_[x], spare[l].get(x, 0.0), cap))
+                            if q >= 1:
+                                g_["take"][x] = g_["take"].get(x, 0) + q
+                                cap -= q
+                                spare[l][x] -= q
+                                topup_[x] -= q
+                                carry[x] = carry.get(x, 0) + q
+                                taken[x] = taken.get(x, 0) + q
+                    r["topup"] = {x: q for x, q in topup_.items() if q >= 1}
                 if not carry:
                     break
                 used.add(code)
@@ -1867,7 +1885,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     # the way back (owner 2026-10-28: "a lower priority run would be better than a wasted trip"): a delivery's ships
     # would fly home empty, so they load a stray pile near the drop-off and bring it to the nearest printing hub
     backhaul(runs, spare, gather, reqs, pool, commandable, pos, bpl)
-    fill_holds(runs, spare)
+    fill_holds(runs, spare, {r["id"]: r["topup"] for r in reqs if "topup" in r})
     # the rest of the idle logistics devices gather at the nearest printing hub (a fleet that takes materials in, inside
     # the network; owner's request 2026-10-17): those that can surge fly there, the others are towed by a free carrier
     hubs = sorted(s for s in gather if s in commandable and gather[s])
@@ -1908,16 +1926,20 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                       for d in pool], "lanes": worked}
 
 
-def fill_holds(runs: list[dict], spare: dict[str, dict[str, float]]) -> None:
+def fill_holds(runs: list[dict], spare: dict[str, dict[str, float]], caps: dict[str, dict] | None = None) -> None:
     """A print delivery from another system leaves with full holds (owner 2026-11-11; live 2026-11-10: five freighters
     flew SOLARES → FALQUORYX within 90 minutes with 120, 137, 240, 360 and 500 conductive, each pass sending only
     what the queue had grown by): each ship loads more of the resources it was sent for at the stockpiles it visits
     anyway, shared out like its load. Only from `spare` after every request of this pass has taken its part: what a
     home system keeps for its own prints, what another request asked for and what ships already under way are going
-    to load is never touched. The extra counts in the run's `carry`, so it is known to be on its way."""
+    to load is never touched. The extra counts in the run's `carry`, so it is known to be on its way. `caps`: a paced print
+    queue's (_paced) still unclaimed rest per request id: its ships fill up only that far, so a queue the account can't
+    pay for doesn't pile up the plentiful inputs (live 2026-12-26 NIO)."""
+    caps = caps or {}
     for run in runs:
         if run.get("kind") != "print" or run.get("ami"):
             continue
+        cap_ = caps.get(run.get("req"))
         dstar = star_of(run.get("to"))
         for c in run.get("cargos") or []:
             legs = [g for g in c.get("legs") or [] if star_of(g["pile"]) != dstar]
@@ -1931,8 +1953,12 @@ def fill_holds(runs: list[dict], spare: dict[str, dict[str, float]]) -> None:
                         if left < 1 or not total:
                             break
                         cap = math.floor(left * q0 / total) if share else left
+                        if cap_ is not None:
+                            cap = min(cap, cap_.get(x, 0.0))
                         q = math.floor(min(cap, spare.get(g["pile"], {}).get(x, 0.0)))
                         if q >= 1:
+                            if cap_ is not None:
+                                cap_[x] = cap_.get(x, 0.0) - q
                             spare[g["pile"]][x] -= q
                             g["take"][x] += q
                             g["extra"] = g.get("extra", 0) + q
