@@ -102,3 +102,20 @@ def test_a_small_shuttle_doesnt_keep_a_big_freighter_off_a_big_pile():
     devs[0]["cargo_capacity"] = 500   # a shuttle as big as FA: FA stays put
     p = lg.plan(**args)
     assert not [r for r in p["runs"] if r["req"] == "print:Y-2"]
+
+
+def test_a_pile_an_ami_ferry_collects_is_not_a_source():
+    """Live 2026-12-25/26: Miner_9's ferry hauled NIONOOO-BELT-1 to NIO-3-L4 while logistics runs for the NIO prints flew
+    to that belt and found it empty ("Insufficient conductive at location ... have 0")."""
+    ferry = dev("FC", "ami_transport_controller", "B-6-L4", status="coordinating", ami_directive_status="active",
+                ami_directive={"name": "ferry", "config": {"collect": "B-1", "deliver": "Z-2"}},
+                controlled_devices=[{"device_code": "CF", "device_type": "cargo_freighter"}])
+    devs = [dev("H1", "transport_hauler", "B-1", **HAUL), dev("PL", "surge_plate", "A-1", attach_capacity=2, **SURGE),
+            _factory("Z-2", 1), ferry]
+    args = dict(fleets=FLEETS, bps=BPS, inventory={"B-1": {"carbon": 300}}, pos=POS, commandable={"A", "B", "Z"},
+                hosts={}, busy=set(), reach=100, contracts=[], trades=[], incoming={}, replicants={}, drop=lambda s: f"{s}-1")
+    p = lg.plan(devices=devs, **args)
+    assert not [g for r in p["runs"] for c in r.get("cargos") or [] for g in c["legs"] if g["pile"] == "B-1"]
+    idle = dict(ferry, ami_directive_status="paused")   # a paused ferry moves nothing: the pile is spare again
+    p = lg.plan(devices=devs[:-1] + [idle], **args)
+    assert [g for r in p["runs"] for c in r.get("cargos") or [] for g in c["legs"] if g["pile"] == "B-1"]

@@ -923,3 +923,29 @@ def test_rock_leaver_skips_the_load_inside_the_impact_hour(client):  # noqa: F81
     bodies = [st.get("body") or {} for st in job["steps"]]
     assert bodies[0] == {"command": "travel", "destination": "SOL-3-L4"}
     assert not any(b.get("command") in ("collect_resources", "deposit_resources") for b in bodies)
+
+
+def test_an_expired_rock_is_unmarked_after_the_refusal(client):  # noqa: F811
+    """Live 2026-12-26: Chaser_1 sent RENGRELOR-KUIPER-604 every 90 s for half an hour, "Kuiper object has expired"."""
+    import json
+    charge = {"device_code": "VC1", "device_type": "vector_charge", "location": "SOL-KUIPER-001", "status": "idle",
+              "tags": ["fleet:rc"], "features": ["cruise"], "available_commands": ["detonate", "travel"]}
+    db, e = _setup(client, [rig("RIG1", "SOL-1"), charge], {}, {"auto_launch": True})
+    client.portal.call(db.execute, "INSERT OR REPLACE INTO systems(star, data, updated_at) VALUES(?,?,?)",
+                       ("SOL", json.dumps({"planets": [{"designation": "SOL-2"}]}), iso(0)))
+    f = client.portal.call(e.fleets)
+    rock = {"star": "SOL", "composition": "ice", "mass_class": "medium", "found_at": iso(0)}
+    f[0]["chase_run"] = {"searched": {"SOL": iso(0)}, "read": {"SOL": iso(0)},
+                         "marked": {"SOL-KUIPER-001": dict(rock), "SOL-KUIPER-002": dict(rock)}}
+    client.portal.call(e.save_fleets, f)
+    sent = []
+
+    async def refuse(method, path, body=None, *a, **k):
+        sent.append(body)
+        return False, None, "Kuiper object has expired"
+    e.send = refuse
+    out = client.portal.call(e.rock_chase_pass)
+    assert any("failed: Kuiper object has expired" in x for x in out), out
+    run = client.portal.call(e.fleets)[0]["chase_run"]
+    gone = sent[-1]["target"]
+    assert gone not in run["marked"] and len(run["marked"]) == 1   # the next pass picks the other rock

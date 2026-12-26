@@ -13,6 +13,9 @@ from .rockmining import FULL_HOLD_S
 log = logging.getLogger("rsweb.chase")
 NONOP_CAP = 20.0   # the game refuses a device's commands at this capacity or below ("non-operational (capacity 20%)")
 SKIP_HOURS = 6   # a rock whose trip failed or was too long isn't tried again for this long
+# the game's refusals of a launch whose target rock is gone ("Kuiper object has expired", live 2026-12-26); not a charge's
+# own "Device not found"
+GONE_RE = re.compile(r"\bobject has expired\b|\bexpired\b.*\bobject\b|\bobject (?:not found|does not exist)\b", re.I)
 
 
 def _ts(v: Any) -> float | None:
@@ -1277,7 +1280,12 @@ class ChaseMixin:
                         and re.search(rf"inhabit|destination|target|{re.escape(body)}", str(err or ""), re.I):
                     run.setdefault("refused", {})[body] = str(err or "?")[:200]   # the next pass aims at the next body
                 run.pop("launch", None)
+                if GONE_RE.search(str(err or "")):
+                    # live 2026-12-26: Chaser_1 sent RENGRELOR-KUIPER-604 every 90 s for half an hour, "Kuiper object has
+                    # expired", because the refused rock stayed marked and launch_choice picked it again
+                    (run.get("marked") or {}).pop(des, None)
                 run.setdefault("launch_log", []).append({"rock": des, "at": body, "error": err, "when": now_iso()})
+                run["launch_log"] = run["launch_log"][-10:]
                 return [f"launching {des} at {body} failed: {err}"]
             await rc.remember_launch(self.db, resp, f"fleet {f['name']}")
             await self._spent_charge(code)

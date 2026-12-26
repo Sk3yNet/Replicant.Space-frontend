@@ -356,6 +356,19 @@ def print_costs(devices: list[dict], bps: dict[str, dict]) -> dict[str, dict]:
     return {k: v for k, v in out.items() if v["cost"]}
 
 
+def ami_collected(devices: list[dict]) -> set[str]:
+    """Piles an AMI controller's active directive (ferry, delivery ...) collects from: its own work, not spare."""
+    out = set()
+    for d in devices:
+        dv = d.get("ami_directive")
+        if not isinstance(dv, dict) or str(d.get("ami_directive_status") or "") != "active":
+            continue
+        loc = (dv.get("config") or {}).get("collect")
+        if loc and d.get("controlled_devices") and loc != (dv.get("config") or {}).get("deliver"):
+            out.add(loc)
+    return out
+
+
 def take_from(inventory: dict[str, Any], pile: str, take: dict[str, float]) -> None:
     """Count `take` as gone from a stockpile (a trip already on its way to pick it up)."""
     have = dict(as_amounts(inventory.get(pile) or {}))
@@ -900,6 +913,11 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     from .rockchase import is_rock   # Joe 2026-11-21: never a pick-up at a rock (STAR-OBJ-n, -KUIPER-n, -OORT-n): it may
     sources = {u["source"] for u in upkeep or [] if u.get("source")}   # a station job's pile (a station is no rock)
     inventory = {l: i for l, i in inventory.items() if not is_rock(l) or l in sources}   # be gone before a carrier from afar arrives
+    # a pile an AMI controller's active directive collects is that controller's to move: a carrier sent there finds it
+    # gone (live 2026-12-25/26: Miner_9's ferry DCA72E67 hauled NIONOOO-BELT-1 to NIO-3-L4 while about 14 logistics runs
+    # for the NIO prints flew to that belt and stopped on "Insufficient conductive at location ... have 0")
+    ferried = ami_collected(devices)
+    inventory = {l: i for l, i in inventory.items() if l not in ferried or l in sources}
     from . import cargo as cg
     from .loadouts import _carrier_cap, can_surge
     gather = {f["home"]: drop(f["home"]) for f in fleets or [] if f.get("materials") == "self" and f.get("home")}
