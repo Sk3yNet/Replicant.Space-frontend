@@ -79,7 +79,7 @@ Galactic coords: `position: {x, y, z}` in **light-years offset from Sol (0,0,0)*
 
 ### Resources
 `carbon`, `conductive`, `rares`, `silicates`, `structural`, `volatiles`.
-Abundance strings: `scarce`, `low`, `moderate`, `high`, `rich`. Belt density: `sparse`, `moderate`, `dense`.
+Abundance strings: `scarce`, `low`, `moderate`, `high`, `rich` (docs). Live answers also give `abundant` (NIONOOO-BELT-1 and WOAMAOMOI-BELT-1 rares and volatiles, 2026-12-26), which the docs never mention; the app ranks it between high and rich (unverified live). Belt density: `sparse`, `moderate`, `dense`.
 
 ---
 

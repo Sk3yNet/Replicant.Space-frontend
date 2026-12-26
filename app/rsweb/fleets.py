@@ -1831,8 +1831,8 @@ TRIAL_FLEET, TRIAL_RIGS = "miner-8", 3
 def mining_plan(cfg: dict, fleets: list[dict], now: str = "") -> tuple[dict, list[dict], bool]:
     """One-time change Joe approved 2026-12-26 ("apply all your recommendations"). Belts are search-bound: 5 searches
     of about 2 h 15 min find ~2,900, which 8 rigs mine in about 20 min, so rigs sat idle 85-90 % of the time.
-    - The Mining template gets a mobile fleet (36 seats): a whole fleet moves in one trip instead of piecemeal through
-      logistics (Miner_3's rigs waited 1-4.5 h each). A surge carrier's 9 seats don't hold even a 3-rig fleet (13).
+    - (Withdrawn in 2.6.1, Joe 2026-12-26: a carrier of each fleet's own would sit idle between moves, which is why the
+      logistics fleet exists. The Mining template keeps no mobile fleet; see MOBILE_FLEET_UNDO.)
     - Miner_8 leaves the template for a 24 h trial with 3 rigs (and the mobile fleet); compare its site.depleted
       count (33 on 12-25/26) before cutting the template. Its other rigs go back as spares.
     Returns (cfg, fleets, changed)."""
@@ -1840,12 +1840,6 @@ def mining_plan(cfg: dict, fleets: list[dict], now: str = "") -> tuple[dict, lis
     if cfg.get(MINING_PLAN_FLAG):
         return cfg, fleets, False
     phases = [dict(p) for p in cfg.get("phases") or []]
-    for p in phases:
-        if p.get("id") == "printing-hub":
-            wants = dict(p.get("wants") or {})
-            if not int(str(wants.get("mobile_fleet") or 0).strip() or 0):
-                wants["mobile_fleet"] = 1
-            p["wants"] = wants
     cfg["phases"] = phases
     tpl = next((p for p in phases if p.get("id") == "printing-hub"), None)
     for f in fleets:
@@ -1859,6 +1853,28 @@ def mining_plan(cfg: dict, fleets: list[dict], now: str = "") -> tuple[dict, lis
             f["template"] = None
             f["trial"] = {"started": now, "rigs": TRIAL_RIGS, "from_template": "printing-hub", "sites_per_day_before": 33}
     cfg[MINING_PLAN_FLAG] = True
+    return cfg, fleets, True
+
+
+MOBILE_FLEET_UNDO = "mining_plan_2026_12_26_undo_mobile"
+
+
+def undo_mobile_fleet(cfg: dict, fleets: list[dict]) -> tuple[dict, list[dict], bool]:
+    """2.6.1: take back the mobile fleet 2.6.0 put in the Mining template and Miner_8's trial loadout (Joe: a fleet's own
+    carrier sits idle between moves; moves belong to the shared logistics pool). Runs once."""
+    cfg, fleets = dict(cfg or {}), [dict(f) for f in fleets or []]
+    if cfg.get(MOBILE_FLEET_UNDO):
+        return cfg, fleets, False
+    phases = [dict(p) for p in cfg.get("phases") or []]
+    for p in phases:
+        if p.get("id") == "printing-hub" and str((p.get("wants") or {}).get("mobile_fleet") or "").strip() == "1":
+            p["wants"] = {**p["wants"], "mobile_fleet": 0}
+    cfg["phases"] = phases
+    for f in fleets:
+        if f.get("id") == TRIAL_FLEET and (f.get("wants") or {}).get("mobile_fleet"):
+            f["wants"] = {k: v for k, v in f["wants"].items() if k != "mobile_fleet"}
+            f["zero"] = sorted(set(f.get("zero") or []) | {"mobile_fleet"})
+    cfg[MOBILE_FLEET_UNDO] = True
     return cfg, fleets, True
 
 

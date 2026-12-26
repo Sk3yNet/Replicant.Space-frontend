@@ -33,8 +33,13 @@ class LoadoutMixin:
             if changed:
                 await self.db.kv_set("fleets", items)
                 await self.db.kv_set("loadouts", raw)
-                await self.log("fleets", f"mining plan: the Mining template takes a mobile fleet; {fl.TRIAL_FLEET} runs "
-                                         f"a 24 h trial with {fl.TRIAL_RIGS} rigs (its own loadout now)")
+                await self.log("fleets", f"mining plan: {fl.TRIAL_FLEET} runs a 24 h trial with {fl.TRIAL_RIGS} rigs "
+                                         f"(its own loadout now)")
+        if not raw.get(fl.MOBILE_FLEET_UNDO):
+            raw, items, changed = fl.undo_mobile_fleet(raw, items)
+            if changed:
+                await self.db.kv_set("fleets", items)
+                await self.db.kv_set("loadouts", raw)
         cfg = normalize(raw)
         cfg["fleets"] = [fl.resolve_template(dict(f), cfg) for f in items]
         set_stationed({fl.fleet_tag(f["id"]): f["home"] for f in cfg["fleets"] if fl.stationed(f)})
