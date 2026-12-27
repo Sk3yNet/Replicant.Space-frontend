@@ -950,7 +950,8 @@ class FleetsMixin:
             if fleet["role"] == "explore" and target:
                 todo = (await self.life_rescan_pending()).get(star_of(target))
                 if todo:   # planets surveyed before a release that revealed hidden worlds (liferescan.py)
-                    steps, problems = fl.rescan_steps(fleet, devices, todo)
+                    steps, problems = fl.rescan_steps(fleet, devices, todo, await self.cruise_radii(),
+                                                      await self.max_cruise_au())
                     if steps:
                         m["rescan_star"] = star_of(target)
                         if star_of(target) not in (m.get("rescan_tried") or []):

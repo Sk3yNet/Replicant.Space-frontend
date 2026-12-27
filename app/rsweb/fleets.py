@@ -1343,23 +1343,75 @@ def explore_work_steps(fleet: dict, devices: list[dict], spot: str | None = None
     return steps, []
 
 
-def rescan_steps(fleet: dict, devices: list[dict], bodies: list[str]) -> tuple[list[dict], list[str]]:
+def rescan_steps(fleet: dict, devices: list[dict], bodies: list[str], radii: dict[str, float] | None = None,
+                 far_au: float | None = None) -> tuple[list[dict], list[str]]:
     """A survey fleet's work in a system with planets to survey again (liferescan.py): its deployed survey drones,
     let go by any controller first, fly to each planet in turn and `scan` it. An AMI survey_system would skip them:
-    the game counts them as scanned. No deployed drone: no steps (the ordinary survey runs)."""
+    the game counts them as scanned. No deployed drone: no steps (the ordinary survey runs).
+    A planet over `far_au` of cruise from the drones (Fleets › settings, the limit _too_far keeps to) is reached on the
+    fleet's own carrier instead (Joe 2026-12-27: Surveyor 9 stalled 20 h at WEAOWEA, the drones' trips to WEAOWEA-1..3
+    refused and the scans then sent from WEAOWEA-10-L4): one drone boards, the carrier flies it to each far planet,
+    sets it down to scan, takes it back aboard, and flies back. With no carrier there, a far planet is left out."""
+    from . import loadouts as lo
     ms = [d for d in members(fleet, devices) if not is_carrier(d)]
-    drones = [d["device_code"] for d in ms if is_survey_drone(d) and kind(d) != "survey_controller"
-              and not d.get("stowed_in_device_code") and not d.get("attached_to_device_code")
-              and not str(d.get("status") or "").startswith("stowed")]
+    deployed = [d for d in ms if is_survey_drone(d) and kind(d) != "survey_controller"
+                and not d.get("stowed_in_device_code") and not d.get("attached_to_device_code")
+                and not str(d.get("status") or "").startswith("stowed")]
+    drones = [d["device_code"] for d in deployed]
     if not drones or not bodies:
         return [], []
     steps = release_from_others(ms, drones, "")
-    for i, b in enumerate(bodies):
+    lifted = {b.upper() for b in bodies}
+    for d in deployed:   # a refused trip to a planet left it pinned there for a carrier: this plan goes there itself
+        stale = [t for t in d.get("tags") or [] if t == lo.LIFT or (t.startswith("at:") and lo.pinned_at({"tags": [t]}) in lifted)]
+        if lo.LIFT in stale:
+            steps.append(lo.tag_step(d["device_code"], remove=stale))
+    here = {d["device_code"]: d.get("location") for d in deployed}
+    near = [b for b in bodies if far_au is None or not any(cruise_au(here[c], b, radii) > far_au for c in drones[:1])]
+    far = [b for b in bodies if b not in near]
+    for i, b in enumerate(near):
         c = drones[i % len(drones)]
         steps.append(step(f"{c} → {b} (rescan)", f"/devices/{c}", {"command": "travel", "destination": b},
                           wait=["travel.arrived"], match={"destination": b}))
         steps.append(step(f"{c}: scan {b}", f"/devices/{c}", {"command": "scan"},
                           wait=["scan.completed"], match={"scan_target": b}))
+    if not far:
+        return steps, []
+    c = drones[0]
+    start = here[c]
+    car, mode = None, None
+    for k in sorted((d for d in members(fleet, devices) if is_carrier(d) and d.get("location")
+                     and star_of(d.get("location")) == star_of(start)), key=lambda d: (d.get("location") != start, d["device_code"])):
+        mode = take_seat(dict(seats(k, devices)), next(d for d in deployed if d["device_code"] == c))
+        if mode:
+            car = k
+            break
+    if not car:
+        return steps, [f"no fleet carrier in {star_of(start)} with a free seat to take a drone to {', '.join(far)} "
+                       f"(over {far_au:g} AU of cruise): left out"]
+    k = car["device_code"]
+    if car.get("location") != start:
+        steps.append(step(f"{k} → {start} (to take {c} aboard)", f"/devices/{k}", {"command": "travel", "destination": start},
+                          critical=True))
+        steps.append(_wait_arrive(k, start))
+    steps.append(board_step(k, c, mode))
+    for b in far:
+        steps.append(step(f"{k} → {b} with {c} (rescan)", f"/devices/{k}", {"command": "travel", "destination": b},
+                          critical=True))
+        steps.append(_wait_arrive(k, b))
+        if mode == "attach":
+            steps.append(step(f"{k}: detach {c}", f"/devices/{k}", {"command": "detach", "device": c}))
+        else:
+            dep = step(f"deploy {c} from {k}", f"/devices/{c}", {"command": "deploy"}, wait=["device.deployed"],
+                       timeout=SHORT_TIMEOUT, critical=True)
+            dep["wait_device"] = c
+            steps.append(dep)
+        steps.append(step(f"{c}: scan {b}", f"/devices/{c}", {"command": "scan"},
+                          wait=["scan.completed"], match={"scan_target": b}))
+        steps.append(board_step(k, c, mode))
+    steps.append(step(f"{k} → {start} (back on station)", f"/devices/{k}", {"command": "travel", "destination": start},
+                      critical=True))
+    steps.append(_wait_arrive(k, start))
     return steps, []
 
 

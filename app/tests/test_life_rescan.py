@@ -112,3 +112,27 @@ def test_the_trial_opens_the_region_on_a_new_find_and_stops_without_one(client):
     assert client.portal.call(e.life_rescan_pending) == {}
     assert client.post("/rescan", data={"action": "run"}, headers=HX).status_code == 200
     assert client.portal.call(e.life_rescan_pending) == {"WII": ["WII-2"]}
+
+
+def test_far_planets_are_reached_on_the_fleet_carrier():
+    """Joe 2026-12-27: Surveyor 9's drones at WEAOWEA-10-L4 were refused the long cruises to WEAOWEA-1..3 (tagged lift)
+    and their scans then went out where they stood, 8 times. The heaven vessel takes one there instead."""
+    fleet = {"id": "s9", "role": "explore"}
+    t = fl.fleet_tag("s9")
+    drone = {"device_type": "survey_drone", "location": "W-10-L4", "status": "idle", "features": ["stow"]}
+    devs = [{**drone, "device_code": "D1", "tags": [t, "at:w-1", "lift"]}, {**drone, "device_code": "D2", "tags": [t]},
+            {"device_code": "HV", "device_type": "heaven_vessel", "location": "W-10-L4", "status": "idle", "tags": [t],
+             "features": ["surge", "cruise"], "stow_capacity": 10}]
+    radii = {"W-1": 0.4, "W-9": 30.0, "W-10-L4": 32.0}
+    steps, problems = fl.rescan_steps(fleet, devs, ["W-1", "W-9"], radii, 5.0)
+    assert not problems
+    descs = [s["desc"] for s in steps]
+    assert descs[0] == "tag D1 −at:w-1 −lift"
+    assert descs[1:3] == ["D1 → W-9 (rescan)", "D1: scan W-9"]   # close by: it cruises itself
+    assert "stow D1 in HV" in descs and "HV → W-1 with D1 (rescan)" in descs and "D1: scan W-1" in descs
+    assert descs.index("deploy D1 from HV") < descs.index("D1: scan W-1")
+    assert descs[-2] == "HV → W-10-L4 (back on station)"
+    assert not any(d == "D1 → W-1 (rescan)" for d in descs)
+    # no carrier: the far planet is left out with a note, no refused trip and scan
+    steps, problems = fl.rescan_steps(fleet, devs[:2], ["W-1"], radii, 5.0)
+    assert problems and not any("scan W-1" in s["desc"] for s in steps)
