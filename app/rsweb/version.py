@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.8.2"
+VERSION = "2.8.3"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.8.3", "2026-12-27", "Mining fleets take 4 rigs instead of 8 (Joe, after the 3-rig trial kept about 75 % of the output); Miner_8 follows the template again, and the freed rigs open 6 new belt fleets on the best free belts, conductive first."),
     ("2.8.2", "2026-12-27", "A survey fleet rescanning planets for new life takes a drone to planets too far to cruise to on its own carrier (Joe; Surveyor 9 stalled 20 h at WEAOWEA, its drones' trips refused and the scans sent from WEAOWEA-10-L4). Other rescans are unchanged; the stale lift pins from the refused trips come off."),
     ("2.8.1", "2026-12-27", "Game v4.3.0: beacon audit ids are compared as text, so the traffic log no longer takes every beacon's last rows in again as new. Rigs at a rock no longer ask every pass for a resource the game said is gone there (\"No rares remaining at any active site\", Chaser_4): it rests 6 h at that rock. A rock chaser's auto launch now waits until at least half its rigs can mine (Chaser_2 launched with 3 of 5 at 12-17 %)."),
     ("2.8.0", "2026-12-27", "Contract prints move to where the materials are (Joe). 76 harmonic emitters for EILAIWO-OBJ-1 waited at NIO-3-L4 for conductive hauled 500 at a time while the ISOLITHOR factories, which hold the materials, sat idle: Print where the materials are skipped contract prints, and moved a queued order only whole (the app's queue held 54 as one). Now contract prints move too, the back of a queue first, and part of an order moves when the other hub can pay for only part (ISOLITHOR's rares cover about 24). The contract's order follows the print. Also fixed: an order older than 3 days stopped counting even with its prints still queued, so the 76 emitters would have been ordered again on 12-28."),

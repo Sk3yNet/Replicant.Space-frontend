@@ -614,6 +614,10 @@ rock chaser / trade post / terraformer / bootstrap), a home and a loadout (its o
   free pool carrier within 150 ly does (a mobile fleet seats 36), that one comes for them all instead (2.7.0). Auto-relocate picks no new home while a move together runs, and never a home any fleet left as dry in the last 24 h.
 - A move stays open until every member is there: reported when complete, and once if members are still missing after
   two hours.
+- Belt size (2.8.3, Joe 2026-12-27): a belt gives 5 searches about every 4–4.5 h, so the Mining template takes 4 rigs,
+  not 8 (a 3-rig trial at AENYRAR kept about 75 % of the output). The freed rigs opened 6 new belt fleets (Miner_11 on),
+  once: each took the best free system ranked from the hub with the most spare belt surveyors (weighted toward what
+  waiting prints lack, so conductive first); the loadout pass fills them from spares and prints the controllers.
 
 <br clear="right">
 

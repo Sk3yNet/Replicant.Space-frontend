@@ -1908,6 +1908,47 @@ def mining_plan(cfg: dict, fleets: list[dict], now: str = "") -> tuple[dict, lis
     return cfg, fleets, True
 
 
+FOUR_RIGS_FLAG = "mining_plan_2026_12_27_four_rigs"
+TEMPLATE_RIGS = 4
+NEW_BELT_FLEETS = 6          # new 4-rig belt fleets (Joe 2026-12-27); spare belt surveyors cover about 5
+NEW_BELT_KV = "belt_fleets_opened"
+
+
+def four_rig_template(cfg: dict, fleets: list[dict]) -> tuple[dict, list[dict], bool]:
+    """Joe 2026-12-27 ("Open new belts with 4-rig fleets"): the 3-rig trial gave ~75 % of 8 rigs' output (26 sites in
+    25 h vs 33 a day), so belts take 4 rigs and the freed rigs open new belts (new_belt_fleets). The Mining template
+    goes to 4 rigs and Miner_8 follows it again. Runs once."""
+    cfg, fleets = dict(cfg or {}), [dict(f) for f in fleets or []]
+    if cfg.get(FOUR_RIGS_FLAG):
+        return cfg, fleets, False
+    phases = [dict(p) for p in cfg.get("phases") or []]
+    for p in phases:
+        if p.get("id") == "printing-hub":
+            p["wants"] = {**(p.get("wants") or {}), "mining_rig": TEMPLATE_RIGS}
+    cfg["phases"] = phases
+    for f in fleets:
+        if f.get("id") == TRIAL_FLEET and f.get("trial") and not f.get("template"):
+            f["template"] = f["trial"].get("from_template") or "printing-hub"
+            f.pop("trial", None)
+    cfg[FOUR_RIGS_FLAG] = True
+    return cfg, fleets, True
+
+
+def belt_fleet(name: str, home: str, items: list[dict]) -> dict:
+    """A new belt fleet on the Mining template; the loadout pass fills it from spares (then prints) at its home."""
+    return {"id": fleet_id_for(name, items), "name": name, "role": "mining", "home": home, "wants": {}, "station": True,
+            "materials": "supply", "template": "printing-hub", "supplied_from": "", "cone": 60,
+            "auto_relocate": True, "auto_prospect": False, "stock": {}, "pick_matrix": False,
+            "path_note": f"new belt fleet (Joe 2026-12-27): home {home}"}
+
+
+def next_miner_names(items: list[dict], n: int) -> list[str]:
+    """Miner_11, Miner_12 … after the highest Miner_N in use."""
+    nums = [int(m.group(1)) for f in items for m in [re.fullmatch(r"Miner_(\d+)", str(f.get("name") or ""))] if m]
+    top = max(nums or [0])
+    return [f"Miner_{top + i}" for i in range(1, n + 1)]
+
+
 MOBILE_FLEET_UNDO = "mining_plan_2026_12_26_undo_mobile"
 
 

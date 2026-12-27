@@ -1118,6 +1118,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         # the salvage rule re-marks "nothing to mine" every 24 h while it's still true; an older mark is out of date
         nothing = {k: v for k, v in nothing.items() if _ts(v) and (now - _ts(v)).total_seconds() < 26 * 3600}
         from .fleets import beyond_reach
+        from . import fleets as fl_
         from .logistics import SECTOR_RANGE_LY
         far_legs = set(await self.db.kv_get(KV_SECTOR_FAR, {}) or {})
 
@@ -1127,6 +1128,9 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             return lambda star: any(f"{s}>{star}" in far_legs or beyond_reach(s, star, inp["pos"], SECTOR_RANGE_LY)
                                     for s in starts if s and s != star)
 
+        if not await self.db.kv_get(fl_.NEW_BELT_KV, None):
+            changed |= await self._open_belt_fleets(items, devices, inp, rows_for=lambda o: pr.rank(
+                self.db, self, devices, o, limit_unscanned=0, weigh=True), far=far_from, out=out)
         for f in mine:
             home, heading = f["home"], (f.get("heading") or {}).get("vector")
             cone = float(f.get("cone") or pa.DEFAULT_CONE)
@@ -1286,6 +1290,44 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         if changed:
             await self.save_fleets(items)
         return out
+
+    async def _open_belt_fleets(self, items: list[dict], devices: list[dict], inp: dict, rows_for, far, out: list[str]) -> bool:
+        """Joe 2026-12-27 ("Open new belts with 4-rig fleets"): once the Mining template is down to 4 rigs, start
+        fl.NEW_BELT_FLEETS new belt fleets. Each takes the best free system (pathing.choose, weighted toward what
+        waiting prints lack, so conductive first) ranked from the hub holding the most spare belt surveyors, which the
+        loadout pass then sends there with spare rigs and prints the rest. Runs once."""
+        from . import fleets as fl_
+        from . import pathing as pa
+        from .fleets import fleet_tag
+        raw = await self.db.kv_get("loadouts", {}) or {}
+        if not raw.get(fl_.FOUR_RIGS_FLAG):
+            return False   # the template change comes first: it frees the rigs
+        spare: dict[str, int] = {}
+        for d in devices:
+            if (d.get("device_type") or d.get("type")) == "belt_surveyor" and "spare" in (d.get("tags") or []) and d.get("location"):
+                s = star_of(d["location"])
+                spare[s] = spare.get(s, 0) + 1
+        reach = await self.commandable(devices, steady=True)
+        xyz_of, made = inp["xyz"], []
+        for name in fl_.next_miner_names(items, fl_.NEW_BELT_FLEETS):
+            origin = max(spare, key=spare.get) if spare and max(spare.values()) > 0 else "FALQUORYX"
+            probe = {"id": f"new:{name}", "home": origin}
+            star, note = pa.choose(probe, items, (await rows_for(origin))["rows"], xyz_of, devices, None, 180.0, reach,
+                                   far=far({origin}))
+            if not star:
+                await self.log("fleets", f"mining plan: no free belt for {name} from {origin}: {'; '.join(note)}", "warning")
+                break
+            f = fl_.belt_fleet(name, star, items)   # save_fleets gives it the nearest hub as supply_to
+            items.append(f)
+            made.append(f"{name} → {star} ({', '.join(note[:2])})")
+            spare[origin] = spare.get(origin, 0) - 5
+        await self.db.kv_set(fl_.NEW_BELT_KV, {"at": now_iso(), "made": made})
+        if made:
+            await self.log("fleets", "mining plan: new belt fleets: " + "; ".join(made))
+            await self._notify("info", "New 4-rig belt fleets: " + "; ".join(made))
+            out.extend(made)
+            await self.save_fleets(items)
+        return bool(made)
 
     async def hub_watch_pass(self) -> list[str]:
         """Map › Wards & hubs: a warning in the bell when a hub of ours needs attention — its 7-day shield ends within a

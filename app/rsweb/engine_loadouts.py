@@ -35,6 +35,13 @@ class LoadoutMixin:
                 await self.db.kv_set("loadouts", raw)
                 await self.log("fleets", f"mining plan: {fl.TRIAL_FLEET} runs a 24 h trial with {fl.TRIAL_RIGS} rigs "
                                          f"(its own loadout now)")
+        if not raw.get(fl.FOUR_RIGS_FLAG):
+            raw, items, changed = fl.four_rig_template(raw, items)
+            if changed:
+                await self.db.kv_set("fleets", items)
+                await self.db.kv_set("loadouts", raw)
+                await self.log("fleets", f"mining plan: the Mining template takes {fl.TEMPLATE_RIGS} rigs; "
+                                         f"{fl.TRIAL_FLEET} follows it again")
         if not raw.get(fl.MOBILE_FLEET_UNDO):
             raw, items, changed = fl.undo_mobile_fleet(raw, items)
             if changed:
