@@ -183,7 +183,11 @@ class VirtualQueue:
                 if gone is None:
                     from .api import ApiError
                     raise ApiError(404, "That print isn't in the app's queue any more (it may have gone to the game's queue).")
-                s["orders"] = [o for o in s["orders"] if o is not gone]
+                left = max(1, int(gone["body"].get("quantity") or 1)) - int(body.get("quantity") or 10 ** 9)
+                if left > 0:   # part of it (print_reroute moves as many as the other hub can pay for, 2.8.0)
+                    s["orders"] = [({**o, "body": {**o["body"], "quantity": left}} if o is gone else o) for o in s["orders"]]
+                else:
+                    s["orders"] = [o for o in s["orders"] if o is not gone]
                 await self.db.kv_set(KV, s)
             return {"status": "dequeued", "virtual": True, "removed": as_item(gone)}
         if cmd == "dequeue_print":

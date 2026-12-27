@@ -231,7 +231,7 @@ RULES: list[Rule] = [
          "A queued print its factory's stockpile can't pay for moves to another printing hub's autofactory that can, "
          "when flying the finished device there costs less than hauling the missing materials (one cargo freighter "
          "load per 500 units, each flown from that hub). Only prints that name where they go (a fleet, to: or at: "
-         "tag) move, never components or contract prints, and only to factories within the sector range (1728 ly) "
+         "tag) move, contract prints too, never components; a kept order of several moves as many as the hub can pay for; only factories within the sector range (1728 ly) "
          "of where the device goes. A fleet's device printed elsewhere joins it as fleets collect their members.",
          [Option("every_minutes", "int", "Check every (minutes)", 10),
           Option("dry_run", "bool", "Only log what would move", False)],

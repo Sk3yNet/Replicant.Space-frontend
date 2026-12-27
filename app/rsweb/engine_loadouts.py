@@ -1217,8 +1217,9 @@ class LoadoutMixin:
                 out.append(f"would move: {text}")
                 continue
             it = m["item"]
-            body = {"command": "enqueue_print", "device_type": it["device_type"],
-                    "quantity": max(1, int(it.get("quantity") or 1)), "tags": list(it.get("tags") or [])}
+            q, n = max(1, int(it.get("quantity") or 1)), int(m.get("n") or 1)
+            body = {"command": "enqueue_print", "device_type": it["device_type"], "quantity": n,
+                    "tags": list(it.get("tags") or [])}
             if it.get("notify"):
                 body["controller"] = it["notify"]
             if it.get("oncomplete"):
@@ -1232,8 +1233,8 @@ class LoadoutMixin:
             if not ok:
                 await self.log("print_reroute", f"couldn't queue on {m['to']} ({err}): {text}", "warning")
                 continue
-            off = ({"command": "dequeue_print", "order": it["extra"]["order"]} if it["extra"].get("virtual")
-                   else {"command": "dequeue_print", "index": it["api_index"]})
+            off = ({"command": "dequeue_print", "order": it["extra"]["order"], **({"quantity": n} if n < q else {})}
+                   if it["extra"].get("virtual") else {"command": "dequeue_print", "index": it["api_index"]})
             ok, _, err = await self.send("POST", f"/devices/{m['factory']}", off,
                                          f"reroute: {it['device_type']} off {m['factory']}", raw=not it["extra"].get("virtual"))
             if not ok:   # both queued now: the extra one turns out spare, which beats losing the print
@@ -1244,12 +1245,36 @@ class LoadoutMixin:
             if o:
                 o["factory"] = m["to"]
                 await self.db.kv_set("loadout_orders", orders)
+            await self._reroute_contract_orders(it, m["factory"], m["to"], n)
             out.append(text)
             await self.log("print_reroute", text)
         if out:
             await self.db.kv_set("reroute_recent", ([{"at": now_iso(), "text": t} for t in out]
                                                     + (await self.db.kv_get("reroute_recent", []) or []))[:30])
         return out
+
+    async def _reroute_contract_orders(self, it: dict, old: str, new: str, n: int) -> None:
+        """A contract's print moved (2.8.0): its order follows it, so a later cancel looks for it at the new factory."""
+        from . import contractsupply as cs
+        tags = set(it.get("tags") or [])
+        supply = await self.db.kv_get(cs.KV, {}) or {}
+        for des, entry in supply.items():
+            if cs.contract_tag(des) not in tags:
+                continue
+            moved = []
+            for o in sorted(entry.get("orders") or [], key=lambda o: o.get("at") or "", reverse=True):
+                if n <= 0:
+                    break
+                if o.get("type") != it["device_type"] or o.get("factory") != old:
+                    continue
+                k = min(n, int(o.get("n") or 1))
+                o["n"] = int(o.get("n") or 1) - k
+                moved.append({**o, "factory": new, "n": k})
+                n -= k
+            if moved:
+                entry["orders"] = [o for o in entry["orders"] if int(o.get("n") or 0) > 0] + moved
+                await self.db.kv_set(cs.KV, supply)
+            return
 
     async def cancel_loadout_print(self, c: dict, orders: list[dict]) -> list[dict]:
         """A spare at home took the place of a loadout order (loadouts.plan cancel_orders): its print comes off the

@@ -7,9 +7,14 @@ Seen live 2026-11-14: two SOLARES autofactories held 3 bio seeders (1,450 volati
 The comparison, in ly flown: materials cost one freighter load per LOAD units missing, each flown from the other hub;
 the device costs one trip from the other hub to where it's going, less the trip it makes anyway from the waiting
 factory. A print one load short and as far away stays put (a tie keeps it). Only prints that name where they go are
-moved (fleet:, to: or at: tags); components (they must be at their factory) and contract prints stay. Every factory
-used is within the sector range of the print's destination, and destinations or factories without a known position
-are left alone. Pure planning; Engine.print_reroute_pass carries it out."""
+moved (fleet:, to: or at: tags); components (they must be at their factory) stay. Every factory used is within the
+sector range of the print's destination, and destinations or factories without a known position are left alone.
+Pure planning; Engine.print_reroute_pass carries it out.
+
+2.8.0 (Joe 2026-12-27): contract prints move too (their to:/at: tags take the device to the contract like any other
+print; until then 76 harmonic emitters for EILAIWO-OBJ-1 waited at NIO-3-L4 for conductive hauled 500 at a time while
+the ISOLITHOR factories, which had the materials, sat idle). The prints the stockpile would reach last move first, and
+a kept order of several (the app's queue holds 54 as one) moves as many as the other hub can pay for."""
 from __future__ import annotations
 
 import math
@@ -58,7 +63,7 @@ def plan(devices: list[dict], bps: dict[str, dict], inventory: dict[str, dict], 
          fleets: list[dict], reach: float, limit: int = MAX_PER_PASS) -> list[dict]:
     """[{factory, location, item, to, to_location, dest, lack, loads, device_ly, materials_ly}] — prints to move."""
     from .fleets import fleet_of
-    from .loadouts import _dist, can_make, for_contract, is_factory
+    from .loadouts import _dist, can_make, is_factory
     by_id = {f["id"]: f for f in fleets if f.get("id")}
     hub_ids = {f["id"] for f in fleets if f.get("id") and f.get("materials") == "self"
                 and f.get("role") not in ("logistics", "bootstrap")}
@@ -95,16 +100,18 @@ def plan(devices: list[dict], bps: dict[str, dict], inventory: dict[str, dict], 
             give[f["location"]][r] = give[f["location"]].get(r, 0.0) - v
     load = {f["device_code"]: pq.load_seconds(f, bps) for f in lend}
     out: list[dict] = []
-    for f, it, cost in short:
+    for f, it, cost in reversed(short):   # the back of the queue first: the stockpile reaches those last
         if len(out) >= limit:
             break
         tags = list(it.get("tags") or [])
-        if not cost or any(t in tags for t in STAY_TAGS) or for_contract({"tags": tags}):
+        if not cost or any(t in tags for t in STAY_TAGS):
             continue
         dest = destination(tags, by_id, stars)
         here = star_of(f["location"]).upper()
         if not dest or _dist(here, dest, pos) >= 1e9:
             continue
+        q = max(1, int(it.get("quantity") or 1))
+        unit = {r: v / q for r, v in cost.items()}
         have = free.get(f["location"]) or {}
         lack = {r: v - max(0.0, have.get(r, 0.0)) for r, v in cost.items() if v - max(0.0, have.get(r, 0.0)) > 1e-9}
         if not lack:
@@ -119,32 +126,37 @@ def plan(devices: list[dict], bps: dict[str, dict], inventory: dict[str, dict], 
             if d_dest > reach or d_mat >= 1e9:
                 continue
             gl = give.get(g["location"]) or {}
-            if not all(gl.get(r, 0.0) >= v for r, v in cost.items()):
+            # how many it can pay for: all of a print in the game's queue (it comes off whole), else part of a kept order
+            k = min([q] + [int(max(0.0, gl.get(r, 0.0)) // v) for r, v in unit.items() if v > 0])
+            if k < 1 or (k < q and not it["extra"].get("virtual")):
                 continue
             # an in-system hop counts as 1 ly either way
             device_ly = max(d_dest, 1.0 if there != dest else 0.0) - _dist(here, dest, pos)
             materials_ly = loads * max(d_mat, 1.0)
-            if device_ly >= materials_ly:
+            if device_ly * q >= materials_ly:
                 continue
-            key = (device_ly, load.get(g["device_code"], 0.0), g["device_code"])
+            key = (device_ly, -k, load.get(g["device_code"], 0.0), g["device_code"])
             if best is None or key < best[0]:
-                best = (key, g, device_ly, materials_ly)
+                best = (key, g, device_ly, materials_ly, k)
         if not best:
             continue
-        _, g, device_ly, materials_ly = best
-        for r, v in cost.items():   # the donor pays it now; the waiting factory no longer needs it
-            give[g["location"]][r] -= v
-            give[f["location"]][r] = give[f["location"]].get(r, 0.0) + v
-        load[g["device_code"]] = load.get(g["device_code"], 0.0) + float((bps.get(it["device_type"]) or {}).get("print_time") or 0)
-        out.append({"factory": f["device_code"], "location": f["location"], "item": it, "to": g["device_code"],
-                    "to_location": g["location"], "dest": dest, "lack": {r: math.ceil(v) for r, v in lack.items()},
-                    "loads": loads, "device_ly": round(device_ly), "materials_ly": round(materials_ly)})
+        _, g, device_ly, materials_ly, k = best
+        for r, v in unit.items():   # the donor pays it now; the waiting factory no longer needs it
+            give[g["location"]][r] = give[g["location"]].get(r, 0.0) - v * k
+            give[f["location"]][r] = give[f["location"]].get(r, 0.0) + v * k
+        load[g["device_code"]] = load.get(g["device_code"], 0.0) + k * float((bps.get(it["device_type"]) or {}).get("print_time") or 0)
+        share = k / q
+        out.append({"factory": f["device_code"], "location": f["location"], "item": it, "n": k, "to": g["device_code"],
+                    "to_location": g["location"], "dest": dest, "lack": {r: math.ceil(v * share) for r, v in lack.items()},
+                    "loads": math.ceil(loads * share), "device_ly": round(device_ly), "materials_ly": round(materials_ly * share)})
     return out
 
 
 def describe(r: dict) -> str:
     lack = ", ".join(f"{v:g} {k}" for k, v in sorted(r["lack"].items()))
     t = r["item"]["device_type"].replace("_", " ")
+    n = int(r.get("n") or 1)
+    t = f"{n}× {t}" if n > 1 else t
     return (f"{t} for {r['dest']}: moved from {r['factory']} ({r['location']}, short {lack}) to {r['to']} "
             f"({r['to_location']}): the device flies ~{r['device_ly']:,} ly more instead of {r['loads']} freighter "
             f"load(s) over ~{r['materials_ly']:,} ly")

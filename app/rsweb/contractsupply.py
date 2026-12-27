@@ -25,7 +25,7 @@ from . import loadouts as lo
 from .shapes import as_amounts
 
 KV = "contract_supply"
-ORDER_DAYS = 3           # a print not seen after this long no longer counts as on its way
+ORDER_DAYS = 3           # a print not seen after this long no longer counts as on its way (unless still queued)
 LOST_MINUTES = 30        # an order this old whose prints show in no queue and no printer is lost: it stops counting
 ASSIGN_MINUTES = 30      # a device tagged for it whose tag hasn't shown in the device list after this long is retried
 
@@ -87,7 +87,11 @@ def plan(e: dict, prog: dict, entry: dict, devices: list[dict], *, hosts: set[st
     notes: list[str] = []
     printed = (set(entry.get("printed") or []) - parts) | {d["device_code"] for d in devices if tag in (d.get("tags") or [])
                                                            and d["device_code"] not in assigned and d["device_code"] not in parts}
-    orders = [o for o in entry.get("orders") or [] if (_ts(o.get("at")) or 0) > now - ORDER_DAYS * 86400]
+    # an order counts for ORDER_DAYS, and past that while its factory is listed: lost_prints below then drops what no
+    # queue shows any more (2.8.0: 90 harmonic emitters for EILAIWO-OBJ-1 queued 12-25 would have dropped on 12-28 with
+    # 76 still queued at NIO-3-L4, and print_ok had room to order all 76 again)
+    orders = [o for o in entry.get("orders") or [] if (_ts(o.get("at")) or 0) > now - ORDER_DAYS * 86400
+              or o.get("factory") in by]
     ordered = Counter()
     for o in orders:
         ordered[o["type"]] += int(o.get("n") or 1)
@@ -109,6 +113,12 @@ def plan(e: dict, prog: dict, entry: dict, devices: list[dict], *, hosts: set[st
         t_ = (by.get(c) or {}).get("device_type") if c in by else (entry.get("printed_types") or {}).get(c)
         if answers(c, t_):
             came[t_] += 1
+    done = {t for t in ordered if ordered[t] <= came[t]}   # an old order all of whose prints came out is forgotten
+    if any(o["type"] in done and (_ts(o.get("at")) or 0) <= now - ORDER_DAYS * 86400 for o in orders):
+        orders = [o for o in orders if o["type"] not in done or (_ts(o.get("at")) or 0) > now - ORDER_DAYS * 86400]
+        ordered = Counter()
+        for o in orders:
+            ordered[o["type"]] += int(o.get("n") or 1)
     # on its way: sent lately, or still tagged and pinned here. A device printed for it that lost the tag since (released
     # to spare: SOL_Trader 2026-11-17, 40 types "supplying" for days on spares counted as coming) is not.
     ours = {c for c in assigned if c in by} | {c for c in printed if c in by and tag in (by[c].get("tags") or [])
