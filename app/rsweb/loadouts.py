@@ -1469,6 +1469,10 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
     prio = priority_devices(devices, job_pins)
     job_devs = prio - priority_devices(devices) if job_pins else set()   # a running station job's devices
 
+    def whole(c: dict, codes_: list[str]) -> bool:
+        """This carrier can take every one of them in one trip."""
+        return len(boardable(c, codes_)) == len(codes_) and int(_free(c, bps, stowed_map, codes_)) >= len(codes_)
+
     def carry(b: dict, allow: Any = None) -> None:
         """Give the devices of one batch still waiting (b["left"]) to carriers: b["deliveries"] grows, b["left"] keeps
         the ones no carrier took and b["why"] says why (replaced on every call). `allow(carrier)`: the carriers this
@@ -1493,20 +1497,29 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
                        and same_owner(c, owner, codes) and c["device_code"] not in codes and boardable(c, codes) and may_carry(c, codes)
                        ]
             fetched_from = None
-            if not options:
+            btag = fleet_tag_of(by_code.get(codes[0]) or {}) or assign.get(codes[0])
+            remote = [c for c in cpool if star_of(c.get("location")) not in (here, "") and c["device_code"] not in used and keeps(c, codes)
+                      and same_owner(c, owner, codes) and c["device_code"] not in codes and boardable(c, codes)
+                      and may_carry(c, codes) and _free(c, bps, stowed_map) > 0
+                      # a borrowed carrier only comes from within the supply range of the pick-up (seen live 2026-10-10:
+                      # five carriers flew ~500 ly empty to move one drone each); the fleet's own may come from anywhere
+                      and (not reach or not (reach < _dist(star_of(c.get("location")), here, pos) < 1e9)
+                           or (btag and fleet_tag_of(c) == btag))] if not options or len(codes) > 1 else []
+            remote.sort(key=lambda c: (bool(owner) and c.get("replicant_code") != owner, fleet_tag_of(c) not in logistics_tags,
+                                       _dist(star_of(c.get("location")), here, pos), -_free(c, bps, stowed_map), c["device_code"]))
+            if options and remote and not any(whole(c, codes) for c in options):
+                # one carrier for the whole batch (Joe 2026-12-26): when nothing here seats them all but a free pool carrier
+                # elsewhere does (a mobile fleet seats 36), it comes for them all, instead of a one-seat plate here taking
+                # one and the rest waiting for whatever turns up (Miner_3's 8 rigs, MEKBEDA → DINGULAY: 3 carriers, rigs
+                # 1-4.5 h apart)
+                big = [c for c in remote if whole(c, codes)
+                       and _dist(star_of(c.get("location")), here, pos) <= WHOLE_FETCH_LY
+                       and not any(stowed_in.get(x) == o["device_code"] for o in options for x in codes)]
+                if big:
+                    options, fetched_from = big[:1], big[0].get("location")
+            if not options and remote:
                 # none in this system: send the nearest free carrier from another system to pick them up
-                btag = fleet_tag_of(by_code.get(codes[0]) or {}) or assign.get(codes[0])
-                remote = [c for c in cpool if star_of(c.get("location")) not in (here, "") and c["device_code"] not in used and keeps(c, codes)
-                          and same_owner(c, owner, codes) and c["device_code"] not in codes and boardable(c, codes)
-                          and may_carry(c, codes) and _free(c, bps, stowed_map) > 0
-                          # a borrowed carrier only comes from within the supply range of the pick-up (seen live 2026-10-10:
-                          # five carriers flew ~500 ly empty to move one drone each); the fleet's own may come from anywhere
-                          and (not reach or not (reach < _dist(star_of(c.get("location")), here, pos) < 1e9)
-                               or (btag and fleet_tag_of(c) == btag))]
-                remote.sort(key=lambda c: (bool(owner) and c.get("replicant_code") != owner, fleet_tag_of(c) not in logistics_tags,
-                                           _dist(star_of(c.get("location")), here, pos), -_free(c, bps, stowed_map), c["device_code"]))
-                if remote:
-                    options, fetched_from = remote[:1], remote[0].get("location")
+                options, fetched_from = remote[:1], remote[0].get("location")
             if not options and outside:
                 why.append({"star": dest, "type": ", ".join(sorted({by_code[c].get('device_type') for c in codes})),
                               "n": len(codes), "escort_from": here,
@@ -1695,6 +1708,11 @@ def plan(cfg: dict, devices: list[dict], blueprints: list[dict], inventory: dict
 
 
 ATTACH_CARRIERS = ("surge_plate", "surge_platform", "surge_carrier", "mobile_fleet")
+
+
+# a carrier that seats a whole device batch comes from at most this far instead of a smaller one in the system taking part
+# of it (150 ly is about 2 h of surge; Miner_3's piecemeal move had rigs 1-4.5 h apart)
+WHOLE_FETCH_LY = 150.0
 
 
 def carry_mode(d: dict, bps: dict) -> str:

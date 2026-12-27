@@ -1649,3 +1649,30 @@ def test_a_carrier_whose_run_ended_with_relays_aboard_is_held_for_the_loadouts()
     assert lo.held_carriers(devices, jobs, set(), now) == {"C": "DRE"}
     assert lo.held_carriers(devices, jobs, set(), now + timedelta(hours=1)) == {}   # only for half an hour
     assert lo.held_carriers(devices, jobs, {"C"}, now) == {}
+
+
+def test_a_pool_carrier_seating_the_whole_batch_comes_instead_of_a_one_seat_plate():
+    """Joe 2026-12-26: a fleet move goes on one pool carrier with seats for all (Miner_3's 8 rigs went on 3 carriers,
+    1-4.5 h apart). A one-seat plate in the system no longer takes one of them when a mobile fleet nearby seats them all."""
+    from rsweb import loadouts as lo
+    def dev(code, t, loc, **kw):
+        return {"device_code": code, "device_type": t, "location": loc, "status": "idle", "operational_capacity": 100.0,
+                "features": kw.pop("features", ["cruise", "mine"]), "available_commands": ["travel"], **kw}
+    def run(hub_x):
+        devices = [dev(f"R{i}", "mining_rig", "AAA-BELT-1", tags=["to:bbb"]) for i in range(5)]
+        devices.append(dev("SP", "surge_plate", "AAA-BELT-1", features=["surge", "cruise", "attach"],
+                           tags=["fleet:logistics"]))
+        devices.append(dev("MF", "mobile_fleet", "HUB-BELT-1", features=["surge", "cruise", "attach"],
+                           tags=["fleet:logistics"]))
+        stars = {s: {"designation": s, "position": {"x": x, "y": 0, "z": 0}} for s, x in
+                 (("HUB", hub_x), ("AAA", 0), ("BBB", 6))}
+        cfg = {"phases": [], "systems": {}, "fleets": [{"id": "logistics", "name": "Logistics", "role": "logistics",
+                                                        "home": "HUB", "wants": {}}]}
+        return lo.plan(cfg, devices, [], {}, stars, {}, set(), [], {}, commandable={"HUB", "AAA", "BBB"})
+    p = run(20)
+    dl = [d for d in p["deliveries"] if d["devices"]]
+    assert len(dl) == 1 and dl[0]["carrier"] == "MF" and len(dl[0]["devices"]) == 5, (p["deliveries"], p["unmet"])
+    assert dl[0]["fetch_from"] == "HUB-BELT-1"
+    # too far away (over WHOLE_FETCH_LY): the plate here takes one now, as before
+    p = run(lo.WHOLE_FETCH_LY + 50)
+    assert any(d["carrier"] == "SP" and len(d["devices"]) == 1 for d in p["deliveries"]), p["deliveries"]

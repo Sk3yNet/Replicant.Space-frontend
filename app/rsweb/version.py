@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.6.2"
+VERSION = "2.7.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.7.0", "2026-12-27", "Fleet moves ride one pool carrier (Joe). When no carrier in the system can seat a whole batch of devices but a free one within 150 ly can (a logistics mobile fleet seats 36), that one comes for them all. Before, a one-seat plate on the spot took one device and the rest waited for whatever turned up: Miner_3's 8 rigs went MEKBEDA to DINGULAY on 3 carriers, arriving 1 to 4.5 h apart. The logistics pool already has 10 mobile fleets, so nothing new is printed."),
     ("2.6.2", "2026-12-26", "Paced print runs round up their loads. A carrier taking the scarce material to a print queue the account can't pay for in full fills its spare room with the queue's other materials at the piles it stops at anyway, up to what the whole queue needs. Holds are no longer filled past that (Joe 2026-12-26)."),
     ("2.6.1", "2026-12-26", "The mobile fleet 2.6.0 added to the Mining template (and to Miner_8's trial loadout) is taken back before any print starts. Joe: a fleet's own carrier would sit idle between moves, and that is why the logistics fleet exists. Miner_8's 3-rig trial carries on."),
     ("2.6.0", "2026-12-26", "Mining plan (Joe: apply all). Belts are limited by searches, not rigs: at ARAULOR 5 searches took about 2 h 15 min and found ~2,900, which 8 rigs mined in about 20 min, so rigs sat idle 85-90 % of the time. The Mining template now takes a mobile fleet (36 seats), so a fleet moves in one trip instead of piecemeal through logistics; a surge carrier's 9 seats are too few. Miner_8 runs a 24 h trial on its own loadout with 3 rigs before the template is cut. The game's \"abundant\" belt rating now scores between high and rich (it scored nothing; its place is unverified live). Includes 2.4.2."),
