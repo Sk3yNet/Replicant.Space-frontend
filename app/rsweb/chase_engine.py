@@ -828,7 +828,7 @@ class ChaseMixin:
         rcfg = {**cfg, "own_fleet": True, "send_idle": False, "scan_rocks": hours - rc.leave_h(cfg) > 1.0, "scan_minutes": 30}
         objs = {rock: o}   # only its own target
         p = rm.plan(objs, k["rigs"] + k["surveyors"], rcfg, ctx["busy"], mine_state, ctx["hosts"], set(ctx["full"]),
-                    ctx["scanned"])
+                    ctx["scanned"], dry=await self.rock_dry())
         out = await self.rock_commands(p, ctx["state"], ctx["full"], rule="rock_chaser")
         out += await self.rock_scan_jobs(p["scan"], rule="rock_chaser")
         out += await self._chase_slow(f, cfg, run, ctx, k, rock, o)
@@ -1201,15 +1201,18 @@ class ChaseMixin:
         return sum(q for q in as_amounts(ctx["inv"].get(rock) or {}).values() if q > 0) < 1
 
     async def _chase_rigs_can_mine(self, rigs: list[dict]) -> bool:
-        """At least one rig the game will still command: not in kv `broken` and above NONOP_CAP capacity."""
+        """At least half the fleet's rigs the game will still command: not in kv `broken` and above NONOP_CAP capacity.
+        Joe 2026-12-27: one working rig was enough before, and Chaser_2 launched at 06:30 with 3 of its 5 rigs at
+        12-17 %, the other two at 30-33 %."""
         from . import broken as bk
         from .upkeep import cap
         known = await self.db.kv_get(bk.KV, {}) or {}
+        ok = 0
         for d in rigs:
             c = cap(d.get("operational_capacity"))
             if d.get("device_code") not in known and (c is None or c > NONOP_CAP):
-                return True
-        return False
+                ok += 1
+        return bool(rigs) and ok * 2 >= len(rigs)
 
     async def _chase_launch(self, f: dict, cfg: dict, run: dict, ctx: dict, k: dict) -> list[str]:
         """run["launch"] {rock, at} (Fleet details, or auto_launch at launch_at): a fleet vector charge goes to the Kuiper
@@ -1242,7 +1245,7 @@ class ChaseMixin:
             # Joe 2026-12-17: Chaser_1 launched 6 rocks (a vector charge each, ~2,560 volatiles with its impulse charges)
             # while all 5 of its rigs were non-operational; nothing mined them. A hand launch still goes.
             run.pop("launch", None)
-            run["launch_note"] = (f"no auto launch: none of the fleet's {len(k['rigs'])} rig(s) can mine "
+            run["launch_note"] = (f"no auto launch: fewer than half of the fleet's {len(k['rigs'])} rig(s) can mine "
                                   f"(non-operational, ≤ {NONOP_CAP:g} % capacity): repair them first")
             return []
         if not req and cfg.get("auto_launch") and at:

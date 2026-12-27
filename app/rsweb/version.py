@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.8.0"
+VERSION = "2.8.1"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.8.1", "2026-12-27", "Game v4.3.0: beacon audit ids are compared as text, so the traffic log no longer takes every beacon's last rows in again as new. Rigs at a rock no longer ask every pass for a resource the game said is gone there (\"No rares remaining at any active site\", Chaser_4): it rests 6 h at that rock. A rock chaser's auto launch now waits until at least half its rigs can mine (Chaser_2 launched with 3 of 5 at 12-17 %)."),
     ("2.8.0", "2026-12-27", "Contract prints move to where the materials are (Joe). 76 harmonic emitters for EILAIWO-OBJ-1 waited at NIO-3-L4 for conductive hauled 500 at a time while the ISOLITHOR factories, which hold the materials, sat idle: Print where the materials are skipped contract prints, and moved a queued order only whole (the app's queue held 54 as one). Now contract prints move too, the back of a queue first, and part of an order moves when the other hub can pay for only part (ISOLITHOR's rares cover about 24). The contract's order follows the print. Also fixed: an order older than 3 days stopped counting even with its prints still queued, so the 76 emitters would have been ordered again on 12-28."),
     ("2.7.0", "2026-12-27", "Fleet moves ride one pool carrier (Joe). When no carrier in the system can seat a whole batch of devices but a free one within 150 ly can (a logistics mobile fleet seats 36), that one comes for them all. Before, a one-seat plate on the spot took one device and the rest waited for whatever turned up: Miner_3's 8 rigs went MEKBEDA to DINGULAY on 3 carriers, arriving 1 to 4.5 h apart. The logistics pool already has 10 mobile fleets, so nothing new is printed."),
     ("2.6.2", "2026-12-26", "Paced print runs round up their loads. A carrier taking the scarce material to a print queue the account can't pay for in full fills its spare room with the queue's other materials at the piles it stops at anyway, up to what the whole queue needs. Holds are no longer filled past that (Joe 2026-12-26)."),

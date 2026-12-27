@@ -1070,6 +1070,13 @@ this copy (`info.version` still v1). Docs: /docs/stations/, /factions/, /influen
   brake}) is now in the spec.
 - New admin-only `POST /v1/admin/storyline/advance`.
 
+## Game v4.3.0 "resonance" (2026-12-27), reviewed 2026-12-27
+
+FTL beacon traffic logging performance. Breaking: `GET /devices/{code}/audit` entries' `id` and the answer's
+`next_cursor` are strings, not integers (live spec diff: `BeaconAuditEntrySchema.id`, `BeaconAuditResponseSchema.next_cursor`).
+App 2.8.1: `traffic.merge` compares ids as text (the stored log holds the old integers); `trail.py` already did; the mock
+sends string ids and `next_cursor`.
+
 ## Game v4.2.0 "resonance" (2026-12-23), reviewed 2026-12-23
 
 Gamma Expedition content drop. Live spec diff: no change (an enum order in `MessageSettingsSchema` only), so

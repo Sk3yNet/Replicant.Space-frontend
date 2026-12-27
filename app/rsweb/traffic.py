@@ -74,17 +74,22 @@ def merge(state: dict, beacon: dict, rows: list[dict], now: datetime | None = No
     now = now or datetime.now(timezone.utc)
     code = beacon["device_code"]
     seen = state.setdefault("seen", {})
-    known = {(e.get("beacon"), e.get("id")) for e in state.setdefault("entries", [])}
+    # ids compared as text: game v4.3.0 (2026-12-27) sends audit ids as strings, the log kept before holds integers,
+    # and an int never equals its string (every beacon's last rows would come back as new once)
+    known = {(e.get("beacon"), str(e.get("id"))) for e in state.setdefault("entries", [])}
     first = code not in seen
     new = []
-    top = int(seen.get(code) or 0)
+    try:
+        top = int(seen.get(code) or 0)
+    except (TypeError, ValueError):
+        top = 0
     for r in rows:
         if not isinstance(r, dict) or r.get("id") is None:
             continue
-        rid = r.get("id")
+        rid = str(r.get("id"))
         if (code, rid) in known:
             continue
-        e = {**r, "beacon": code, "star": star_of(r.get("location") or beacon.get("location")),
+        e = {**r, "id": rid, "beacon": code, "star": star_of(r.get("location") or beacon.get("location")),
              "beacon_location": beacon.get("location")}
         state["entries"].append(e)
         known.add((code, rid))

@@ -234,9 +234,9 @@
               "type": "string",
               "enum": [
                 "alert",
+                "social",
                 "simulation",
-                "progression",
-                "social"
+                "progression"
               ]
             },
             "nullable": true
@@ -2922,7 +2922,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "integer"
+            "type": "string"
           },
           "device_code": {
             "type": "string"
@@ -2962,7 +2962,7 @@
             }
           },
           "next_cursor": {
-            "type": "integer",
+            "type": "string",
             "nullable": true
           }
         },
@@ -7170,7 +7170,7 @@
           {
             "in": "query",
             "name": "limit",
-            "description": "Number of devices to return (max 50)",
+            "description": "Number of devices to return (max 200)",
             "schema": {
               "type": "integer",
               "default": 20
@@ -7271,7 +7271,7 @@
           {
             "in": "query",
             "name": "limit",
-            "description": "Number of devices to return (max 50)",
+            "description": "Number of devices to return (max 200)",
             "schema": {
               "type": "integer",
               "default": 20
@@ -7653,7 +7653,7 @@
           {
             "in": "query",
             "name": "limit",
-            "description": "Number of devices to return (max 50)",
+            "description": "Number of devices to return (max 200)",
             "schema": {
               "type": "integer",
               "default": 10
@@ -7799,7 +7799,7 @@
           {
             "in": "query",
             "name": "limit",
-            "description": "Number of devices to return (max 50)",
+            "description": "Number of devices to return (max 200)",
             "schema": {
               "type": "integer",
               "default": 20
@@ -8317,7 +8317,7 @@
             "$ref": "#/components/responses/DEFAULT_ERROR"
           }
         },
-        "summary": "Delete a comment on an information beacon by index (owner only).",
+        "summary": "Delete a comment on an information beacon by index (owner or comment author).",
         "tags": [
           "devices"
         ]
@@ -8371,9 +8371,9 @@
           {
             "in": "query",
             "name": "cursor",
-            "description": "Position in the list to start from",
+            "description": "ID to start from",
             "schema": {
-              "type": "integer",
+              "type": "string",
               "default": null,
               "nullable": true
             },

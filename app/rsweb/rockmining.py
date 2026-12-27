@@ -24,6 +24,7 @@ from typing import Any
 
 RESOURCES = ["structural", "conductive", "silicates", "carbon", "volatiles", "rares"]
 SLOTS = {"small": 1, "medium": 2, "large": 5}
+DRY_HOLD_S = 6 * 3600   # a resource the game said a rock has none of ("No rares remaining at any active site") rests this long
 FULL_HOLD_S = 1800   # a rock the game called full ("Object mining capacity reached") gets no new start for 30 min
 OPEN = ("active", "off_target", "")
 # Live 2026-12-21: a mined-out rock reads "depleted" yet still flies to its ETA with its pile on it (RENGRELOR-OBJ-38:
@@ -64,11 +65,23 @@ def resources_left(o: dict) -> dict[str, float]:
     return rl(o)
 
 
-def pick(o: dict, cfg: dict) -> str | None:
-    """The resource the rigs on this rock should work: the first in order that still has more than the floor."""
+def pick(o: dict, cfg: dict, skip: Any = ()) -> str | None:
+    """The resource the rigs on this rock should work: the first in order that still has more than the floor.
+    `skip`: resources the game lately refused at this rock (our scan's amounts can be out of date)."""
     left = resources_left(o)
     order, floor = order_for(o, cfg)
-    return next((r for r in order if r in left and left[r] > floor), None)
+    return next((r for r in order if r in left and left[r] > floor and r not in skip), None)
+
+
+def dry_marks(saved: dict | None, now: float | None = None) -> dict[str, dict[str, str]]:
+    """The kv rock_dry marks {rock: {resource: when}} younger than DRY_HOLD_S."""
+    now = now if now is not None else datetime.now(timezone.utc).timestamp()
+    out: dict[str, dict[str, str]] = {}
+    for rock, res in (saved or {}).items():
+        keep = {r: t for r, t in (res or {}).items() if _ts(t) and now - _ts(t) < DRY_HOLD_S}
+        if keep:
+            out[rock] = keep
+    return out
 
 
 def _ts(v: Any) -> float | None:
@@ -125,10 +138,13 @@ def can_fly(d: dict) -> bool:
 
 def plan(objs: dict[str, dict], devices: list[dict], cfg: dict, busy: set[str], state: dict[str, dict],
          hosts: set[str] | frozenset = frozenset(), full: set[str] | frozenset = frozenset(),
-         scanned: dict[str, str] | None = None, now: float | None = None) -> dict:
+         scanned: dict[str, str] | None = None, now: float | None = None,
+         dry: dict[str, Any] | None = None) -> dict:
     """{"start": [{code, rock, resource}], "retarget": [...], "stop": [...], "send": [{code, rock, resource}], "scan": [{code, rock,
     back}], "notes": [str]}. `state`: {rig: {rock, resource}} as last commanded; `full`: rocks whose slots the game
-    said were taken (other players' rigs count too); `scanned`: {rock: last scan time}."""
+    said were taken (other players' rigs count too); `scanned`: {rock: last scan time}; `dry`: {rock: resources the game
+    said it has none of} (dry_marks)."""
+    dry = dry or {}
     from .ami_schedule import reserved
     now = now if now is not None else datetime.now(timezone.utc).timestamp()
     rocks, flying = minable(objs, cfg, now), open_rocks(objs, now)
@@ -153,7 +169,7 @@ def plan(objs: dict[str, dict], devices: list[dict], cfg: dict, busy: set[str], 
         code, loc, st = d["device_code"], d.get("location"), str(d.get("status") or "").lower()
         if loc not in flying or not free(d):
             continue
-        want = pick(flying[loc], cfg)
+        want = pick(flying[loc], cfg, dry.get(loc) or ())
         if not want:   # mined down to the floor (a rock you launched keeps its terraform effect) or dry
             if st.startswith("mining"):
                 out["stop"].append({"code": code, "rock": loc, "resource": None})
@@ -181,7 +197,7 @@ def plan(objs: dict[str, dict], devices: list[dict], cfg: dict, busy: set[str], 
                 out["notes"].append(f"{code} can't fly to {to} (no cruise): carry it there by hand")
                 continue
             there[to] = there.get(to, 0) + 1
-            out["send"].append({"code": code, "rock": to, "resource": pick(rocks[to], cfg)})
+            out["send"].append({"code": code, "rock": to, "resource": pick(rocks[to], cfg, dry.get(to) or ())})
     if cfg.get("scan_rocks", True):
         worked = {s["rock"] for s in out["start"] + out["send"]} | {s.get("rock") for s in state.values()} | set(there)
         every = float(cfg.get("scan_minutes") or 30) * 60

@@ -887,6 +887,23 @@ def test_auto_launch_waits_until_a_rig_can_mine(client):  # noqa: F811
     assert any("SOL-KUIPER-001 at SOL-3" in x for x in out), out
 
 
+def test_auto_launch_needs_half_the_rigs_working(client):  # noqa: F811
+    """Joe 2026-12-27: Chaser_2 launched with 3 of 5 rigs at 12-17 %: one working rig no longer lets a launch go."""
+    charge = {"device_code": "VC1", "device_type": "vector_charge", "location": "SOL-KUIPER-001", "status": "idle",
+              "tags": ["fleet:rc"], "features": ["cruise"], "available_commands": ["detonate", "travel"]}
+    db, e = _setup(client, [rig("RIG1", "SOL-1", operational_capacity=12.0), rig("RIG2", "SOL-1", operational_capacity=17.0),
+                            rig("RIG3", "SOL-1", operational_capacity=60.0), charge], {},
+                   {"launch_at": "SOL-3", "auto_launch": True})
+    f = client.portal.call(e.fleets)
+    f[0]["chase_run"] = {"searched": {"SOL": iso(0)}, "read": {"SOL": iso(0)},
+                         "marked": {"SOL-KUIPER-001": {"star": "SOL", "composition": "ice", "mass_class": "medium",
+                                                       "found_at": iso(0)}}}
+    client.portal.call(e.save_fleets, f)
+    out = client.portal.call(e.rock_chase_pass)
+    assert not any("SOL-KUIPER-001 at SOL-3" in x for x in out), out
+    assert "fewer than half" in client.portal.call(e.fleets)[0]["chase_run"]["launch_note"]
+
+
 def test_rocks_another_fleet_launched_are_left_to_it():
     """Health check 2026-12-18: Chaser_3 took the slots on Chaser_2's rocks."""
     launched = {"SOL-OBJ-1": {"by": "fleet Chaser_2"}, "SOL-OBJ-2": {"by": "fleet Chaser_3"}, "SOL-OBJ-3": {"by": "joe"}}

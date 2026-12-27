@@ -1010,10 +1010,10 @@ def create_mock(event_interval: float = 4.0) -> FastAPI:
 
     @app.get("/v1/devices/{code}/audit")
     async def audit(code: str, latest: bool = False, limit: int = 20):
-        rows = list(world.audit.get(code, []))
+        rows = [{**r, "id": str(r["id"])} if "id" in r else r for r in world.audit.get(code, [])]   # strings since v4.3.0
         if latest:
             rows = list(reversed(rows))
-        return ok({"audit": rows[:limit]})
+        return ok({"audit": rows[:limit], "next_cursor": str(len(rows)) if len(rows) > limit else None})
 
     def cancel_trip(code: str):
         d = next((x for x in world.devices if x["device_code"] == code), None)

@@ -2029,6 +2029,8 @@ class OpsRules:
 
     async def rock_commands(self, p: dict, state: dict, full: dict, rule: str = "asteroid_mining") -> list[str]:
         """Send rockmining.plan's start / retarget / stop orders; `state` and `full` are updated in place."""
+        from . import rockmining as rm
+        from .engine_base import NO_SITE_RE
         dry = (await self.settings())["dry_run"]
         out: list[str] = []
         for kind, body in (("start", "start_mining"), ("retarget", "retarget"), ("stop", "deactivate")):
@@ -2050,8 +2052,19 @@ class OpsRules:
                     # unverified live: the words the game uses when a rock's slots are taken
                     if any(w in (err or "").lower() for w in ("slot", "full", "no room", "capacity")):
                         full[rock] = now_iso()
+                    if res and NO_SITE_RE.search(err or ""):
+                        # "No rares remaining at any active site" (live 2026-12-27: Chaser_4's 5 rigs at XANDUNYR-OBJ-124
+                        # asked again every pass for hours, our scan still listing rares): that resource rests at this rock
+                        dry = await self.db.kv_get("rock_dry", {}) or {}
+                        dry.setdefault(rock, {})[res] = now_iso()
+                        await self.db.kv_set("rock_dry", rm.dry_marks(dry))
                     out.append(f"{what} failed: {err}")
         return out
+
+    async def rock_dry(self) -> dict[str, dict[str, str]]:
+        """Resources the game lately said a rock has none of (rockmining.dry_marks), for rockmining.plan's `dry`."""
+        from . import rockmining as rm
+        return rm.dry_marks(await self.db.kv_get("rock_dry", {}) or {})
 
     async def rock_scan_jobs(self, scans: list[dict], rule: str = "asteroid_mining") -> list[str]:
         """Jobs for rockmining.plan's scans: a survey drone flies to the rock (unless it is there) and scans it."""
@@ -2096,7 +2109,8 @@ class OpsRules:
         busy = busy | {d["device_code"] for f in await self.fleets() if f.get("role") == ROLE
                        for d in fl.members(f, devices)}   # rock chasers work their own rigs and drones (rock_chase_pass)
         scans = await self.rock_scans()
-        p = rm.plan(objs, devices, cfg, busy, state, hosts, set(full), {r: s["at"] for r, s in scans.items()})
+        p = rm.plan(objs, devices, cfg, busy, state, hosts, set(full), {r: s["at"] for r, s in scans.items()},
+                    dry=await self.rock_dry())
         out = await self.rock_commands(p, state, full)
         for x in p["send"]:
             code, rock, res = x["code"], x["rock"], x["resource"]
