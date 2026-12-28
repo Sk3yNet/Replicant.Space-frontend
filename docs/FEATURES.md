@@ -731,8 +731,10 @@ Logistics fleets (Fleets › Logistics) have no missions: their devices deliver 
   stockpile returns.
 - **Two-day hub reserve** (1.617.0): each printing hub's busiest printing spot is kept at two days of what the hub used over
   the last two days (every drop counts: prints, charges, hand-offs; capped at 60,000 per resource; resources used under 200 a
-  day keep none). A request (hub upkeep category) is made once the hub holds less than 1.5 days of a resource, urgent below
-  half a day; the reserved pile is no source for other deliveries (`hubreserve.py`). Every free carrier is given one category that has work and keeps it until that category runs dry, so a small
+  day keep none). A request (its own *hub reserves* category since 2.10.1) is made once the hub holds less than 1.5 days of a resource, tier 1 below
+  half a day; reserve requests rank after a hub's own upkeep and get spare carriers only after every other category but
+  stockpile returns (2.10.1: a reserve asks for tens of thousands, so it kept ~40 carriers and starved hub upkeep 10-14 h);
+  a hub's own upkeep is always tier 1; the reserved pile is no source for other deliveries (`hubreserve.py`). Every free carrier is given one category that has work and keeps it until that category runs dry, so a small
   category isn't starved by a big one (a category with work and no carrier takes one from the biggest).
 - **One carrier assignment** (1.410.0): devices bound for another place (tagged `to:`/`at:`, fleet members going home,
   relays and beacons going out) are requests in the same list as the materials: *device moves*, one per pick-up,

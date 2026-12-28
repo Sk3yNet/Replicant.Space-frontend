@@ -191,7 +191,7 @@ def upkeep_rows(devices: list[dict], stock: dict[str, dict[str, float]]) -> list
         out.append({"code": d.get("device_code"), "star": star_of(loc), "location": loc, "name": d.get("name"),
                     "capacity": None if cap is None else round(cap, 1), **n, "here": here,
                     "short": {k: round(v - here[k], 1) for k, v in n["target"].items() if here[k] < v},
-                    "urgent": cap is not None and cap < 50, "patrol": star_of(loc) in pat})
+                    "urgent": cap is not None and cap < 50, "patrol": star_of(loc) in pat, "hub_upkeep": True})
     out.sort(key=lambda r: (r["capacity"] if r["capacity"] is not None else 100, r["code"] or ""))
     return out
 

@@ -1,0 +1,36 @@
+"""2026-12-28: hub upkeep waited 10-14 h behind the 2-day reserves, which shared its lane and soaked up the carriers."""
+from rsweb import logistics as lg, wardhub as wh
+
+from test_hub_upkeep import _plan, hub
+from test_logistics import SURGE, dev
+
+RESERVE = {"code": "reserve:A", "location": "A-1", "target": {"carbon": 40000}, "urgent": True,
+           "label": "2-day reserve at A"}
+
+
+def test_hub_upkeep_is_tier_one_and_goes_before_an_urgent_reserve():
+    devs = [dev("F1", "cargo_freighter", "B-1", cargo_capacity=1000, **SURGE), dev("HV", "heaven_vessel", "A-1", **SURGE),
+            hub(cap=95)]
+    inv = {"A-1": {"carbon": 500, "structural": 900}, "B-1": {"carbon": 90000}}
+    up = wh.upkeep_rows(devs, inv) + [RESERVE]
+    p = _plan(devs, inv, up)
+    by = {r["id"]: r for r in p["requests"]}
+    assert by["upkeep:HUB1"]["tier"] == 1 and by["upkeep:HUB1"]["category"] == "upkeep"   # not urgent (95 %), still tier 1
+    assert by["upkeep:reserve:A"]["category"] == "reserves"
+    ids = [r["id"] for r in p["requests"]]
+    assert ids.index("upkeep:HUB1") < ids.index("upkeep:reserve:A")
+    assert any(x["req"] == "upkeep:HUB1" for x in p["runs"])   # the hub's few hundred units get a carrier
+
+
+def test_reserves_have_their_own_lane_and_come_last_but_returns():
+    assert "reserves" in lg.LANES and "reserves" in lg.CATEGORIES
+    assert lg.category({"kind": "upkeep", "tier": 1, "hub": "reserve:A", "reserve": True}) == "reserves"
+    assert lg.category({"kind": "upkeep", "tier": 1, "hub": "HUB1"}) == "upkeep"
+    assert lg.category({"kind": "upkeep", "tier": 2, "hub": "riker-stock"}) == "upkeep"
+
+
+def test_shop_stock_and_station_rows_keep_their_tiers():
+    up = [{"code": "riker-stock", "location": "A-1", "target": {"carbon": 100}, "urgent": False, "label": "stock"}]
+    reqs, _, _ = lg.requests(devices=[], bps={}, inventory={"B-1": {"carbon": 900.0}}, pos={}, contracts=[], trades=[],
+                             incoming={}, fleets=[], gather={}, busy_stars=set(), upkeep=up)
+    assert next(r for r in reqs if r["id"] == "upkeep:riker-stock")["tier"] == 2
