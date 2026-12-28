@@ -28,25 +28,6 @@ class LoadoutMixin:
                     if f["id"] not in had:
                         await self.log("fleets", f"home fleet of {f['home']} is now the stationed fleet {f['name']} "
                                                  f"(fleet:{f['id']}); its devices get the fleet tag on the next loadout pass")
-        if not raw.get(fl.MINING_PLAN_FLAG):
-            raw, items, changed = fl.mining_plan(raw, items, datetime.now(timezone.utc).isoformat(timespec="seconds"))
-            if changed:
-                await self.db.kv_set("fleets", items)
-                await self.db.kv_set("loadouts", raw)
-                await self.log("fleets", f"mining plan: {fl.TRIAL_FLEET} runs a 24 h trial with {fl.TRIAL_RIGS} rigs "
-                                         f"(its own loadout now)")
-        if not raw.get(fl.FOUR_RIGS_FLAG):
-            raw, items, changed = fl.four_rig_template(raw, items)
-            if changed:
-                await self.db.kv_set("fleets", items)
-                await self.db.kv_set("loadouts", raw)
-                await self.log("fleets", f"mining plan: the Mining template takes {fl.TEMPLATE_RIGS} rigs; "
-                                         f"{fl.TRIAL_FLEET} follows it again")
-        if not raw.get(fl.MOBILE_FLEET_UNDO):
-            raw, items, changed = fl.undo_mobile_fleet(raw, items)
-            if changed:
-                await self.db.kv_set("fleets", items)
-                await self.db.kv_set("loadouts", raw)
         cfg = normalize(raw)
         cfg["fleets"] = [fl.resolve_template(dict(f), cfg) for f in items]
         set_stationed({fl.fleet_tag(f["id"]): f["home"] for f in cfg["fleets"] if fl.stationed(f)})

@@ -526,17 +526,20 @@ async def diag_mcp_ctx(request: Request) -> dict:
 @router.post("/diag-mcp-settings", response_class=HTMLResponse)
 async def diag_mcp_settings(request: Request, action: str = Form(...), user: str = Depends(current_user)):
     db = request.app.state.db
-    if action not in ("create", "disable"):
+    if action not in ("create", "disable", "edit_on", "edit_off"):
         return HTMLResponse('<div class="result err">Unknown action.</div>', status_code=400)
     new = None
     async with _dm_lock:
         st = dm.normalize(await db.kv_get(dm.KV, {}))
         if action == "create":
             new = dm.new_secret(st)
+        elif action in ("edit_on", "edit_off"):
+            st["edit"] = action == "edit_on" and st["enabled"]
         else:
-            st.update(enabled=False, secret_hash=None, tokens=[])
+            st.update(enabled=False, secret_hash=None, tokens=[], edit=False)
         await db.kv_set(dm.KV, st)
-    await request.app.state.worker.automations.log("diag_mcp", f"Claude connector {'new secret' if new else 'turned off'} by {user}")
+    what = {"create": "new secret", "disable": "turned off", "edit_on": "edits allowed", "edit_off": "read-only again"}[action]
+    await request.app.state.worker.automations.log("diag_mcp", f"Claude connector {what} by {user}")
     return partial(request, "partials/diag_mcp_card.html", **await diag_mcp_ctx(request), dm_secret=new)
 
 
@@ -628,9 +631,9 @@ async def dm_endpoint(request: Request, slug: str):
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
     if isinstance(body, list):
-        out = [r for r in [await dm.rpc(request.app, m) for m in body] if r is not None]
+        out = [r for r in [await dm.rpc(request.app, m, st["edit"]) for m in body] if r is not None]
     else:
-        out = await dm.rpc(request.app, body)
+        out = await dm.rpc(request.app, body, st["edit"])
     if not out:
         return Response(status_code=202)
     return JSONResponse(out)

@@ -614,10 +614,8 @@ rock chaser / trade post / terraformer / bootstrap), a home and a loadout (its o
   free pool carrier within 150 ly does (a mobile fleet seats 36), that one comes for them all instead (2.7.0). Auto-relocate picks no new home while a move together runs, and never a home any fleet left as dry in the last 24 h.
 - A move stays open until every member is there: reported when complete, and once if members are still missing after
   two hours.
-- Belt size (2.8.3, Joe 2026-12-27): a belt gives 5 searches about every 4–4.5 h, so the Mining template takes 4 rigs,
-  not 8 (a 3-rig trial at AENYRAR kept about 75 % of the output). The freed rigs opened 6 new belt fleets (Miner_11 on),
-  once: each took the best free system ranked from the hub with the most spare belt surveyors (weighted toward what
-  waiting prints lack, so conductive first); the loadout pass fills them from spares and prints the controllers.
+- Belt size (Joe 2026-12-27): a belt gives 5 searches about every 4–4.5 h, so about 4 rigs keep up with one (a 3-rig
+  trial kept about 75 % of an 8-rig fleet's output). Set the rig count in your Mining template.
 
 <br clear="right">
 
@@ -1155,12 +1153,19 @@ a read-only link (`/wallpaper/<id>/#key=…`). Options:
 | `layers` | the galaxy layers that are on, by the Galaxy page's checkbox ids without `opt-` (e.g. `labels,regions,mark-hub`); every other layer is off |
 | `follow` | a replicant name or code: the galaxy stays centered on it, gliding along while it travels; the system view shows the system it's in |
 
-### Claude connector (optional, read-only diagnostics)
+### Claude connector (optional diagnostics, edits opt-in)
 *Account › Claude connector* lets a Claude chat read this server's live state over MCP instead of an uploaded snapshot:
 devices (filter by code, type, status, star, tag or fleet), jobs, the automation log, notifications, fleets (one in full
 with its members), the last logistics pass, saved game events, the last commands sent, performance and the game read
-budget, and any stored value (secrets and key stores excepted). Read-only: no commands, no settings, and no game calls
-(everything comes from the app's own store, so it costs nothing of the read budget).
+budget, and any stored value (secrets and key stores excepted). Reading costs nothing of the game read budget: everything
+comes from the app's own store.
+
+It is read-only until you press *Allow edits* on the card (off by default, and off again after *Turn off*). Then one more
+tool, `fleet_settings`, changes a fleet the way the Fleets page does: home (a stationed fleet then moves there),
+template, stationed, auto-relocate, auto-prospect, cone and stay-near distance, survey advance, auto-scout with its count
+and radius, and the prospecting radius. It posts the page's own forms inside the server, so the same checks and side
+effects apply, sends the fleet's current values for everything it doesn't change, and logs each change in the
+automation log as "Claude connector". No other commands or settings are reachable. *Make read-only* takes it back.
 
 claude.ai signs in to connectors with OAuth, so the app serves a small OAuth server for one client. Turn it on to get a
 client secret, shown once and stored as a hash. In claude.ai: *Settings › Connectors › Add custom connector*, the

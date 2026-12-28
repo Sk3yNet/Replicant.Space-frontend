@@ -1,7 +1,9 @@
 <div class="card" id="diag-mcp-card" style="margin-top:14px">
-  <h2>Claude connector <span class="muted small">read-only diagnostics · {{ 'on' if dm.enabled else 'off' }}</span></h2>
+  <h2>Claude connector <span class="muted small">diagnostics · {{ ('on, edits allowed' if dm.edit else 'on, read-only') if dm.enabled else 'off' }}</span></h2>
   <p class="small muted">Lets Claude read this server's live state (devices, jobs, the automation log, notifications, fleets,
-    logistics, game events, timings) as a custom connector. Read-only: no commands, no settings, no game calls. The client
+    logistics, game events, timings) as a custom connector. Read-only unless you allow edits: then Claude can also change
+    a fleet's settings (home, template, stationed, relocate, scouting and prospecting) the way the Fleets page does, and
+    each change is written to the automation log. It never sends other game commands. The client
     secret is shown once and stored here only as a hash; a new secret or <i>Turn off</i> ends every Claude sign-in.</p>
   {% if dm_secret %}
   <div class="result ok">
@@ -16,7 +18,8 @@
   </table>
   <form class="row small" hx-post="/diag-mcp-settings" hx-target="#diag-mcp-card" hx-swap="outerHTML" style="gap:8px;margin-top:6px">
     <button name="action" value="create" {% if dm.enabled %}hx-confirm="Make a new client secret? Claude has to be signed in again with it."{% endif %}>{{ 'New client secret' if dm.enabled else 'Turn on and make a client secret' }}</button>
-    {% if dm.enabled %}<button class="ghost" name="action" value="disable" hx-confirm="Turn the Claude connector off? Every Claude sign-in ends.">Turn off</button>{% endif %}
+    {% if dm.enabled %}{% if dm.edit %}<button class="ghost" name="action" value="edit_off">Make read-only</button>{% else %}<button class="ghost" name="action" value="edit_on" hx-confirm="Let Claude change fleet settings through the connector?">Allow edits</button>{% endif %}
+    <button class="ghost" name="action" value="disable" hx-confirm="Turn the Claude connector off? Every Claude sign-in ends.">Turn off</button>{% endif %}
   </form>
   <p class="small muted" style="margin-top:6px">Claude Code: <span class="mono">claude mcp add --transport http replicant {{ dm_url }} --header "Authorization: Bearer &lt;secret&gt;"</span></p>
 </div>

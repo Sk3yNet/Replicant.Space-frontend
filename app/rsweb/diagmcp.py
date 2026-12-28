@@ -1,4 +1,4 @@
-"""Read-only diagnostics over MCP, so a Claude chat or thread can read the app's live state (Account › Claude connector).
+"""Diagnostics over MCP, so a Claude chat or thread can read the app's live state (Account › Claude connector).
 
 Nothing here calls the game or changes anything: every tool reads the app's own store (the cached device list, jobs,
 the automation log, notifications, saved game events, fleets, the last logistics pass, timings and the read budget).
@@ -14,7 +14,8 @@ claude.ai custom connectors sign in with OAuth, so the app is its own tiny OAuth
 The client secret is made on the Account page, shown once and stored only as a SHA-256 hash. The authorize step asks
 nothing (there's no Google sign-in on these paths): a code is worthless without the client secret and the PKCE verifier.
 The secret itself also works as a plain bearer token (Claude Code: `--header "Authorization: Bearer <secret>"`).
-Making a new secret or turning the connector off ends every token. `<slug>` is the wallpaper slug (wallpaper.slug()).
+Making a new secret or turning the connector off ends every token. The edit tools (diagedit.py) are listed and run only
+while the owner allows edits on the same card (kv diag_mcp `edit`, off by default and on turning off). `<slug>` is the wallpaper slug (wallpaper.slug()).
 """
 from __future__ import annotations
 
@@ -62,6 +63,7 @@ def _hash(s: str) -> str:
 def normalize(raw: Any) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     return {"enabled": bool(raw.get("enabled")) and bool(raw.get("secret_hash")), "secret_hash": raw.get("secret_hash"),
+            "edit": bool(raw.get("edit")),   # the edit tools (diagedit.py): off unless the owner allows them
             "created_at": raw.get("created_at"), "last_used": raw.get("last_used"),
             "tokens": [t for t in raw.get("tokens") or [] if isinstance(t, dict) and t.get("h") and (t.get("exp") or 0) > time.time()]}
 
@@ -530,8 +532,9 @@ def dump(v: Any) -> str:
     return s
 
 
-async def rpc(app, msg: Any) -> dict | None:
-    """One JSON-RPC message → its answer (None for a notification)."""
+async def rpc(app, msg: Any, edit: bool = False) -> dict | None:
+    """One JSON-RPC message → its answer (None for a notification). `edit`: the owner allowed the edit tools."""
+    from . import diagedit
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
@@ -547,19 +550,26 @@ async def rpc(app, msg: Any) -> dict | None:
         return ok({"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": SERVER_NAME, "version": ver.VERSION},
-                   "instructions": "Read-only view of a Replicant Space web client's live state (no game calls, no "
-                                   "commands). Start with overview; filter devices, jobs and fleets rather than "
-                                   "listing everything."})
+                   "instructions": ("View of a Replicant Space web client's live state (no game calls). "
+                                    + ("The owner allowed edits: fleet_settings changes a fleet as the Fleets page "
+                                       "does. Change only what the owner asked for. " if edit else
+                                       "Read-only: no commands, no settings. ")
+                                    + "Start with overview; filter devices, jobs and fleets rather than listing "
+                                      "everything.")})
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": TOOLS + (diagedit.TOOLS if edit else [])})
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
-        if name not in TOOL_NAMES:
+        if name in diagedit.TOOL_NAMES and not edit:
+            return ok({"content": [{"type": "text", "text": "Edits are off: the owner can allow them on Account › "
+                                                            "Claude connector."}], "isError": True})
+        if name not in TOOL_NAMES | diagedit.TOOL_NAMES:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"Unknown tool {name}"}}
         try:
-            out = await call(app, name, args if isinstance(args, dict) else {})
+            fn = diagedit.call if name in diagedit.TOOL_NAMES else call
+            out = await fn(app, name, args if isinstance(args, dict) else {})
             return ok({"content": [{"type": "text", "text": dump(out)}], "isError": "error" in out and len(out) <= 3})
         except Exception as e:   # a tool that trips over odd data answers with the error, not a 500
             return ok({"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True})

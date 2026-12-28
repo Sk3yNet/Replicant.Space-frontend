@@ -127,3 +127,52 @@ def test_stars_tool_filters_region_distance_presence_and_spacing():
     assert [s["name"] for s in star_query(stars, devs, {"region": "delta", "near": "HOME", "spacing": 8})["stars"]] == ["NEAR", "FAR"]
     assert [s["name"] for s in star_query(stars, devs, {"region": "none"})["stars"]] == ["HOME"]
     assert "error" in star_query(stars, devs, {"near": "NOWHERE"})
+
+
+def _call(client, token, name, args):
+    out = _rpc(client, token, "tools/call", {"name": name, "arguments": args}).json()["result"]
+    return out, out["content"][0]["text"]
+
+
+def test_edit_tools_only_when_allowed(client):
+    from rsweb import diagedit
+    eng = client.app.state.worker.automations
+    client.portal.call(eng.save_fleets, [
+        {"id": "surv", "name": "Surveyor 3", "role": "explore", "home": "SOLARES", "station": True, "wants": {},
+         "auto_scout": False, "scout_count": 4, "cone": 90},
+        {"id": "mine", "name": "Miner_1", "role": "mining", "home": "SOLARES", "station": False, "wants": {},
+         "auto_relocate": True, "auto_prospect": False, "cone": 45}])
+    secret = _secret(client)
+    names = {t["name"] for t in _rpc(client, secret, "tools/list").json()["result"]["tools"]}
+    assert "fleet_settings" not in names
+    out, text = _call(client, secret, "fleet_settings", {"fleet": "Surveyor 3", "auto_scout": True})
+    assert out["isError"] and "Edits are off" in text
+    # a forged in-process header is refused like any other request without sign-in
+    client.post("/fleets/surv/auto-scout", data={"auto_scout": "on"}, headers={diagedit.INTERNAL_HEADER: "guess"})
+    assert not next(x for x in client.portal.call(eng.fleets) if x["id"] == "surv")["auto_scout"]
+    r = client.post("/diag-mcp-settings", data={"action": "edit_on"}, headers=HX)
+    assert "edits allowed" in r.text and "Make read-only" in r.text
+    names = {t["name"] for t in _rpc(client, secret, "tools/list").json()["result"]["tools"]}
+    assert "fleet_settings" in names
+    # only the asked field changes: the scouting count and the other path settings stay
+    out, text = _call(client, secret, "fleet_settings", {"fleet": "Surveyor 3", "auto_scout": True})
+    got = json.loads(text)
+    assert not out["isError"] and got["changed"] == {"auto_scout": {"before": False, "after": True}}, got
+    f = next(x for x in client.portal.call(eng.fleets) if x["id"] == "surv")
+    assert f["auto_scout"] and f["scout_count"] == 4 and f["cone"] == 90
+    out, text = _call(client, secret, "fleet_settings", {"fleet": "Miner_1", "auto_prospect": True})
+    m = next(x for x in client.portal.call(eng.fleets) if x["id"] == "mine")
+    assert m["auto_prospect"] and m["auto_relocate"] and m["cone"] == 45
+    # a field that doesn't fit the role changes nothing
+    out, text = _call(client, secret, "fleet_settings", {"fleet": "Miner_1", "auto_scout": True, "cone": 30})
+    assert out["isError"] and "auto_scout" in text
+    assert next(x for x in client.portal.call(eng.fleets) if x["id"] == "mine")["cone"] == 45
+    # a home change goes through the page's edit form
+    out, text = _call(client, secret, "fleet_settings", {"fleet": "mine", "home": "falquoryx"})
+    assert json.loads(text)["changed"]["home"] == {"before": "SOLARES", "after": "FALQUORYX"}, text
+    log = client.portal.call(client.app.state.db.kv_get, "automation_log", [])
+    assert any("Claude connector: fleet Miner_1" in e["text"] for e in log)
+    # turning the connector off takes edits away for the next secret too
+    client.post("/diag-mcp-settings", data={"action": "disable"}, headers=HX)
+    secret = _secret(client)
+    assert "fleet_settings" not in {t["name"] for t in _rpc(client, secret, "tools/list").json()["result"]["tools"]}

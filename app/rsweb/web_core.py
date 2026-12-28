@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import secrets
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -66,6 +67,10 @@ async def auth_error_handler(request: Request, exc: AuthError):
 
 def current_user(request: Request) -> str:
     s = request.app.state.settings
+    from . import diagedit
+    tok = request.headers.get(diagedit.INTERNAL_HEADER)
+    if tok and secrets.compare_digest(tok, diagedit.INTERNAL_TOKEN):
+        return diagedit.USER   # an edit from the Claude connector, made in this process (diagedit.py)
     email = (request.headers.get(s.auth_header) or "").strip().lower()
     if not email and s.dev_user:
         email = s.dev_user.lower()
