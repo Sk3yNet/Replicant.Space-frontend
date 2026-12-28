@@ -22,8 +22,8 @@ def test_hub_upkeep_is_tier_one_and_goes_before_an_urgent_reserve():
     assert any(x["req"] == "upkeep:HUB1" for x in p["runs"])   # the hub's few hundred units get a carrier
 
 
-def test_reserves_have_their_own_lane_and_come_last_but_returns():
-    assert "reserves" in lg.LANES and "reserves" in lg.CATEGORIES
+def test_reserves_get_no_lane_of_their_own():
+    assert "reserves" not in lg.LANES and "reserves" in lg.CATEGORIES
     assert lg.category({"kind": "upkeep", "tier": 1, "hub": "reserve:A", "reserve": True}) == "reserves"
     assert lg.category({"kind": "upkeep", "tier": 1, "hub": "HUB1"}) == "upkeep"
     assert lg.category({"kind": "upkeep", "tier": 2, "hub": "riker-stock"}) == "upkeep"
@@ -34,3 +34,17 @@ def test_shop_stock_and_station_rows_keep_their_tiers():
     reqs, _, _ = lg.requests(devices=[], bps={}, inventory={"B-1": {"carbon": 900.0}}, pos={}, contracts=[], trades=[],
                              incoming={}, fleets=[], gather={}, busy_stars=set(), upkeep=up)
     assert next(r for r in reqs if r["id"] == "upkeep:riker-stock")["tier"] == 2
+
+
+def test_a_reserve_takes_no_carrier_an_existing_need_could_use():
+    # one carrier, a contract needing carbon and an urgent reserve: the contract gets it
+    devs = [dev("F1", "cargo_freighter", "B-1", cargo_capacity=1000, **SURGE), dev("HV", "heaven_vessel", "A-1", **SURGE)]
+    inv = {"B-1": {"carbon": 90000}}
+    c = {"designation": "A-2-EVT-1", "location": "A-2", "price": {"carbon": 300}, "title": "c"}
+    p = lg.plan(fleets=__import__("test_logistics").FLEETS, devices=devs, bps=__import__("test_logistics").BPS,
+                inventory=inv, pos=__import__("test_logistics").POS, commandable={"A", "B"}, hosts={"HV": "R1"},
+                busy=set(), reach=100, contracts=[c], trades=[], incoming={}, replicants={"R1": {"location": "A-1"}},
+                drop=lambda s: f"{s}-1", upkeep=[RESERVE])
+    reqs = {x["req"] for x in p["runs"]}
+    assert "contract:A-2-EVT-1" in reqs and "upkeep:reserve:A" not in reqs
+    assert p["lanes"].get("F1") != "reserves"

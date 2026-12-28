@@ -178,11 +178,12 @@ TIERS = {0: "urgent", 1: "queued prints", 2: "local delivery", 3: "long-range tr
 CATEGORIES = {"stations": "station jobs", "devices": "device moves", "prints": "queued prints", "deals": "trades & contracts", "rescues": "rescues", "shop": "shop listings",
               "repairs": "repair patrols", "upkeep": "hub upkeep", "reserves": "hub reserves", "returns": "stockpile returns",
               "urgent": "urgent: evacuations, awaited devices, station jobs, Sol trades, stalled prints"}
-LANES = ("stations", "devices", "prints", "deals", "rescues", "shop", "repairs", "upkeep", "reserves")
+LANES = ("stations", "devices", "prints", "deals", "rescues", "shop", "repairs", "upkeep")
 # Joe 2026-12-28: a hub's own upkeep (a few hundred units at its spot) waited 10-14 h behind the 2-day reserves, which
 # shared its lane and took ~40 carriers (a reserve asks for tens of thousands, so its lane never ran dry). The upkeep
-# that keeps a hub working is tier 1 and goes first; reserves (hubreserve) are their own lane and take leftover
-# carriers only after every other category but stockpile returns.
+# that keeps a hub working is tier 1 and goes first. Reserves (hubreserve) never come before an existing need (Joe
+# 2026-12-28): they are no lane, so no carrier is set aside for them, and they take only carriers every other category
+# but stockpile returns left free; a carrier that took one goes back to the pool next pass.
 RESERVE_PREFIX = "reserve:"
 PATROL_LOAD = 6                # worn devices one patrolling repair device looks after (upkeep.report's "covered")
 KEPT_OUT = ("system_ward", "system_hub")   # at work where they stand, like placed relays and beacons: never "rescued"
@@ -1730,7 +1731,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
         c, s = d["device_code"], fl.seats(d, devices)
         if cat == "stations":   # resources, devices or the replicant that completes the job
             return room(d) >= 1 or c in hosts or can_surge(d)
-        if cat in ("prints", "deals", "upkeep", "reserves"):   # cargo, a ride for haulers, or an escort
+        if cat in ("prints", "deals", "upkeep"):   # cargo, a ride for haulers, or an escort
             return room(d) >= 1 or bool(held(d)) or c in hosts or (can_surge(d) and s["attach"] > 0)
         if cat == "shop":
             return can_surge(d) and c in hosts
@@ -1783,7 +1784,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
             attempt(r, fn)
     cats = sorted({r["category"] for r, _ in tasks} - {"urgent"},
                   key=lambda k: (k == "returns", k == "reserves", min(r["tier"] for r, _ in tasks if r["category"] == k),
-                                 (LANES + ("returns",)).index(k)))
+                                 (LANES + ("reserves", "returns")).index(k)))
     for k in cats:
         if k in LANES:
             view(k)
