@@ -99,6 +99,10 @@ def plan(devices: list[dict], bps: dict[str, dict], inventory: dict[str, dict], 
         for r, v in cost.items():
             give[f["location"]][r] = give[f["location"]].get(r, 0.0) - v
     load = {f["device_code"]: pq.load_seconds(f, bps) for f in lend}
+    spare_total: dict[str, float] = {}   # what every stockpile can give away, for a hub short of something
+    for left in give.values():
+        for r, v in left.items():
+            spare_total[r] = spare_total.get(r, 0.0) + max(0.0, v)
     out: list[dict] = []
     for f, it, cost in reversed(short):   # the back of the queue first: the stockpile reaches those last
         if len(out) >= limit:
@@ -126,21 +130,35 @@ def plan(devices: list[dict], bps: dict[str, dict], inventory: dict[str, dict], 
             if d_dest > reach or d_mat >= 1e9:
                 continue
             gl = give.get(g["location"]) or {}
-            # how many it can pay for: all of a print in the game's queue (it comes off whole), else part of a kept order
-            k = min([q] + [int(max(0.0, gl.get(r, 0.0)) // v) for r, v in unit.items() if v > 0])
-            if k < 1 or (k < q and not it["extra"].get("virtual")):
-                continue
             # an in-system hop counts as 1 ly either way
             device_ly = max(d_dest, 1.0 if there != dest else 0.0) - _dist(here, dest, pos)
             materials_ly = loads * max(d_mat, 1.0)
-            if device_ly * q >= materials_ly:
+            whole = not it["extra"].get("virtual")   # a print in the game's queue comes off whole
+            opts = []
+            # how many it can pay for: all of a print in the game's queue, else part of a kept order
+            k = min([q] + [int(max(0.0, gl.get(r, 0.0)) // v) for r, v in unit.items() if v > 0])
+            if k >= 1 and not (whole and k < q):
+                opts.append((k, 0, {}))
+            # a hub short of something else may still take it (Joe 2026-12-28: NIO's emitters lack 3,500 conductive
+            # each, ISOLITHOR has the conductive but lacks 1,500 rares, which NIO has plenty of): as many as it can pay
+            # for in what the waiting factory lacks, when hauling what it lacks itself plus flying the device beats
+            # hauling the waiting factory's lack
+            kp = min([q] + [int(max(0.0, gl.get(r, 0.0)) // unit[r]) for r in lack if unit.get(r, 0) > 0])
+            if kp > k and not (whole and kp < q):
+                dlack = {r: v * kp - max(0.0, gl.get(r, 0.0)) for r, v in unit.items()
+                         if v * kp - max(0.0, gl.get(r, 0.0)) >= 1}
+                if all(spare_total.get(r, 0.0) >= v for r, v in dlack.items()):   # someone can send what it lacks
+                    opts.append((kp, math.ceil(sum(dlack.values()) / LOAD), {r: math.ceil(v) for r, v in dlack.items()}))
+            opts = [o for o in opts if device_ly * o[0] + o[1] * max(d_mat, 1.0) < materials_ly * o[0] / q]
+            if not opts:
                 continue
-            key = (device_ly, -k, load.get(g["device_code"], 0.0), g["device_code"])
+            k, short_loads, dlack = max(opts, key=lambda o: o[0])
+            key = (short_loads > 0, device_ly, -k, load.get(g["device_code"], 0.0), g["device_code"])
             if best is None or key < best[0]:
-                best = (key, g, device_ly, materials_ly, k)
+                best = (key, g, device_ly, materials_ly, k, dlack, short_loads)
         if not best:
             continue
-        _, g, device_ly, materials_ly, k = best
+        _, g, device_ly, materials_ly, k, dlack, short_loads = best
         for r, v in unit.items():   # the donor pays it now; the waiting factory no longer needs it
             give[g["location"]][r] = give[g["location"]].get(r, 0.0) - v * k
             give[f["location"]][r] = give[f["location"]].get(r, 0.0) + v * k
@@ -148,7 +166,8 @@ def plan(devices: list[dict], bps: dict[str, dict], inventory: dict[str, dict], 
         share = k / q
         out.append({"factory": f["device_code"], "location": f["location"], "item": it, "n": k, "to": g["device_code"],
                     "to_location": g["location"], "dest": dest, "lack": {r: math.ceil(v * share) for r, v in lack.items()},
-                    "loads": math.ceil(loads * share), "device_ly": round(device_ly), "materials_ly": round(materials_ly * share)})
+                    "loads": math.ceil(loads * share), "device_ly": round(device_ly), "materials_ly": round(materials_ly * share),
+                    "donor_lack": dlack, "donor_loads": short_loads})
     return out
 
 
@@ -159,4 +178,6 @@ def describe(r: dict) -> str:
     t = f"{n}× {t}" if n > 1 else t
     return (f"{t} for {r['dest']}: moved from {r['factory']} ({r['location']}, short {lack}) to {r['to']} "
             f"({r['to_location']}): the device flies ~{r['device_ly']:,} ly more instead of {r['loads']} freighter "
-            f"load(s) over ~{r['materials_ly']:,} ly")
+            f"load(s) over ~{r['materials_ly']:,} ly"
+            + (f"; it brings in {', '.join(f'{v:g} {k}' for k, v in sorted(r['donor_lack'].items()))} "
+               f"({r['donor_loads']} load(s)) instead" if r.get("donor_lack") else ""))

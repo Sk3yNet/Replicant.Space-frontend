@@ -107,4 +107,13 @@ def test_hub_reserve_rows_become_logistics_requests():
                                  upkeep=up)
     r = next(x for x in reqs if x["id"] == "upkeep:reserve:SOLARES")
     assert r["need"] == {"volatiles": 3200.0} and r["tier"] == 2
-    assert "volatiles" not in (spare.get("SOLARES-BELT-1") or {})   # the hub's pile is reserved
+    # 2.10.2 (Joe 2026-12-28): a reserve holds back nothing an existing need wants, so the hub's pile is spare to
+    # them (another hub's reserve never takes it: logistics.plan sources_ok)
+    assert spare["SOLARES-BELT-1"]["volatiles"] == 7900.0
+    # and it asks only for what is left over after the existing needs
+    c = {"designation": "EV1", "location": "SOLARES-4", "title": "Big", "price": {"volatiles": 340000}}
+    reqs, _, _ = lg.requests(devices=[], bps={}, inventory={"SOLARES-BELT-1": {"volatiles": 7900.0},
+                                                             "FALQUORYX-BELT-1": {"volatiles": 328000.0}},
+                             pos={}, contracts=[c], trades=[], incoming={}, fleets=[], gather={}, busy_stars=set(),
+                             upkeep=up)
+    assert not any(x["id"] == "upkeep:reserve:SOLARES" for x in reqs)

@@ -191,6 +191,7 @@ REPAIR_ALONE_BELOW = 70.0     # a repair patrol goes to a system with one worn d
 MIN_LOAD = 0.25               # a cross-system print delivery leaves with its hold at least this full (or all that's wanted)
 LONG_HAUL_LY = 15.0            # beyond this a part load waits even when a print is stalled for materials
 BIG_RIDE_SEATS = 4             # rides with more attach seats (mobile fleets, surge carriers) tow haulers only as a last resort
+FULL_LOAD = 500.0              # a cargo freighter's hold: a system sparing less is a sliver when nothing covers a need
 SMALL_SHARE = 0.5              # a carrier holding less than this share of a pile waits for a bigger one that's busy
 RELAY_HOP = 7.5                # distances compared in relay hops: anything in the same hop counts as equally near
 RESCUE_NEAR_LY = 15.0          # a rescue carrier with seats to spare also picks up devices stranded this near
@@ -316,6 +317,11 @@ def _paced(cost: dict, have: dict, prints: int, factories: int, avail: dict | No
         return full
     ahead = min(1.0, have.get(low, 0.0) / cost[low] + max(0.1, max(1, factories) / prints))
     return _short({r: (n if r == low else n * ahead) for r, n in cost.items()}, have)
+
+
+def is_reserve(u: dict) -> bool:
+    """A 2-day reserve (hubreserve.rows, or its request), not a hub's own upkeep."""
+    return str(u.get("code") or u.get("hub") or "").startswith("reserve:")
 
 
 def _add(a: dict, b: dict, sign: float = 1.0) -> dict:
@@ -532,6 +538,8 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
     upkeep = [u for u in upkeep or [] if u.get("location") and u.get("target")]
     held = {l: dict(e) for l, e in costs.items()}
     for u in upkeep:   # a hub's pile is spoken for like a factory's
+        if is_reserve(u):   # a 2-day reserve holds back nothing an existing need wants (Joe 2026-12-28)
+            continue
         e = held.setdefault(u["location"], {"cost": {}})
         e["cost"] = _add(e.get("cost") or {}, u["target"])
     spare, reserve = surplus(inventory, held)
@@ -591,8 +599,27 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
                     "times": t.get("times", 1),
                     "devices_short": t.get("devices_short", False), "supply_note": t.get("supply_note") or "",
                     "rewards": as_amounts(t.get("rewards") or {}), "reward_devices": t.get("reward_devices") or {}})
+    # what the existing needs ask for, account-wide: a 2-day reserve only asks for what is left over after them (Joe
+    # 2026-12-28: "they should not have priority over an existing need"; 26 carriers hauled ISOLITHOR's conductive to
+    # FALQUORYX's reserve while NIO's stalled emitter prints lacked 131k of it)
+    asks: dict[str, float] = {}
+    for r in out:
+        for x, q in (r.get("need") or {}).items():
+            asks[x] = asks.get(x, 0.0) + q
+    for u in upkeep:
+        if not is_reserve(u):
+            for x, q in _short(u["target"], have(u["location"])).items():
+                asks[x] = asks.get(x, 0.0) + q
     for u in upkeep:
         need = _short(u["target"], have(u["location"]))
+        if need and is_reserve(u):
+            held_back = {x: q for x, q in need.items() if account.get(x, 0.0) - asks.get(x, 0.0) < q}
+            need = {x: math.floor(min(q, account.get(x, 0.0) - asks.get(x, 0.0))) for x, q in need.items()}
+            need = {x: q for x, q in need.items() if q >= 1}
+            for x, q in need.items():
+                asks[x] = asks.get(x, 0.0) + q
+            if held_back and not need:
+                continue
         if need:
             kind = u.get("kind") or "upkeep"   # "job": a station job's resources (stations.logistics_rows)
             reserve = str(u["code"]).startswith(RESERVE_PREFIX)
@@ -1061,6 +1088,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                 kept.setdefault(l, {})[x] = kept.get(l, {}).get(x, 0.0) + back
         released.clear()
     phase = {"scarce": False}
+    reserve_spots = {u.get("location") for u in upkeep or [] if is_reserve(u) and u.get("location")}
 
     def deliver(r: dict) -> None:
         if r["skipped"]:
@@ -1158,14 +1186,21 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
         def sources_ok(l: str) -> bool:
             if r["kind"] == "return":
                 return l in (r.get("_piles") or {r.get("from")})
+            if l in reserve_spots and is_reserve(r):   # a reserve never takes another hub's (no shuffling between them)
+                return False
             # piles beyond the network count while a replicant is free to go along
             if l == dest or not in_reach(star_of(l), dstar, pos, reach):   # never a pile beyond the sector range
                 return False
             return star_of(l) in commandable or can_escort()
         assigned = bool(r.get("_assigned"))
         shuttle = False   # a carrier on this run comes back for the rest: no far one is sent this pass
+        # systems no carrier could load at this pass: the request tries the next one instead of giving up (Joe
+        # 2026-12-28: NIO's 38 emitters gave up on a 7-unit pile no carrier reached and never got to ISOLITHOR's 91k)
+        no_carrier: set[str] = set()
+        no_carrier_why = ""
         while need:
-            piles = [l for l, s in spare.items() if sources_ok(l) and any(s.get(x, 0) >= 1 for x in need)]
+            piles = [l for l, s in spare.items() if sources_ok(l) and star_of(l) not in no_carrier
+                     and any(s.get(x, 0) >= 1 for x in need)]
             # a system that can spare all of it first (the destination's own system before any): the rest comes from
             # farther anyway, so a near sliver only adds a trip (live 2026-10-28: three freighters for one Geothermal
             # Surplus contract, two of them for 19 and 10 units from KELCERUM-BELT-1)
@@ -1174,13 +1209,22 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                 for x in need:
                     has[star_of(l)][x] += spare[l].get(x, 0.0)
             covers = {st_: all(h[x] >= q for x, q in need.items()) for st_, h in has.items()}
+            # a system that can't spare a full load (or all of the need) is a sliver: when no system covers the need,
+            # the ones giving a full trip go first (live 2026-12-28: 131k conductive for NIO went to piles of 7 and
+            # 168 nearby while ISOLITHOR spared 91k)
+            whole = sum(need.values())
+            sliver = {st_: sum(min(h[x], q) for x, q in need.items()) < min(FULL_LOAD, whole) - 1e-9
+                      for st_, h in has.items()}
             if r.get("_piles"):   # a system's stray piles: body by body, so a cargo device's stops stay near each other
                 piles.sort(key=lambda l: (round(_dist(star_of(l), star_of(r.get("from")), pos), 3), _body_order(l)))
             else:
-                piles.sort(key=lambda l: (l != r.get("source"), star_of(l) != dstar, not covers[star_of(l)], _dist(star_of(l), dstar, pos),
+                piles.sort(key=lambda l: (l != r.get("source"), star_of(l) != dstar, not covers[star_of(l)],
+                                          sliver[star_of(l)], _dist(star_of(l), dstar, pos),
                                           -sum(spare[l].get(x, 0) for x in need), l))
             if not piles:
-                if not assigned:
+                if not assigned and no_carrier_why:
+                    unmet.append({"req": r["id"], "why": no_carrier_why})
+                elif not assigned:
                     unmet.append({"req": r["id"], "why": "no stockpile can spare " + ", ".join(f"{q:g} {x}" for x, q in sorted(need.items()))
                                   + " (home systems keep what their own prints need)"})
                 break
@@ -1388,6 +1432,10 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
                     seats -= 1
                 group.append({"code": code, "legs": legs, "carry": carry, "rides": rides_it, "dev": cargo, "room": room(cargo)})
             if not group:
+                if not waits and not r.get("_piles"):   # no carrier for this system: try the next one
+                    no_carrier.add(fstar)
+                    no_carrier_why = no_carrier_why or no_cargo_why(first, fstar, dest, same)
+                    continue
                 if not assigned and not waits:
                     unmet.append({"req": r["id"], "why": no_cargo_why(first, fstar, dest, same)})
                 break
@@ -2005,12 +2053,21 @@ def backhaul(runs: list[dict], spare: dict[str, dict[str, float]], gather: dict[
     # a pile some request delivers to is no stray (live 2026-10-28: F10B1A2F dropped 200 silicates at RILXORAE-3 for
     # Dyson Swarm Seed and took the 500 conductive an earlier trip had left there back to FALQUORYX, again and again)
     kept = {r["to"] for r in reqs if r.get("to") and r["kind"] != "return"} | {r["to"] for r in runs if r.get("to")}
+    # what each hub's prints still lack, by the spot that asks: a carrier that brought a load from one hub to another
+    # takes back what the first one lacks and the second can spare (Joe 2026-12-28: freighters hauled ISOLITHOR's
+    # conductive to FALQUORYX and NIO and flew back empty while ISOLITHOR's prints waited for NIO's rares)
+    hub_lacks: dict[str, list[tuple[str, dict[str, float]]]] = defaultdict(list)
+    for r in reqs:
+        if r["kind"] == "print" and r.get("to") and not r.get("skipped") and star_of(r["to"]) in gather:
+            hub_lacks[star_of(r["to"])].append((r["to"], {x: float(q) for x, q in (r.get("need") or {}).items() if q >= 1}))
     for run in runs:
         cargos = [c for c in run.get("cargos") or [] if not c.get("rides")]
         dstar = star_of(run.get("to"))
         if (run.get("kind") not in BACKHAUL_KINDS or run.get("ami") or not cargos or run.get("back") or run.get("ride")
-                or dstar in gather
                 or (run.get("rewards") and run.get("home")) or dstar not in commandable):
+            continue
+        if dstar in gather:
+            _hub_backhaul(run, cargos, dstar, spare, hub_lacks, by, bpl, commandable)
             continue
         hub = min(hubs, key=lambda h: (_dist(dstar, h, pos), h))
         home_d = _dist(dstar, hub, pos)
@@ -2038,6 +2095,57 @@ def backhaul(runs: list[dict], spare: dict[str, dict[str, float]], gather: dict[
                 takes[c["code"]] = take
         if takes:
             run["backhaul"] = {"pile": pile, "to": gather[hub], "takes": takes}
+
+
+def back_meta(run: dict) -> dict:
+    """{"back": {"to", "carry"}} for a run's load on the way back (job meta: counted as on its way there)."""
+    bh = run.get("backhaul")
+    if not bh:
+        return {}
+    tot: dict[str, int] = {}
+    for take in bh["takes"].values():
+        for x, q in take.items():
+            tot[x] = tot.get(x, 0) + q
+    return {"back": {"to": bh["to"], "carry": tot}}
+
+
+def _hub_backhaul(run: dict, cargos: list[dict], dstar: str, spare: dict[str, dict[str, float]],
+                  hub_lacks: dict[str, list[tuple[str, dict[str, float]]]], by: dict[str, dict], bpl: list[dict],
+                  commandable: set[str]) -> None:
+    """A run from one hub's system to another's: on the way back its ships load, at the drop-off system's piles, what
+    the source hub's prints lack (only that, and no more than they lack), and deposit it at the print's spot."""
+    from . import cargo as cg
+    src = {star_of(g.get("pile")) for c in cargos for g in c.get("legs") or [] if g.get("pile")}
+    if len(src) != 1:
+        return
+    home = next(iter(src))
+    if home == dstar or home not in commandable or not hub_lacks.get(home):
+        return
+    # only a way back: ships that start from the source system (else it's a new trip, which a request plans better)
+    if any(star_of((by.get(c["code"]) or {}).get("location")) != home for c in cargos):
+        return
+    to, want = hub_lacks[home][0]
+    piles = sorted((l for l, s_ in spare.items() if star_of(l) == dstar
+                    and any(s_.get(x, 0.0) >= 1 for x, q in want.items() if q >= 1)),
+                   key=lambda l: (-sum(min(spare[l].get(x, 0.0), q) for x, q in want.items()), l))
+    if not piles:
+        return
+    pile = piles[0]
+    takes = {}
+    for c in cargos:
+        room_ = float(cg.capacity_of(by.get(c["code"]) or {}, bpl, None) or c.get("room") or 0.0)
+        take = {}
+        for x in sorted(want, key=lambda x: -want[x]):
+            n = math.floor(min(want[x], spare[pile].get(x, 0.0), room_))
+            if n >= 1:
+                take[x] = n
+                room_ -= n
+                want[x] -= n
+                spare[pile][x] -= n
+        if take:
+            takes[c["code"]] = take
+    if takes:
+        run["backhaul"] = {"pile": pile, "to": to, "takes": takes}
 
 
 def holds_replicant(d: dict, devices: list[dict]) -> bool:

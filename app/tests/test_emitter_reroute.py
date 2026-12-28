@@ -27,9 +27,16 @@ def test_contract_prints_move_and_a_kept_order_moves_what_the_other_hub_can_pay(
     inv = {"NIO-3-L4": {"conductive": 1228, "rares": 99999, "structural": 99999},
            "ISOLITHOR-BELT-1": {"conductive": 195949, "rares": 36512, "structural": 642000}}
     out = rr.plan([nio, iso], BP, inv, POS, FLEETS, 1728)
-    assert len(out) == 1 and out[0]["factory"] == "A0000001" and out[0]["to"] == "B0000001"
-    assert out[0]["item"]["extra"]["virtual"] and out[0]["n"] == 24   # 36,512 rares pay for 24
-    assert out[0]["dest"] == "EILAIWO" and "24× harmonic emitter" in rr.describe(out[0])
+    assert out[0]["factory"] == "A0000001" and out[0]["to"] == "B0000001"
+    # 36,512 rares pay for 24; its conductive pays for all 54, and the rest of the rares come from NIO (2.10.2)
+    assert out[0]["item"]["extra"]["virtual"] and out[0]["n"] == 54 and out[0]["donor_lack"] == {"rares": 44488}
+    assert out[0]["dest"] == "EILAIWO" and "54× harmonic emitter" in rr.describe(out[0])
+    assert "brings in 44488 rares" in rr.describe(out[0])
+    # with nobody able to send the rares, only the 24 it can pay for move
+    inv["NIO-3-L4"]["rares"] = 0
+    out = rr.plan([nio, iso], BP, inv, POS, FLEETS, 1728)
+    assert out[0]["n"] == 24 and not out[0]["donor_lack"]
+    inv["NIO-3-L4"]["rares"] = 99999
     # with rares for 60 the whole kept order and then the print in the game's queue move
     inv["ISOLITHOR-BELT-1"]["rares"] = 90000
     out = rr.plan([nio, iso], BP, inv, POS, FLEETS, 1728)
@@ -37,6 +44,20 @@ def test_contract_prints_move_and_a_kept_order_moves_what_the_other_hub_can_pay(
     # a print in the game's queue moves whole or not at all
     nio["print_queue"] = [{"device_type": "harmonic_emitter", "quantity": 3, "tags": TAGS}]
     inv["ISOLITHOR-BELT-1"]["rares"] = 3000
+    inv["ISOLITHOR-BELT-1"]["conductive"] = 9000   # conductive for 2 of 3, rares for 2 of 3
+    assert rr.plan([nio, iso], BP, inv, POS, FLEETS, 1728) == []
+    inv["ISOLITHOR-BELT-1"]["conductive"] = 10500   # conductive for all 3: it moves whole, NIO sends 1,500 rares
+    out = rr.plan([nio, iso], BP, inv, POS, FLEETS, 1728)
+    assert [m["n"] for m in out] == [3] and out[0]["donor_lack"] == {"rares": 1500}
+
+
+def test_a_print_stays_when_hauling_the_other_hubs_lack_costs_more():
+    """Short only a little at the waiting factory and a lot at the other hub: it stays."""
+    nio = fac("A0000001", "NIO-3-L4", [{"device_type": "harmonic_emitter", "tags": TAGS}], "gamma-hub",
+              "waiting_for_resources")
+    iso = fac("B0000001", "ISOLITHOR-BELT-1", [], "delta-hub")
+    inv = {"NIO-3-L4": {"conductive": 3000, "rares": 99999, "structural": 99999},
+           "ISOLITHOR-BELT-1": {"conductive": 9999, "rares": 0, "structural": 0}}
     assert rr.plan([nio, iso], BP, inv, POS, FLEETS, 1728) == []
 
 

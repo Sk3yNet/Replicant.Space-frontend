@@ -580,7 +580,10 @@ rock chaser / trade post / terraformer / bootstrap), a home and a loadout (its o
     what's missing (one freighter load per 500 units, flown from that hub; a tie stays). Only prints that name where they
     go (fleet:, to:, at:) move, contract prints too (2.8.0; never components), and only within the sector range of the
     device's destination. The prints the stockpile would reach last move first, and an order of several kept in the
-    app's queue moves as many as the other hub can pay for (the rest stays). The new print is queued first, then the old
+    app's queue moves as many as the other hub can pay for (the rest stays). A hub short of something else takes it too
+    (2.10.2) when it can pay what the waiting factory lacks, someone can send what it lacks itself, and hauling that plus
+    the device's longer flight costs less (NIO's emitters lacked 3,500 conductive each; ISOLITHOR lacked 1,500 rares,
+    which NIO holds plenty of). The new print is queued first, then the old
     one taken off; a contract's order follows it. The log says what moved and why.
   - Any fleet or ward / relay order can take it (wards are only printed, never activated); once taken for a fleet or a
     system it loses both tags.
@@ -735,7 +738,9 @@ Logistics fleets (Fleets › Logistics) have no missions: their devices deliver 
   half a day; reserves never come before an existing need (Joe): they have no carriers of their own and take only those
   every other category but stockpile returns left free (2.10.1: a reserve asks for tens of thousands, so in the hub upkeep
   category it kept ~40 carriers and starved hub upkeep 10-14 h);
-  a hub's own upkeep is always tier 1; the reserved pile is no source for other deliveries (`hubreserve.py`). Every free carrier is given one category that has work and keeps it until that category runs dry, so a small
+  a hub's own upkeep is always tier 1. A reserve holds back no stock and asks only for what the existing needs
+  (prints, contracts, trades, hub upkeep) leave over account-wide, so it never takes what a waiting print lacks; its
+  pile is a source for those needs but never for another hub's reserve (2.10.2, `hubreserve.py`). Every free carrier is given one category that has work and keeps it until that category runs dry, so a small
   category isn't starved by a big one (a category with work and no carrier takes one from the biggest).
 - **One carrier assignment** (1.410.0): devices bound for another place (tagged `to:`/`at:`, fleet members going home,
   relays and beacons going out) are requests in the same list as the materials: *device moves*, one per pick-up,
@@ -787,7 +792,9 @@ Logistics fleets (Fleets › Logistics) have no missions: their devices deliver 
    holds 20,000 of (and no print there lacks) only fills room left on those trips, or goes on carriers nothing else
    needs. With no gather point, the page says so. A delivery outside a hub's system
    also brings a stray pile near its drop-off (same system or one relay hop) back to the nearest printing hub on the
-   way back, instead of flying home empty (*on the way back …* in the job row).
+   way back, instead of flying home empty (*on the way back …* in the job row). A delivery from one hub's system to
+   another's brings back, on ships that started from the first, what that hub's prints lack and the second can spare
+   (2.10.2; it counts as on its way).
 5. **Rescues**, 6. **shop listings** (*Get listing*), 7. **repair patrols**.
 
 The ships of a convoy all leave for their stockpile at once and load as they arrive. A print delivery from another
@@ -811,6 +818,10 @@ Bump or skip a request on the Logistics page. Every logistics job still going ha
   more than 1728 ly from every logistics carrier and the logistics fleet's home, or a return whose pile is that far from
   where it would go, is left off the request list (a muted line names them), and no delivery loads at a pile that far
   from its destination. Stars missing from the catalog are left to the trip check, which measures them with the game's preview.
+- **Piles**: the destination's own system first, then a system that can spare all of it, then (2.10.2) systems that
+  spare at least a full load (500, or all that's asked) before slivers, nearest first. A system no free carrier can load
+  at is passed over for the next one that pass (NIO's 131k conductive went to piles of 7 and 168 nearby, and gave up
+  whenever no carrier reached the 7-unit one, while ISOLITHOR held 91k).
 - **Ships** are matched to the load: one with room for at least half of it goes before a smaller one, however near
   (a hauler doesn't take 80 units of a 500-unit pile a freighter carries in one go); among those, nearest first (by
   relay hop), then the smallest that takes the rest in one go (else the biggest). When only small ones are free and a

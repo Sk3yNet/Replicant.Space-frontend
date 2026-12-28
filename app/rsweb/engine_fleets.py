@@ -211,6 +211,8 @@ class FleetsMixin:
                 fulfilling |= {str(x).split(":", 1)[1] for x in (t.get("fulfils") or [t.get("req")]) if x and ":" in str(x)}
             if t and t.get("to"):
                 _on_way(incoming, t["to"], t.get("carry"))
+                if (t.get("back") or {}).get("to"):   # its load on the way back (lg.backhaul) is on its way too
+                    _on_way(incoming, t["back"]["to"], t["back"].get("carry"))
                 if t.get("req") and t.get("carry"):   # carriers on a delivery: back for the rest sooner than far ones
                     serving.setdefault(t["req"], set()).update((j.get("meta") or {}).get("devices") or [])
             # what any job (logistics run, fleet mission, relocation) is still going to pick up is spoken for, and so is
@@ -437,7 +439,7 @@ class FleetsMixin:
             legs = [g for c in run.get("cargos") or [] for g in c.get("legs") or []] + (run.get("legs") or [])
             job = await self.create_job("logistics", f"logistics: {lg.describe(run)}", codes[0] if codes else run.get("ami"), steps,
                                         {"devices": codes, "logistics": {"req": run.get("req"), "to": run["to"], "carry": run["carry"],
-                                                                         "legs": legs, **({"fulfils": [run.get("req")] + [
+                                                                         "legs": legs, **lg.back_meta(run), **({"fulfils": [run.get("req")] + [
                                                                              x["req"] for x in run.get("also") or []]}
                                                                              if run.get("fulfil") else {})}})
             if job:
