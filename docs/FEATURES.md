@@ -1157,15 +1157,20 @@ a read-only link (`/wallpaper/<id>/#key=…`). Options:
 *Account › Claude connector* lets a Claude chat read this server's live state over MCP instead of an uploaded snapshot:
 devices (filter by code, type, status, star, tag or fleet), jobs, the automation log, notifications, fleets (one in full
 with its members), the last logistics pass, saved game events, the last commands sent, performance and the game read
-budget, and any stored value (secrets and key stores excepted). Reading costs nothing of the game read budget: everything
-comes from the app's own store.
+budget, any stored value (secrets and key stores excepted; a big one can be read by `keys`, filtered by `match` or just
+counted), and survey coverage (`survey_status`: the unsurveyed systems around a home by auto-scout's own test, in 5-ly
+bands, with the nearest one and how many observatories found in the last day and week, or the state of given stars).
+Reading costs nothing of the game read budget: everything comes from the app's own store.
 
 It is read-only until you press *Allow edits* on the card (off by default, and off again after *Turn off*). Then one more
 tool, `fleet_settings`, changes a fleet the way the Fleets page does: home (a stationed fleet then moves there),
 template, stationed, auto-relocate, auto-prospect, cone and stay-near distance, survey advance, auto-scout with its count
 and radius, and the prospecting radius. It posts the page's own forms inside the server, so the same checks and side
 effects apply, sends the fleet's current values for everything it doesn't change, and logs each change in the
-automation log as "Claude connector". No other commands or settings are reachable. *Make read-only* takes it back.
+automation log as "Claude connector". Two more edit tools do what buttons do: `fleet_recall` (Recall now, Recall after
+task, Cancel recall) and `confirm_trip` (a trip held at the sector range goes out). No other commands or settings are
+reachable. *Make read-only* takes it back. Claude loads the tool list when it connects, so reconnect the connector in
+Claude after allowing edits.
 
 claude.ai signs in to connectors with OAuth, so the app serves a small OAuth server for one client. Turn it on to get a
 client secret, shown once and stored as a hash. In claude.ai: *Settings › Connectors › Add custom connector*, the

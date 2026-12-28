@@ -45,7 +45,20 @@ TOOLS: list[dict] = [
          "scout_radius": _prop("number", "Survey fleets: scouting radius in ly, shared by every survey fleet at this home."),
          "prospect_radius": _prop("number", "Prospector fleets: tour radius in ly, shared by every prospector at this home."),
      }}},
+    {"name": "fleet_recall",
+     "description": "Recall a fleet as the fleet card's buttons do (only when the owner allowed edits): now (its task is "
+                    "canceled, everyone boards and flies to its station or the nearest receiving point), after its "
+                    "current task, or cancel (resume) a recall. Answers with the recall state before and after.",
+     "inputSchema": {"type": "object", "required": ["fleet", "action"], "properties": {
+         "fleet": _prop("string", "Fleet id or exact name."),
+         "action": _prop("string", "now, after or cancel.", enum=["now", "after", "cancel"]),
+     }}},
+    {"name": "confirm_trip",
+     "description": "Send a trip held at the sector range, as its Confirm button does (only when the owner allowed "
+                    "edits). Give the job id (jobs tool: status waiting, a step with status confirm).",
+     "inputSchema": {"type": "object", "required": ["job"], "properties": {"job": _prop("string", "Job id.")}}},
 ]
+RECALL_ACTIONS = {"now": "recall_now", "after": "recall_after", "cancel": "resume_recall"}
 TOOL_NAMES = {t["name"] for t in TOOLS}
 SHOWN = ("name", "role", "home", "template", "station", "auto_relocate", "auto_prospect", "cone", "stay_near", "advance",
          "hop_ly", "auto_scout", "scout_count")
@@ -102,9 +115,51 @@ def posts(f: dict, a: dict) -> tuple[list[tuple[str, dict]], list[str]]:
     return out, refused
 
 
+async def _post(app, path: str, form: dict) -> dict:
+    """One page form posted in-process as the connector user: {form, status, answer?}."""
+    headers = {INTERNAL_HEADER: INTERNAL_TOKEN, "hx-request": "true"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://connector",
+                                 timeout=httpx.Timeout(300.0)) as c:
+        r = await c.post(path, data=form, headers=headers)
+    text = r.text.strip()
+    return {"form": path.rsplit("/", 1)[-1], "status": r.status_code, **({"answer": text[:300]} if text else {})}
+
+
+def _recall_state(f: dict) -> dict:
+    m = f.get("mission") or {}
+    rec = m.get("recall") if m.get("status") in ("running", "stalled") else None
+    return {"recall_hold": f.get("recall_hold") or None, "mission": m.get("status"), "phase": m.get("phase"),
+            "recall": rec or None, "homing": bool(m.get("homing"))}
+
+
 async def call(app, name: str, args: dict) -> dict:
     eng = app.state.worker.automations
+    if name == "confirm_trip":
+        jid = str(args.get("job") or "").strip()
+        job = next((j for j in await eng.jobs() if str(j.get("id")) == jid), None)
+        if not job:
+            return {"error": f"no job {jid!r}"}
+        st = (job.get("steps") or [])[job.get("idx") or 0] if (job.get("idx") or 0) < len(job.get("steps") or []) else {}
+        if job.get("status") != "waiting" or st.get("status") != "confirm":
+            return {"error": f"{job.get('title')} isn't held for a Confirm (status {job.get('status')}, step "
+                             f"{st.get('status')})"}
+        ans = await _post(app, f"/automations/jobs/{jid}/confirm", {})
+        after = next((j for j in await eng.jobs() if str(j.get("id")) == jid), {}) or {}
+        await eng.log("diag_mcp", f"{USER}: confirmed {job.get('title')}: {st.get('desc')}")
+        return {"job": jid, "title": job.get("title"), "step": st.get("desc"), "status": after.get("status"), "answers": [ans]}
     items = await eng.fleets()
+    if name == "fleet_recall":
+        f = _find(items, args.get("fleet"))
+        if not f:
+            return {"error": f"no fleet {args.get('fleet')!r}", "fleets": [x.get("name") for x in items]}
+        action = RECALL_ACTIONS.get(str(args.get("action") or ""))
+        if not action:
+            return {"error": "action must be now, after or cancel"}
+        before = _recall_state(f)
+        ans = await _post(app, f"/fleets/{f['id']}/control", {"action": action})
+        after = _recall_state(_find(await eng.fleets(), f["id"]) or {})
+        await eng.log("diag_mcp", f"{USER}: fleet {f.get('name')} recall {args['action']}")
+        return {"fleet": f.get("name"), "before": before, "after": after, "answers": [ans]}
     f = _find(items, args.get("fleet"))
     if not f:
         return {"error": f"no fleet {args.get('fleet')!r}", "fleets": [x.get("name") for x in items]}
@@ -116,15 +171,10 @@ async def call(app, name: str, args: dict) -> dict:
         return {"error": "nothing to change: give at least one field besides fleet"}
     before = {k: f.get(k) for k in SHOWN}
     answers = []
-    headers = {INTERNAL_HEADER: INTERNAL_TOKEN, "hx-request": "true"}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://connector",
-                                 timeout=httpx.Timeout(300.0)) as c:
-        for path, form in forms:
-            r = await c.post(path, data=form, headers=headers)
-            text = r.text.strip()
-            answers.append({"form": path.rsplit("/", 1)[-1], "status": r.status_code, **({"answer": text[:300]} if text else {})})
-            if r.status_code >= 400:
-                break
+    for path, form in forms:
+        answers.append(await _post(app, path, form))
+        if answers[-1]["status"] >= 400:
+            break
     g = _find(await eng.fleets(), f["id"]) or {}
     after = {k: g.get(k) for k in SHOWN}
     diff = {k: {"before": before[k], "after": after[k]} for k in SHOWN if before[k] != after[k]}

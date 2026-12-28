@@ -176,3 +176,74 @@ def test_edit_tools_only_when_allowed(client):
     client.post("/diag-mcp-settings", data={"action": "disable"}, headers=HX)
     secret = _secret(client)
     assert "fleet_settings" not in {t["name"] for t in _rpc(client, secret, "tools/list").json()["result"]["tools"]}
+
+
+def test_kv_get_picks_entries_and_counts(client):
+    db = client.app.state.db
+    client.portal.call(db.kv_set, "ami_surveyed", {"ALPHA": "t1", "BETA": "t2", "ALDER": "t3"})
+    secret = _secret(client)
+    got = json.loads(_call(client, secret, "kv_get", {"key": "ami_surveyed", "keys": ["BETA", "NOPE"]})[1])
+    assert got["value"] == {"BETA": "t2"} and got["missing"] == ["NOPE"] and got["count"] == 1
+    got = json.loads(_call(client, secret, "kv_get", {"key": "ami_surveyed", "match": "al", "count_only": True})[1])
+    assert got == {"key": "ami_surveyed", "count": 2}
+    got = json.loads(_call(client, secret, "kv_get", {"key": "ami_surveyed", "keys_only": True, "limit": 1})[1])
+    assert got["count"] == 3 and len(got["keys"]) == 1
+    got = json.loads(_call(client, secret, "kv_get", {"key": "ami_surveyed"})[1])
+    assert got["value"]["ALPHA"] == "t1"   # no filter: the whole value, as before
+
+
+def test_survey_status_counts_unsurveyed_around_a_home(client, monkeypatch):
+    eng = client.app.state.worker.automations
+    xyz = {"HOME": (0.0, 0.0, 0.0), "NEAR": (3.0, 0.0, 0.0), "MID": (12.0, 0.0, 0.0), "FAR": (40.0, 0.0, 0.0),
+           "OUT": (300.0, 0.0, 0.0)}
+
+    async def positions():
+        return {}, {}, xyz
+
+    async def done_test():
+        return lambda s: s in ("HOME", "NEAR")
+    monkeypatch.setattr(eng, "scout_positions", positions)
+    monkeypatch.setattr(eng, "survey_done_test", done_test)
+    client.portal.call(client.app.state.db.kv_set, "scout_radii", {"HOME": 50})
+    secret = _secret(client)
+    got = json.loads(_call(client, secret, "survey_status", {"home": "home"})[1])
+    assert got["scout_radius"] == 50 and got["systems"] == 4 and got["unsurveyed"] == 2, got
+    assert got["nearest_unsurveyed_ly"] == 12.0 and [r["star"] for r in got["list"]] == ["MID", "FAR"]
+    assert got["bands"]["10-15 ly"] == {"unsurveyed": 1, "systems": 1}
+    got = json.loads(_call(client, secret, "survey_status", {"home": "HOME", "beyond": 20, "stars": ["NEAR", "ZZZ"]})[1])
+    assert got["unsurveyed"] == 1 and got["stars"][0] == {"star": "NEAR", "surveyed": True, "ami_surveyed": None, "ly": 3.0}
+    assert got["stars"][1]["unknown"]
+
+
+def test_recall_and_confirm_edit_tools(client):
+    from rsweb import automations as au
+    eng = client.app.state.worker.automations
+    client.portal.call(eng.save_fleets, [{"id": "surv", "name": "Surveyor 3", "role": "explore", "home": "SOLARES",
+                                          "station": True, "wants": {}}])
+    jobs = client.portal.call(eng.jobs)
+    jobs.append({"id": "held-1", "rule": "fleets", "title": "far trip", "device": "F1", "idx": 0, "status": "waiting",
+                 "meta": {}, "steps": [{**au.step("F1 → far", "/devices/F1", {"command": "travel", "destination": "FAR-1"}),
+                                        "status": "confirm", "hold": "about 30 h of travel"}]})
+    jobs.append({"id": "plain-1", "rule": "fleets", "title": "plain", "device": "F2", "idx": 0, "status": "waiting",
+                 "meta": {}, "steps": [au.step("F2 → x", "/devices/F2", {"command": "travel", "destination": "X-1"})]})
+    client.portal.call(eng.save_jobs, jobs)
+    secret = _secret(client)
+    out, text = _call(client, secret, "fleet_recall", {"fleet": "Surveyor 3", "action": "after"})
+    assert out["isError"] and "Edits are off" in text
+    client.post("/diag-mcp-settings", data={"action": "edit_on"}, headers=HX)
+    names = {t["name"] for t in _rpc(client, secret, "tools/list").json()["result"]["tools"]}
+    assert {"fleet_recall", "confirm_trip"} <= names
+    out, text = _call(client, secret, "fleet_recall", {"fleet": "Surveyor 3", "action": "after"})
+    got = json.loads(text)
+    assert not out["isError"] and got["answers"][0]["status"] == 200, got
+    out, text = _call(client, secret, "fleet_recall", {"fleet": "Surveyor 3", "action": "sideways"})
+    assert out["isError"]
+    out, text = _call(client, secret, "confirm_trip", {"job": "plain-1"})
+    assert out["isError"] and "isn't held" in text
+    out, text = _call(client, secret, "confirm_trip", {"job": "held-1"})
+    got = json.loads(text)
+    assert got["answers"][0]["status"] == 200, got
+    job = next(j for j in client.portal.call(eng.jobs) if j["id"] == "held-1")
+    assert job["steps"][0]["status"] != "confirm" and job["steps"][0].get("sector_ok")
+    log = client.portal.call(client.app.state.db.kv_get, "automation_log", [])
+    assert any("Claude connector: confirmed far trip" in e["text"] for e in log)

@@ -272,9 +272,26 @@ TOOLS: list[dict] = [
     {"name": "kv_keys", "description": "The app's stored values (key, size, last update), for kv_get.",
      "inputSchema": {"type": "object", "properties": {"text": _prop("string", "Key contains.")}}},
     {"name": "kv_get", "description": "One stored value, optionally one part of it by a dotted path (list items by "
-     "number). Secrets and key stores are never shown.",
+     "number). Secrets and key stores are never shown. For a big value, pick entries with `keys`, filter with `match`, "
+     "or ask for `count_only`, rather than reading it whole.",
      "inputSchema": {"type": "object", "required": ["key"], "properties": {
-         "key": _prop("string", "Key, from kv_keys."), "path": _prop("string", "e.g. requests.3 or radii.FALQUORYX.")}}},
+         "key": _prop("string", "Key, from kv_keys."), "path": _prop("string", "e.g. requests.3 or radii.FALQUORYX."),
+         "keys": _prop("array", "Dictionary entries to return by exact key (missing ones listed apart).",
+                       items={"type": "string"}),
+         "match": _prop("string", "Keep dictionary entries whose key contains this, or list items containing it."),
+         "count_only": _prop("boolean", "Only the number of entries (after keys/match), no values."),
+         "keys_only": _prop("boolean", "Dictionary keys only, no values."),
+         "limit": _prop("integer", "Most entries to return (default 200).")}}},
+    {"name": "survey_status", "description": "Survey coverage, by auto-scout's own test (scanned, every body but the "
+     "belts surveyed, no life rescan pending). With home: the unsurveyed systems around it (count, 5-ly bands, the "
+     "nearest one, how many observatories found in the last day and week), within its scouting radius by default. "
+     "With stars: each one's state.",
+     "inputSchema": {"type": "object", "properties": {
+         "home": _prop("string", "A star, usually a fleet home such as FALQUORYX."),
+         "within": _prop("number", "Only systems at most this many ly from home (default: its scouting radius)."),
+         "beyond": _prop("number", "Only systems at least this many ly from home."),
+         "stars": _prop("array", "Stars to report one by one.", items={"type": "string"}),
+         "limit": _prop("integer", "Most unsurveyed systems to list, nearest first (default 50).")}}},
 ]
 TOOL_NAMES = {t["name"] for t in TOOLS}
 for _t in TOOLS:
@@ -521,8 +538,102 @@ async def call(app, name: str, args: dict) -> Any:
                 v = v[part]
             else:
                 return {"error": f"no {part!r} in path", "keys": sorted(v)[:200] if isinstance(v, dict) else None}
-        return {"key": key, "value": v}
+        return kv_pick(key, v, args)
+    if name == "survey_status":
+        return await survey_status(eng, args)
     return {"error": f"unknown tool {name}"}
+
+
+def kv_pick(key: str, v: Any, args: dict) -> dict:
+    """kv_get's answer: the value, or the entries `keys` / `match` pick from it, or only their count."""
+    lim = _lim(args, 200, 5000)
+    wanted, match = args.get("keys"), _s(args.get("match"))
+    if not (wanted or match or args.get("count_only") or args.get("keys_only")):
+        return {"key": key, "value": v}
+    if isinstance(v, dict):
+        if wanted:
+            names = [str(k) for k in wanted]
+            items = [(k, v[k]) for k in names if k in v]
+            missing = [k for k in names if k not in v]
+        else:
+            items, missing = list(v.items()), []
+        if match:
+            items = [(k, x) for k, x in items if match in _s(k)]
+        out: dict = {"key": key, "count": len(items)}
+        if missing:
+            out["missing"] = missing
+        if args.get("count_only"):
+            return out
+        if args.get("keys_only"):
+            return {**out, "keys": [k for k, _ in items[:lim]]}
+        return {**out, "value": dict(items[:lim])}
+    if isinstance(v, list):
+        items = [x for x in v if _has(x, match or None)]
+        if args.get("count_only"):
+            return {"key": key, "count": len(items)}
+        return {"key": key, "count": len(items), "value": items[:lim]}
+    return {"key": key, "value": v}
+
+
+async def survey_status(eng, args: dict) -> dict:
+    """survey_status: coverage around a home, or per star, by auto-scout's own test (Automations.survey_done_test)."""
+    import asyncio
+    import math
+    from .census import observatory_stars
+    _, _, xyz = await eng.scout_positions()
+    done = await eng.survey_done_test()
+    ami = await eng.db.kv_get("ami_surveyed", {}) or {}
+    found, _ = await observatory_stars(eng.db)
+    home = str(args.get("home") or "").strip().upper()
+    if home and not xyz.get(home):
+        return {"error": f"{home} has no position in the star catalog"}
+    hxyz = xyz.get(home) if home else None
+    out: dict = {}
+    if args.get("stars"):
+        rows = []
+        for st in [str(x).strip().upper() for x in args["stars"]][:500]:
+            r: dict = {"star": st, "surveyed": done(st), "ami_surveyed": ami.get(st)}
+            if hxyz and xyz.get(st):
+                r["ly"] = round(math.dist(hxyz, xyz[st]), 1)
+            if st in found:
+                r["found_at"] = found[st].get("found_at")
+            if not xyz.get(st):
+                r["unknown"] = True
+            rows.append(r)
+        out["stars"] = rows
+    if not home:
+        return out or {"error": "give home or stars"}
+    radius = float((await eng.db.kv_get("scout_radii", {}) or {}).get(home) or eng.SCOUT_RADIUS_LY)
+    within = float(args.get("within") or radius)
+    beyond = float(args.get("beyond") or 0)
+    now = datetime.now(timezone.utc)
+    day, week = (now - timedelta(days=1)).isoformat(), (now - timedelta(days=7)).isoformat()
+
+    def tally() -> dict:   # every catalog star: a pure loop over local copies, so it runs in a thread
+        bands: dict[int, list[int]] = {}
+        todo: list[tuple[float, str]] = []
+        for st, p in xyz.items():
+            if p is None:
+                continue
+            d = math.dist(p, hxyz)
+            if d > within or d < beyond:
+                continue
+            b = bands.setdefault(int(d // 5) * 5, [0, 0])
+            b[1] += 1
+            if not done(st):
+                b[0] += 1
+                todo.append((d, st))
+        todo.sort()
+        new_day = sum(1 for _, st in todo if str((found.get(st) or {}).get("found_at") or "") >= day)
+        new_week = sum(1 for _, st in todo if str((found.get(st) or {}).get("found_at") or "") >= week)
+        return {"home": home, "scout_radius": radius, "within": within, "beyond": beyond,
+                "systems": sum(b[1] for b in bands.values()), "unsurveyed": len(todo),
+                "unsurveyed_found_last_day": new_day, "unsurveyed_found_last_week": new_week,
+                "nearest_unsurveyed_ly": round(todo[0][0], 1) if todo else None,
+                "bands": {f"{k}-{k + 5} ly": {"unsurveyed": v[0], "systems": v[1]} for k, v in sorted(bands.items())},
+                "list": [{"star": st, "ly": round(d, 1), **({"found_at": found[st].get("found_at")} if st in found else {})}
+                         for d, st in todo[:_lim(args, 50, 1000)]]}
+    return {**out, **(await asyncio.to_thread(tally))}
 
 
 def dump(v: Any) -> str:
@@ -551,8 +662,9 @@ async def rpc(app, msg: Any, edit: bool = False) -> dict | None:
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": SERVER_NAME, "version": ver.VERSION},
                    "instructions": ("View of a Replicant Space web client's live state (no game calls). "
-                                    + ("The owner allowed edits: fleet_settings changes a fleet as the Fleets page "
-                                       "does. Change only what the owner asked for. " if edit else
+                                    + ("The owner allowed edits: fleet_settings, fleet_recall and confirm_trip do "
+                                       "what the Fleets page and the trip Confirm button do. Change only what the owner "
+                                       "asked for. " if edit else
                                        "Read-only: no commands, no settings. ")
                                     + "Start with overview; filter devices, jobs and fleets rather than listing "
                                       "everything.")})

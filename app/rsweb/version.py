@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.9.0"
+VERSION = "2.10.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.10.0", "2026-12-28", "Claude connector (Joe): survey_status counts the unsurveyed systems around a home by auto-scout's own test (5-ly bands, nearest, recent finds) or reports given stars; kv_get picks entries by keys, filters by match or only counts, so big stored values no longer have to be read whole; with edits allowed, fleet_recall (now / after task / cancel) and confirm_trip (a trip held at the sector range). The card says to reconnect in Claude after allowing edits."),
     ("2.9.0", "2026-12-28", "The Claude connector can change fleet settings, if you allow it (Joe). Account › Claude connector has Allow edits (off by default): Claude can then set a fleet's home, template, stationed, relocate, scouting and prospecting settings through the Fleets page's own forms, and every change is logged. Also removed: the one-time mining plan changes for Joe's account (Miner_8's trial, the 4-rig template, 6 new belt fleets), which had already run here and would have changed other players' fleets on their first start."),
     ("2.8.3", "2026-12-27", "Mining fleets take 4 rigs instead of 8 (Joe, after the 3-rig trial kept about 75 % of the output); Miner_8 follows the template again, and the freed rigs open 6 new belt fleets on the best free belts, conductive first."),
     ("2.8.2", "2026-12-27", "A survey fleet rescanning planets for new life takes a drone to planets too far to cruise to on its own carrier (Joe; Surveyor 9 stalled 20 h at WEAOWEA, its drones' trips refused and the scans sent from WEAOWEA-10-L4). Other rescans are unchanged; the stale lift pins from the refused trips come off."),

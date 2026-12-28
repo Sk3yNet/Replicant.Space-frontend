@@ -1874,6 +1874,36 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
     SCOUT_START_CAPACITY = 85.0  # a run starts only with every member at or above this (%)
     SCOUT_RADIUS_LY = 100.0     # no further than this from home; nothing left inside it ends the scouting too
 
+    async def scout_positions(self) -> tuple[dict, dict, dict]:
+        """Star positions auto-scout picks from: (pos, extra, xyz) — the shared catalog plus observatory finds not in it
+        (`extra`, by position). The catalog dicts are shared and read-only: copying them per fleet was most of the pass."""
+        from . import pathing as pa
+        from .census import observatory_stars
+        shared = await self.star_lookup("pos")
+        found, _ = await observatory_stars(self.db)
+        extra = {k: v.get("position") for k, v in found.items() if k not in shared and v.get("position")}
+        pos = {**shared, **extra} if extra else shared
+        xyz_all = await self.star_lookup("xyz")
+        xyz_of = {**xyz_all, **{k: v for k, v in ((k, pa.xyz(p)) for k, p in extra.items()) if v}} if extra else xyz_all
+        return pos, extra, xyz_of
+
+    async def survey_done_test(self):
+        """auto-scout's test of a surveyed system, as a pure function over local copies (safe in a thread): scanned, every
+        body but the belts surveyed, and no planet waiting for a life rescan (liferescan.py)."""
+        scans = {r["star"]: r["data"] for r in await self.db.fetchall("SELECT star, data FROM systems")}
+        surveyed = await self.db.kv_get("surveyed", {}) or {}
+        rescan = await self.life_rescan_pending()
+
+        def done(star: str) -> bool:
+            if star in rescan or star not in scans:
+                return False
+            try:
+                scan = json.loads(scans[star] or "{}")
+            except ValueError:
+                return False
+            return not survey_targets(scan, surveyed, False, False, 1)   # every body but the belts surveyed
+        return done
+
     async def scout_next(self, f: dict, items: list[dict], devices: list[dict], here: str | None = None,
                          exclude: set[str] | frozenset = frozenset()) -> tuple[str | None, str]:
         """The next star an auto-scouting fleet surveys: one not surveyed yet (scanned, every body but the belts
@@ -1881,15 +1911,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         adjacent systems. Without a replicant riding along: only systems in our relay coverage. Not another player's
         warded system, another fleet's home, or a star another fleet is heading to. (star, why-none)."""
         from . import fleets as fl
-        from . import pathing as pa
         from . import wards
-        from .census import observatory_stars
-        shared = await self.star_lookup("pos")   # shared and read-only: copying the catalog per fleet was most of the pass
-        found, _ = await observatory_stars(self.db)
-        extra = {k: v.get("position") for k, v in found.items() if k not in shared and v.get("position")}
-        pos = {**shared, **extra} if extra else shared
-        xyz_all = await self.star_lookup("xyz")
-        xyz_of = {**xyz_all, **{k: v for k, v in ((k, pa.xyz(p)) for k, p in extra.items()) if v}} if extra else xyz_all
+        pos, extra, xyz_of = await self.scout_positions()
         home = f.get("home") or ""
         picks = [s_ for s_ in f.get("scout_pick") or [] if s_ not in exclude]
         if picks:   # picked on the galaxy map (right-click a star): next, before anything the fleet would choose
@@ -1899,9 +1922,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             return picks[0], ""
         if not xyz_of.get(home):
             return None, f"{home or 'its home'} has no position in the star catalog"
-        scans = {r["star"]: r["data"] for r in await self.db.fetchall("SELECT star, data FROM systems")}
-        surveyed = await self.db.kv_get("surveyed", {}) or {}
-        rescan = await self.life_rescan_pending()   # planets to survey again count as not surveyed (liferescan.py)
+        done = await self.survey_done_test()
         # only where another fleet is or is still heading: the targets it already left behind are done with (Surveyor 10
         # had 124 targets on its list, so every other survey fleet found nothing left to scout, 2026-11-11)
         busy = {star_of(t) for g in items if g.get("id") != f.get("id") and (g.get("mission") or {}).get("status") in ("running", "stalled")
@@ -1915,16 +1936,6 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         radius = float((await self.db.kv_get("scout_radii", {}) or {}).get(home) or self.SCOUT_RADIUS_LY)
 
         def pick() -> str | None:   # pure: every catalog star against local copies, so it runs in a thread
-            def done(star: str) -> bool:
-                if star in rescan:
-                    return False
-                if star not in scans:
-                    return False
-                try:
-                    scan = json.loads(scans[star] or "{}")
-                except ValueError:
-                    return False
-                return not survey_targets(scan, surveyed, False, False, 1)   # every body but the belts surveyed
             home_xyz = xyz_of[home]
             here_xyz = xyz_of.get(here or home) or home_xyz
             cands = []
