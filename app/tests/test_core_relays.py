@@ -1319,7 +1319,7 @@ def test_relay_rollout_pass_keeps_orders_open_and_skips_failures(client, monkeyp
     async def devices():
         return devs
 
-    async def order(kind, star, user="", rollout=False):
+    async def order(kind, star, user="", rollout=False, settle=True):
         if star == "B":
             return "no spare FTL relay and no autofactory within 100 ly of B"
         orders = await db.kv_get(wo.kv_key("relay"), {}) or {}
@@ -1357,7 +1357,7 @@ def test_relay_rollout_pass_orders_station_pairs(client, monkeypatch):
     async def devices():
         return devs
 
-    async def order(kind, star, user="", rollout=False):
+    async def order(kind, star, user="", rollout=False, settle=True):
         calls.append((kind, star))
         orders = await db.kv_get(wo.kv_key(kind), {}) or {}
         orders[star] = {"at": "2026-10-29T00:00:00+00:00", "how": "print"}
@@ -1378,7 +1378,7 @@ def test_relays_route_orders_stations(client, monkeypatch):
     eng = client.app.state.worker.automations
     calls = []
 
-    async def order(kind, star, user="", rollout=False):
+    async def order(kind, star, user="", rollout=False, settle=True):
         calls.append((kind, star))
         return "ok"
     monkeypatch.setattr(eng, "order_outpost", order)
@@ -1698,7 +1698,7 @@ def test_station_swapped_for_relay_once_a_relay_path_exists(client):
     async def devices():
         return devs
 
-    async def order(kind, star, user="", rollout=False):
+    async def order(kind, star, user="", rollout=False, settle=True):
         calls.append(("add", kind, star))
         await db.kv_set(wo.kv_key(kind), {star: {"at": "2026-10-29T00:00:00+00:00", "how": "print"}})
         return "printing"
@@ -1850,7 +1850,7 @@ def test_relay_target_pass_orders_chain(client):
     async def devices():
         return devs
 
-    async def order(kind, star, user="", rollout=False, target=False):
+    async def order(kind, star, user="", rollout=False, target=False, settle=True):
         assert target and not rollout
         calls.append((kind, star))
         orders = await db.kv_get(wo.kv_key(kind), {}) or {}
@@ -2105,7 +2105,7 @@ def test_relay_target_allow_longer_chain(client):
     async def devices():
         return devs
 
-    async def order(kind, star, user="", rollout=False, target=False):
+    async def order(kind, star, user="", rollout=False, target=False, settle=True):
         calls.append(star)
         orders = await db.kv_get(wo.kv_key(kind), {}) or {}
         orders[star] = {"at": "2026-12-01T00:00:00+00:00", "how": "print"}
@@ -2142,3 +2142,36 @@ def test_bridges_fold_planned_chains():
     kept, hidden = relaynet.fold_planned(br, g)
     assert kept == [{"a": 1, "b": 2, "n": 3}] and hidden == 2
     assert relaynet.fold_planned(br, relaynet.plan_groups(net, pos, {}))[1] == 0
+
+
+def test_relay_rollout_pass_places_a_batch_and_never_settles_per_order(client, monkeypatch):
+    # 2026-12-29: 233 free hold slots made one pass place 145 orders, each rerunning ward_orders_pass over every open
+    # order (quadratic): the engine was held 700 s. A pass now places at most rr.BATCH, without the per-order pass.
+    from rsweb import relayroll as rr
+    from rsweb import ward_orders as wo
+    monkeypatch.setattr(rr, "capacity", lambda *a: 50)
+    monkeypatch.setattr(rr, "BATCH", 3)
+    db = client.app.state.db
+    eng = client.app.state.worker.automations
+    stars = [{"designation": s, "position": {"x": 2 * i, "y": 0, "z": 0}} for i, s in enumerate("SABCDEFG")]
+    client.portal.call(db.kv_set, "stars", {"stars": stars})
+    devs = [{"device_code": "R1", "device_type": "ftl_relay", "location": "S-1-L4", "status": "relaying"}]
+    settles = []
+
+    async def devices():
+        return devs
+
+    async def order(kind, star, user="", rollout=False, target=False, settle=True):
+        settles.append(settle)
+        orders = await db.kv_get(wo.kv_key("relay"), {}) or {}
+        orders[star] = {"at": "2026-10-19T00:00:00+00:00", "how": "print"}
+        await db.kv_set(wo.kv_key("relay"), orders)
+        return f"printing a relay for {star}"
+    eng.devices, eng.order_outpost = devices, order
+    client.portal.call(db.kv_set, rr.KV, {"on": True, "seeds": ["S"], "radius": 50, "chained": True})
+    client.portal.call(eng.relay_rollout_pass)
+    st = rr.state(client.portal.call(db.kv_get, rr.KV, {}))
+    assert len(st["ordered"]) == 3 and settles == [False] * 3
+    client.portal.call(eng.relay_rollout_pass)
+    st = rr.state(client.portal.call(db.kv_get, rr.KV, {}))
+    assert len(st["ordered"]) == 6

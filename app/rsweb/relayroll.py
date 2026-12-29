@@ -31,6 +31,8 @@ KV = "relay_rollout"
 # failed: {star: why}, checked, linked_at}}. Kept until removed: a chain that breaks later is ordered again.
 TARGETS_KV = "relay_targets"
 MAX_STREAK = 5
+BATCH = 25        # most relay orders one pass places: a jump in free hold slots fills over a few ticks, the lock
+                  # released between (2026-12-29: 145 orders in one pass held the engine 12 min)
 DEFAULTS = {"on": False, "seeds": [], "radius": 50.0, "radii": {}, "chained": True, "capacity": 0, "ordered": {}, "skipped": {},
             "done": 0, "streak": 0, "by": "", "paused": False, "long": False}
 

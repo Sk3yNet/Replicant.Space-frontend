@@ -266,7 +266,8 @@ async def map_relays_route(request: Request, stars: str = Form(...), long: str =
     out = []
     async with eng.lock:
         for s in [x.strip().upper() for x in stars.split(",") if x.strip()][:relaynet_max()]:
-            out.append(f"{s}: {await eng.order_outpost('station' if s in wide else 'relay', s, user)}")
+            out.append(f"{s}: {await eng.order_outpost('station' if s in wide else 'relay', s, user, settle=False)}")
+        await eng.ward_orders_pass()
     return HTMLResponse('<div class="result small">' + "<br>".join(html.escape(x) for x in out) + "</div>",
                         headers={"HX-Refresh": "true"})
 

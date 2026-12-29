@@ -256,7 +256,7 @@ color and note; either kind shows at any distance and wins the hover.
 - **Relay rollout**: a relay in every system within a radius of seed systems you name, nearest first.
   - Each seed has its own radius (a box per seed, or `STAR:ly` in the seeds list); unset ones use the default.
   - As many orders open as your logistics vessels with a replicant aboard have free hold slots (each as *add* on the
-    Systems list); a carrier fills its hold with relays (and ordered beacons) for several systems and drops them
+    Systems list; at most 25 new ones a pass, 2.10.7); a carrier fills its hold with relays (and ordered beacons) for several systems and drops them
     nearest first. Beacons also ride surge plates, platforms and mobile fleets (attached, detached at the drop); a
     matrix container's slot is its cradle, so cargo for it rides on the platform it hangs on, and that platform counts
     as a replicant vessel.

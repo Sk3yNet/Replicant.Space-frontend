@@ -91,7 +91,8 @@ class OpsRules:
         reach = float(((await self.loadout_cfg()).get("settings") or {}).get("max_supply_ly") or DEFAULT_SETTINGS["max_supply_ly"])
         return pos, reach
 
-    async def order_outpost(self, kind: str, star: str, user: str = "", rollout: bool = False, target: bool = False) -> str:
+    async def order_outpost(self, kind: str, star: str, user: str = "", rollout: bool = False, target: bool = False,
+                            settle: bool = True) -> str:
         """Add a ward / relay / beacon in `star`: activate one there, else send a spare, else print one (ward_orders.py).
         A beacon in a system with local civilizations goes to each civilization body still missing one.
         `rollout`: ordered by the relay rollout, so a print for it is tagged `rollout` and waits behind every other
@@ -160,7 +161,8 @@ class OpsRules:
         orders[star] = order
         await self.db.kv_set(wo.kv_key(kind), orders)
         await self.log("wards", f"{star}: {msg}" + (f" (by {user})" if user else ""))
-        await self.ward_orders_pass()
+        if settle:
+            await self.ward_orders_pass()
         return msg
 
     async def _outpost_source(self, kind: str, star: str, devices: list[dict], busy: set[str],
@@ -943,7 +945,8 @@ class OpsRules:
         ltags = {fl.fleet_tag(f["id"]) for f in await self.fleets() if f.get("role") == "logistics" and not f.get("recall_hold")}
         cap = rr.capacity(devices, ltags, lambda d: _free(d, bps, {}))
         st["capacity"] = cap
-        while st["on"] and len(st["ordered"]) < max(1, cap):
+        placed = 0
+        while st["on"] and len(st["ordered"]) < max(1, cap) and placed < rr.BATCH:
             ranges = {**{x: n["range"] for x, n in ns.items()}, **{x: hops["long_hop"] for x in stations}}
             # a pure search over every catalog star (~1 s CPU live, 2026-10-31): in a thread the loop keeps its turn
             nxt = await asyncio.to_thread(
@@ -957,7 +960,8 @@ class OpsRules:
                                    "skipped", notify=True)
                 break
             star, kind = nxt[0]["star"], nxt[0]["kind"]
-            msg = await self.order_outpost(kind, star, st["by"] or "relay rollout", rollout=True)
+            msg = await self.order_outpost(kind, star, st["by"] or "relay rollout", rollout=True, settle=False)
+            placed += 1
             orders, stations = await open_orders()
             if star in orders:
                 st["ordered"][star] = orders[star].get("at")
@@ -1030,7 +1034,7 @@ class OpsRules:
                     if s in (stations if kind == "station" else relays):
                         await self._target_order(kind, s)   # one order per system: a rollout one moves up a tier
                         continue
-                    msg = await self.order_outpost(kind, s, t.get("by") or "relay target", target=True)
+                    msg = await self.order_outpost(kind, s, t.get("by") or "relay target", target=True, settle=False)
                     have = await self.db.kv_get(wo.kv_key(kind), {}) or {}
                     if s in have:
                         out.append(f"{star}: {s}: {msg}")
@@ -1096,7 +1100,7 @@ class OpsRules:
                 out.append(f"{star}: {msg}")
                 break   # one at a time: two stations may each be redundant only while the other works
             if star not in relays:
-                msg = await self.order_outpost("relay", star, "station swap")
+                msg = await self.order_outpost("relay", star, "station swap", settle=False)
                 out.append(f"{star}: a relay would do the long-range station's job: {msg}")
         return out
 
@@ -1341,7 +1345,7 @@ class OpsRules:
                 if sent < CIV_BEACON_ORDERS:
                     sent += 1
                     beacon_orders[row["star"]] = True
-                    lines.append(f"{loc}: " + await self.order_outpost("beacon", row["star"], "civ beacons"))
+                    lines.append(f"{loc}: " + await self.order_outpost("beacon", row["star"], "civ beacons", settle=False))
                     continue
             if p["kind"] in ("none", "wait") or (p["kind"] == "factory" and not (manual or cfg.get("print_beacons", True))):
                 lines.append(f"{loc}: {p['text']}")

@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.10.6"
+VERSION = "2.10.7"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.10.7", "2026-12-29", "Engine stall fixed (Joe: there was a 10 minute stall today). At 16:17-16:29Z the relay rollout held the engine for 700 s: logistics vessels had 233 free hold slots, so one pass placed 145 relay orders, and every order reran the whole ward/relay/beacon order pass over every open order and device, so each order took longer than the last (3 s to 8 s). Orders placed in a loop (rollout, relay targets, station swaps, civilization beacons, Map route) no longer rerun that pass each time; its own stage picks them up next tick. The rollout also places at most 25 orders a pass, so a big jump in free slots fills over a few ticks with the engine free in between."),
     ("2.10.6", "2026-12-29", "An impact warning for a rock you launched yourself (a rock chaser's or a Terraforming drop) is a warning, not an error, and says so (\"your own launch, KELMONENT-OBJ-134\"). Evacuation still clears the spot; no diversion is sent, as before (Joe: why no propulsor diversion for F9313647?)."),
     ("2.10.5", "2026-12-29", "Beacons for inhabited worlds your relays reach (Joe: when an inhabited system has a relay, its inhabited worlds should get a beacon). The civilization beacon rule only used a beacon, vessel or autofactory already in the system, so worlds in systems holding nothing but a relay (the new Waiolani worlds) logged 'no beacon, vessel or autofactory' every pass and never got one, nor the event approval a beacon gives. Now such a system gets a beacon order (up to 5 a pass): the nearest spare beacon is sent, or one is printed, and the loadout pass carries it to the body."),
     ("2.10.4", "2026-12-29", "Rock chaser rigs no longer get two trips at once (Joe: how is the rig attached without the app knowing?). The fleet's own leave job boarded idle rigs on the fleet carrier bound for the next rock, but jobs made earlier in a chaser pass did not claim their devices, so the same pass's off-rock check saw the rigs still idle at the old rock and sent each its own trip; the game refused it seconds later (\"Cannot travel while attached to a carrier\" or \"already in motion\": 3133C3A9, 15C9DF44, 92D1E487, 6E780DE4). Every chaser job now claims all its devices for the rest of the pass. The carrier itself had been getting a stray off-rock trip too."),
