@@ -655,3 +655,39 @@ def test_send_order_whose_relay_went_elsewhere_is_sourced_again():
     assert wo.bound_to([escrowed, {"device_code": "V1", "location": "X-1"}], "SOL", "ftl_relay")["device_code"] == "R1"
     assert not wo.lost_send([], "SOL", dict(order, at="2999-01-01T00:00:00+00:00"), [], "ftl_relay")   # just sent
 
+
+
+def test_civ_beacon_pass_orders_a_beacon_for_relay_covered_systems_with_nothing_local(client, monkeypatch):
+    """Joe 2026-12-29: an inhabited world in a system your relays command gets a beacon even when nothing of yours is
+    in that system (Waiolani worlds logged "no beacon, vessel or autofactory" forever): a beacon order brings one."""
+    from rsweb import ward_orders as wo
+    e = eng(client)
+    s = client.portal.call(e.settings)
+    s["rules"]["civ_beacons"]["enabled"] = True
+    client.portal.call(e.save_settings, s)
+    row = {"location": "ZZTOP-3", "star": "ZZTOP", "completed": [], "open": [{"designation": "ZZTOP-3-EVT-001"}],
+           "beacon": [], "system_beacons": [], "life": {"life_stage": "intelligent", "species": "Waiolani"},
+           "needs_beacon": True, "state": "open"}
+
+    async def cov():
+        return [dict(row)]
+    reach = {"stars": set()}
+
+    async def commandable(devices, stars=None, without=None, networked=False, **kw):
+        return reach["stars"]
+    asked = []
+
+    async def order_outpost(kind, star, user="", **kw):
+        asked.append((kind, star))
+        return f"sending spare FTL beacon SP1 to {star}"
+    monkeypatch.setattr(e, "civ_coverage", cov)
+    monkeypatch.setattr(e, "commandable", commandable)
+    monkeypatch.setattr(e, "order_outpost", order_outpost)
+    lines = client.portal.call(e.civ_beacon_pass, "ZZTOP-3")
+    assert "no beacon, vessel or autofactory" in lines[0] and not asked, lines   # out of relay reach: left alone
+    reach["stars"] = {"ZZTOP"}
+    lines = client.portal.call(e.civ_beacon_pass, "ZZTOP-3")
+    assert asked == [("beacon", "ZZTOP")] and "sending spare" in lines[0], lines
+    client.portal.call(client.app.state.db.kv_set, wo.kv_key("beacon"), {"ZZTOP": {"how": "send", "device": "SP1"}})
+    lines = client.portal.call(e.civ_beacon_pass, "ZZTOP-3")
+    assert len(asked) == 1 and "on order" in lines[0], lines                     # one order per system

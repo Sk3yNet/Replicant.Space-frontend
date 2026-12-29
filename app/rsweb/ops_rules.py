@@ -52,6 +52,7 @@ def _born(o: dict):
 
 
 REDUNDANT_PER_PASS = 40   # redundant beacons tagged spare per pass
+CIV_BEACON_ORDERS = 5   # beacon orders a civ beacon pass places for relay-covered systems with nothing local (every 10 min)
 
 
 def civ_prints(devices: list[dict], kept: list[dict]) -> dict[str, dict]:
@@ -1299,6 +1300,11 @@ class OpsRules:
             q = queued.get(star) or {}
             return q.get("game", 0) + len(q.get("kept") or []) > claimed.get(star, 0)
 
+        # systems your relay network commands: one with no device of yours to place a beacon gets a beacon order
+        covered = in_range if cfg.get("quiet_in_range", True) else await self.commandable(devices, networked=True)
+        from . import ward_orders as wo
+        beacon_orders = dict(await self.db.kv_get(wo.kv_key("beacon"), {}) or {})
+        sent = 0
         lines = []
         for row in rows:
             loc = row["location"]
@@ -1326,6 +1332,17 @@ class OpsRules:
             if p["kind"] == "wait" and not p.get("vessels"):
                 lines.append(f"{loc}: " + await self._pin_beacon(p, loc, devices, busy, "civ_beacons", manual))
                 continue
+            if p["kind"] == "none" and row["star"] in covered and (manual or cfg.get("print_beacons", True)):
+                # nothing of yours in the system to place one, but your relays reach it: a beacon order brings a spare
+                # from elsewhere (or prints one) and the loadout pass carries it to the body (Joe 2026-12-29)
+                if row["star"] in beacon_orders:
+                    lines.append(f"{loc}: a beacon is on order for {row['star']} (the loadout pass carries it)")
+                    continue
+                if sent < CIV_BEACON_ORDERS:
+                    sent += 1
+                    beacon_orders[row["star"]] = True
+                    lines.append(f"{loc}: " + await self.order_outpost("beacon", row["star"], "civ beacons"))
+                    continue
             if p["kind"] in ("none", "wait") or (p["kind"] == "factory" and not (manual or cfg.get("print_beacons", True))):
                 lines.append(f"{loc}: {p['text']}")
                 continue

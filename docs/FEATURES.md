@@ -364,7 +364,7 @@ Unexplored stars nearest a system, with ETA and route; stellar census per vessel
 Civilization contact (a beacon must sit at the body of the civilization's event), visitors, each beacon's audit log,
 redundant beacons (each civilization body keeps one; extras in its system and at the same spot are marked spare,
 40 per pass; a beacon has no off switch, and a beacon order takes the nearest spare one before printing). With *Also civilizations with no event yet* on (the default), the civilization beacon rule also
-puts one at every inhabited body (intelligent or spacefaring) in a system your relay network covers. How often beacons are read is a setting (default 10 minutes).
+puts one at every inhabited body (intelligent or spacefaring) in a system your relay network covers. A system your relay network covers where you have no beacon, vessel or autofactory gets a beacon order (2.10.5): the nearest spare beacon is sent there, or one is printed, and the loadout pass carries it to the body. How often beacons are read is a setting (default 10 minutes).
 
 ### Contacts
 Activity › Contacts lists other players' replicants you've come across: seen in a beacon's traffic log, owning devices in
