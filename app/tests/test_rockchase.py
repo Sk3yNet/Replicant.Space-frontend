@@ -113,6 +113,23 @@ def test_engine_leaves_in_time_and_ships_the_pile(client):  # noqa: F811
     assert {"command": "collect_resources", "resources": {"rares": 30}} in [st.get("body") for st in ship["steps"]]
 
 
+def test_leave_job_claims_its_rigs_so_no_off_rock_trip_follows(client):  # noqa: F811
+    """Live 2026-12-28: Chaser_4's leave job boarded idle rig 3133C3A9; the same pass's off-rock check sent it a trip of
+    its own, refused 6 s later: "Cannot travel while attached to a carrier"."""
+    devs = [rig("RIG1", "SOL-OBJ-1", "mining"), rig("RIG2", "SOL-OBJ-1"), carrier("PLAT", "SOL-OBJ-1")]
+    db, e = _setup(client, devs, {"SOL-OBJ-1": rock(minutes=75), "SOL-OBJ-2": rock("SOL-OBJ-2", 900)})
+    f = client.portal.call(e.fleets)
+    f[0]["chase_run"] = {"target": "SOL-OBJ-1", "phase": "mining", "resource": "rares",
+                         "drops": {"SOL-OBJ-1": "SOL-3-L4"}}
+    client.portal.call(e.save_fleets, f)
+    out = client.portal.call(e.rock_chase_pass)
+    assert any("SOL-OBJ-2" in x for x in out), out
+    jobs = [j for j in client.portal.call(e.jobs) if j["rule"] == "rock_chaser"]
+    assert not any(" off SOL-OBJ-1" in j["title"] for j in jobs), [j["title"] for j in jobs]
+    seen = [c for j in jobs for c in set(j["meta"].get("devices") or []) | {j["device"]}]
+    assert len(seen) == len(set(seen)), [j["title"] for j in jobs]
+
+
 def test_engine_marks_kuiper_objects_and_launches_one(client):  # noqa: F811
     sensor = {"device_code": "SENS", "device_type": "sensor_array", "location": "SOL-KUIPER", "status": "idle",
               "tags": ["fleet:rc"], "features": ["cruise"], "available_commands": ["detect_object"]}

@@ -188,6 +188,16 @@ class ChaseMixin:
         out += await self._chase_off_rocks(f, run, ctx, ms)
         return out
 
+    async def _chase_job(self, ctx: dict, title: str, lead: str, steps: list[dict], meta: dict) -> dict | None:
+        """Every chaser job claims its devices for the rest of the pass. Live 2026-12-28: Chaser_4's leave job boarded rig
+        3133C3A9 on carrier 47DAAF0B, then the same pass's off-rock check (which saw the rig idle at the old rock) sent it
+        its own trip 6 s later: "Cannot travel while attached to a carrier" (also 15C9DF44, 92D1E487, 6E780DE4)."""
+        job = await self.create_job("rock_chaser", title, lead, steps, meta)
+        if job:
+            ctx["busy"].add(lead)
+            ctx["busy"].update(meta.get("devices") or [])
+        return job
+
     async def _chase_off_rocks(self, f: dict, run: dict, ctx: dict, ms: list[dict]) -> list[str]:
         """Members idle at a rock the fleet isn't working (Joe 2026-11-19: freighter 2CBD7A06 sat at RENGRELOR-OBJ-1
         hours before its impact) fly to the rock's drop spot (else the fleet carrier's spot) at once; nothing waits for
@@ -230,7 +240,7 @@ class ChaseMixin:
                       fl._wait_arrive(code, to)]
             if take:
                 steps.append(step(f"{code}: deposit at {to}", f"/devices/{code}", {"command": "deposit_resources"}))
-            job = await self.create_job("rock_chaser", f"{f['name']}: {code} off {loc} → {to}", code, steps, {"devices": [code]})
+            job = await self._chase_job(ctx, f"{f['name']}: {code} off {loc} → {to}", code, steps, {"devices": [code]})
             if job:
                 ctx["busy"].add(code)
                 out.append(f"{code} leaves {loc} for {to}: nothing waits at a rock")
@@ -264,7 +274,7 @@ class ChaseMixin:
                 steps = [step(f"{code}: switch off", f"/devices/{code}", {"command": "deactivate"}),
                          step(f"{code} → {drop}", f"/devices/{code}", {"command": "travel", "destination": drop}, critical=True),
                          fl._wait_arrive(code, drop)]
-                if await self.create_job("rock_chaser", f"{f['name']}: {code} off {rock} → {drop}", code, steps, {"devices": [code]}):
+                if await self._chase_job(ctx, f"{f['name']}: {code} off {rock} → {drop}", code, steps, {"devices": [code]}):
                     ctx["busy"].add(code)
                     out.append(f"{code} stops slowing {rock}: priority materials all picked up")
             slow["note"] = "priority materials all picked up: propulsors stopped"
@@ -318,7 +328,7 @@ class ChaseMixin:
                 title, line = f"{f['name']}: {code} slows {rock} ({slow['dir']})", f"{code} pushes {rock} ({slow['dir']})"
             else:
                 continue
-            if await self.create_job("rock_chaser", title, code, steps, {"devices": [code]}):
+            if await self._chase_job(ctx, title, code, steps, {"devices": [code]}):
                 ctx["busy"].add(code)
                 out.append(line)
         if slow.get("eta0") and _ts(slow["eta0"]):
@@ -413,7 +423,7 @@ class ChaseMixin:
             run.pop("fetch_at", None)
         if steps:
             codes = sorted({s["path"].rsplit("/", 1)[-1] for s in steps} - {""})
-            job = await self.create_job("rock_chaser", f"{f['name']}: members for {spot}", codes[0], steps,
+            job = await self._chase_job(ctx, f"{f['name']}: members for {spot}", codes[0], steps,
                                         {"devices": codes, "fleet": f["id"]})
             if job:
                 ctx["busy"] |= set(codes)
@@ -598,7 +608,7 @@ class ChaseMixin:
             steps += [fl._wait_arrive(d["device_code"], rock) for d in fly]
             steps += self._arrive_steps(k, [], None, rock, c["resource"], flown={d["device_code"] for d in fly})
             codes, left = {d["device_code"] for d in fly}, []
-        job = await self.create_job("rock_chaser", f"{f['name']}: chase {rock} ({c['resource']})", (car or k["rigs"][0])["device_code"],
+        job = await self._chase_job(ctx, f"{f['name']}: chase {rock} ({c['resource']})", (car or k["rigs"][0])["device_code"],
                                     steps, {"devices": sorted(codes)})
         if not job:
             return []
@@ -689,7 +699,7 @@ class ChaseMixin:
                 codes |= {cc} | {c for c, _ in aboard}
         if not steps:
             return []
-        job = await self.create_job("rock_chaser", f"{f['name']}: rigs mine {res} at {belt} until a rock comes in",
+        job = await self._chase_job(ctx, f"{f['name']}: rigs mine {res} at {belt} until a rock comes in",
                                     sorted(codes)[0], steps, {"devices": sorted(codes), "fleet": f["id"]})
         if not job:
             return []
@@ -781,7 +791,7 @@ class ChaseMixin:
             steps = tour + [step(f"{cc} → {dest}", f"/devices/{cc}", {"command": "travel", "destination": dest}, critical=True),
                             fl._wait_arrive(cc, dest)] + self._unload(cc, aboard[cc])
             codes = {cc} | {x for x, _ in aboard[cc]}
-            if await self.create_job("rock_chaser", f"{f['name']}: {cc} gathers the fleet at {home}", cc, steps,
+            if await self._chase_job(ctx, f"{f['name']}: {cc} gathers the fleet at {home}", cc, steps,
                                      {"devices": sorted(codes)}):
                 busy.update(codes)
                 n = len(aboard[cc])
@@ -793,7 +803,7 @@ class ChaseMixin:
                 steps.append(step(f"{code}: switch off", f"/devices/{code}", {"command": "deactivate"}))   # it won't travel on
             steps += [step(f"{code} → {to}", f"/devices/{code}", {"command": "travel", "destination": to}, critical=True),
                       fl._wait_arrive(code, to)]
-            if await self.create_job("rock_chaser", f"{f['name']}: {code} → {to} (home)", code, steps, {"devices": [code]}):
+            if await self._chase_job(ctx, f"{f['name']}: {code} → {to} (home)", code, steps, {"devices": [code]}):
                 busy.add(code)
                 out.append(f"{code} flies home to {to}")
         if out or left:
@@ -811,7 +821,7 @@ class ChaseMixin:
             code = s["device_code"]
             if not fl.flies_itself(s) or code in ctx["busy"] or (s.get("location") or "").split("-")[0] == star or not drop:
                 continue
-            if await self.create_job("rock_chaser", f"{f['name']}: {code} → {drop} (ships the pile)", code,
+            if await self._chase_job(ctx, f"{f['name']}: {code} → {drop} (ships the pile)", code,
                                      [step(f"{code} → {drop}", f"/devices/{code}", {"command": "travel", "destination": drop},
                                            critical=True), fl._wait_arrive(code, drop)], {"devices": [code]}):
                 out.append(f"{code} → {drop} to ship for the fleet")
@@ -937,7 +947,7 @@ class ChaseMixin:
                                           {"command": "travel", "destination": drop_at}))
             title, line = f"{f['name']}: {code} back to the supply ferry", f"{code}: shuttle cleared, the supply ferry takes over"
             new = None
-        job = await self.create_job("rock_chaser", title, code, steps, {"devices": [code]})
+        job = await self._chase_job(ctx, title, code, steps, {"devices": [code]})
         if not job:
             return []
         ctx["busy"].add(code)
@@ -1038,7 +1048,7 @@ class ChaseMixin:
                       step(f"{code} → {drop}", f"/devices/{code}", {"command": "travel", "destination": drop}, critical=True),
                       fl._wait_arrive(code, drop),
                       step(f"{code}: deposit at {drop}", f"/devices/{code}", {"command": "deposit_resources"})]
-            if await self.create_job("rock_chaser", f"{f['name']}: {code} ships {sum(take.values())} from {rock} to {drop}",
+            if await self._chase_job(ctx, f"{f['name']}: {code} ships {sum(take.values())} from {rock} to {drop}",
                                      code, steps, {"devices": [code]}):
                 ctx["busy"].add(code)
                 return [f"{code} ships {sum(take.values())} from {rock} to {drop}"]
@@ -1104,7 +1114,7 @@ class ChaseMixin:
                                             flown={x for x, t in to.items() if t == dest})
             stuck = [d["device_code"] for d in here if d not in fly]
         lead = car or (here[0] if here else k["rigs"][0])
-        job = await self.create_job("rock_chaser", f"{f['name']}: leave {rock} → {dest}", lead["device_code"], steps,
+        job = await self._chase_job(ctx, f"{f['name']}: leave {rock} → {dest}", lead["device_code"], steps,
                                     {"devices": sorted(codes)})
         for x in codes:
             ctx["state"].pop(x, None)
@@ -1351,7 +1361,7 @@ class ChaseMixin:
         else:
             req["note"] = f"waiting for the carrier to take {code} to {spot} (busy with a target)"
             return []
-        job = await self.create_job("rock_chaser", title, code, steps, {"devices": devs})
+        job = await self._chase_job(ctx, title, code, steps, {"devices": devs})
         if job:
             req.update({"job": job["id"], "note": note})
             return [line]
