@@ -425,8 +425,9 @@ def test_viability_observe_and_assess():
     assert len(rec["searches"]) == 4 and rec["searches"][0]["minutes"] == 70.0 and rec["max_index"] == 79
     a = via.assess("FAL-BELT-1", rec)
     assert a["search_min"] == 70.0 and a["site_life_min"] == 60.0      # 76–78 closed at 21:05 (60 min), 79 at 21:25 (80)
-    assert a["ratio"] == 1.17 and a["verdict"] == "watch" and a["miners"] == 4 and a["survey_needed"] == 9
-    assert a["survey"] == 4 and a["survey_short"] == 5
+    # the ratio is staffing (capped at the 5 sites a belt holds); the verdict goes by slowdown: flat searches are ok
+    assert a["ratio"] == 1.17 and a["verdict"] == "ok" and a["slow"] == 1.0 and a["miners"] == 4 and a["survey_needed"] == 5
+    assert a["survey"] == 4 and a["survey_short"] == 1 and rec["base_min"] == 70.0 and rec["base_n"] == 3
     # the same search seen twice isn't counted twice
     via.observe(st, survey, {}, "2026-10-02T21:30:00+00:00")
     assert len(st["belts"]["FAL-BELT-1"]["searches"]) == 4
@@ -434,27 +435,33 @@ def test_viability_observe_and_assess():
 
 def test_viability_report_suggests_a_cheaper_belt():
     from rsweb import viability as via
-    def rec(search, life, idx, miners=4):
-        return {"searches": [{"minutes": search}] * 3,
+    def rec(searches, life, idx, miners=4):
+        return {"searches": [{"minutes": m} for m in searches],
                 "sites": {f"S{i}": {"first": "2026-10-02T20:00:00+00:00", "closed": f"2026-10-02T20:{life:02d}:00+00:00"} for i in range(3)},
                 "max_index": idx, "miners": miners, "mining": 0, "survey": 4}
-    st = {"belts": {"FAL-BELT-1": rec(59, 20, 120), "ITH-BELT-1": rec(5, 40, 3)}}
+    # FAL's searches went from 60 to 150 min (2.5× slower); ITH's are flat however short its sites last (ratio 6.67)
+    st = {"belts": {"FAL-BELT-1": {**rec([60, 60, 150, 150, 150], 20, 120), "base_min": 60},
+                    "ITH-BELT-1": rec([133.3] * 4, 20, 3)}}
     stars = {"FAL": {"position": {"x": 0, "y": 0, "z": 0}}, "ITH": {"position": {"x": 3, "y": 4, "z": 0}},
              "AEM": {"position": {"x": 1, "y": 0, "z": 0}}}
-    rows = via.report(st, stars, 2.5, {"AEM-BELT-1": 2})
+    rows = via.report(st, stars, 2.0, {"AEM-BELT-1": 2})
     fal = rows[0]
-    assert fal["belt"] == "FAL-BELT-1" and fal["verdict"] == "consider moving" and fal["ratio"] == 2.95
-    assert fal["move_to"]["belt"] == "AEM-BELT-1" and fal["move_to"]["ly"] == 1.0     # nearest cheaper: untracked, site #2
+    assert fal["belt"] == "FAL-BELT-1" and fal["verdict"] == "consider moving" and fal["slow"] == 2.5
+    assert fal["move_to"]["belt"] == "AEM-BELT-1" and fal["move_to"]["ly"] == 1.0     # nearest faster: untracked, site #2
     text = via.alert_text(fal)
-    assert "2.95× a site's life" in text and "AEM-BELT-1 (1.0 ly)" in text and "~16 survey drones" in text
-    assert next(r for r in rows if r["belt"] == "ITH-BELT-1")["verdict"] == "ok"
+    assert "2.5× as long as its first ones (150 vs 60 min)" in text and "AEM-BELT-1 (1.0 ly)" in text
+    ith = next(r for r in rows if r["belt"] == "ITH-BELT-1")
+    assert ith["verdict"] == "ok" and ith["ratio"] == 6.67 and ith["slow"] == 1.0
+    # without the untracked belt, ITH (flat 133-min searches, faster than FAL's 150) is the suggestion
+    assert via.report(st, stars, 2.0)[0]["move_to"]["belt"] == "ITH-BELT-1"
 
 
 def test_viability_engine_alerts_once_and_pages_render(client):
     from rsweb import viability as via
     eng = client.app.state.worker.automations
     db = client.app.state.db
-    st = {"belts": {"SOL-BELT-1": {"searches": [{"minutes": 90}] * 3, "max_index": 80, "miners": 2, "mining": 0, "survey": 2,
+    st = {"belts": {"SOL-BELT-1": {"searches": [{"minutes": 30}] + [{"minutes": 90}] * 3, "base_min": 30, "max_index": 80,
+                                   "miners": 2, "mining": 0, "survey": 2,
                                    "sites": {f"S{i}": {"first": "2026-10-02T20:00:00+00:00", "closed": "2026-10-02T20:30:00+00:00"}
                                              for i in range(3)}}}}
     client.portal.call(db.kv_set, "viability", st)
@@ -465,7 +472,7 @@ def test_viability_engine_alerts_once_and_pages_render(client):
         await eng.save_settings(s)
     client.portal.call(enable)
     alerts = client.portal.call(eng.track_viability)
-    assert len(alerts) == 1 and "SOL-BELT-1: searches take 3.0× a site's life" in alerts[0]
+    assert len(alerts) == 1 and "SOL-BELT-1: searches take 3.0× as long as its first ones" in alerts[0]
     assert client.portal.call(eng.track_viability) == []            # once per crossing
     page = client.get("/systems/SOL", headers=H).text
     assert "site life" in page and "consider moving" in page

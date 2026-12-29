@@ -100,10 +100,11 @@ RULES: list[Rule] = [
           Option("min_amount", "int", "Ignore piles smaller than (units)", 100)]),
     Rule("belt_viability", "Belt viability alerts",
          "Tracks every belt you mine: how long survey searches take there and how long a site lasts. Each open site holds "
-         "one tracking survey drone, so keeping one miner busy takes about 1 + search time / site life survey drones; "
-         "searches get slower every time. When search time passes the threshold below (as % of a site's life), you get an "
-         "alert suggesting the nearest belt that is cheaper to search. Figures are on each System page and in Diagnostics.",
-         [Option("move_at_percent", "int", "Alert when search time exceeds this % of a site's life", 250)]),
+         "one tracking survey drone, so keeping one miner busy takes about 1 + search time / site life survey drones (the "
+         "ratio: how the fleet is staffed). A belt only gives less once its searches slow down, so when the latest searches "
+         "take longer than the threshold below (as % of the belt's first searches), you get an alert suggesting the nearest "
+         "belt that searches faster. Figures are on each System page and in Diagnostics.",
+         [Option("slow_at_percent", "int", "Alert when searches take this % of the belt's first searches", 200)]),
     Rule("contracts", "Work on contracts (in-game events)",
          "Every few minutes, for each open event: if what it asks for is at its location and a replicant is there, fulfill it "
          "(POST /locations/<location>/events/<designation>). Optionally have the system's in-system transport controller "

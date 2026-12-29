@@ -142,14 +142,16 @@ def taken(fleet: dict, fleets: list[dict]) -> dict[str, str]:
 def dry(home: str, devices: list[dict], viability: list[dict], nothing: dict, warded: set[str],
         belts: list[str]) -> str | None:
     """Why the home has run dry, or None: another player's ward came up; no belt and no salvage left; or every belt
-    there is 'consider moving' (searches take far longer than a site lasts)."""
+    there is 'consider moving' (its searches have slowed to twice their first ones, viability.SLOW_MOVE). A short
+    site life against the search time is not dryness (2.10.3): it only means the rigs clear sites fast, which every
+    belt does alike, so moving loses hours of mining for nothing."""
     if home in warded:
         return "another player's ward or hub is in it now"
     if home in (nothing or {}):
         return "no asteroid belt and no salvage left"
     verdicts = [v.get("verdict") for v in viability if v.get("star") == home]
     if belts and verdicts and len(verdicts) >= len(belts) and all(v == "consider moving" for v in verdicts):
-        return "every belt is 'consider moving' (searches take far longer than a site lasts)"
+        return "every belt is 'consider moving' (its searches have slowed down: a fresh belt finds sites faster)"
     return None
 
 

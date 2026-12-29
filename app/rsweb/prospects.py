@@ -111,7 +111,7 @@ def score(star: str, scan: dict | None, res: dict | None, viability: list[dict],
     if not belts and not salvageable:
         out["barren"] = True   # nothing a mining fleet can work: no belt, no salvage (pathing.choose skips it)
     if verdicts and all(v == "consider moving" for v in verdicts):
-        out["reasons"].append("sites close faster than they re-open")
+        out["reasons"].append("its searches have slowed down")
     # access
     acc = 20 * max(0.0, 1 - distance / 30) if distance is not None else 8.0
     if not relay:

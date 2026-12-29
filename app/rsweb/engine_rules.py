@@ -334,7 +334,7 @@ class MiningRulesMixin:
                        if isinstance(x, dict) and x.get("site_index") is not None]
                 known[b] = max(idx) if idx else 0
         cfg = (await self.settings())["rules"].get("belt_viability") or {}
-        rows = via.report(state, stars, (cfg.get("move_at_percent") or 250) / 100, known)
+        rows = via.report(state, stars, (cfg.get("slow_at_percent") or 200) / 100, known)
         from . import others as oth   # other players' mining drones on the belt at the last scan of the system
         snaps = oth.normalize(await self.db.kv_get(oth.KV, {}))["stars"]
         for r in rows:

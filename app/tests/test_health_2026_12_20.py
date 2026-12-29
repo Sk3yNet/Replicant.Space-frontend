@@ -51,10 +51,11 @@ def test_a_home_is_not_called_dry_on_old_history_or_while_half_mine(client):  # 
     relays = [{"device_code": f"REL{s}", "device_type": "ftl_relay", "location": f"{s}-5-L4", "status": "relaying", "tags": []}
               for s in stars]
     client.portal.call(db.kv_set, "devices", [*rigs, *relays])
-    # an old visit's history: searches take 5 h, sites last 1 h → 'consider moving'
+    # an old visit's history: searches went from 1 h to 5 h → 'consider moving'
     sites = {f"S{i}": {"index": i, "first": _iso(30 + i), "closed": _iso(29 + i)} for i in range(3)}
-    via = {"belts": {"HOMEA-BELT-1": {"searches": [{"drone": "D", "start": _iso(40), "end": _iso(35), "minutes": 300}],
-                                      "sites": sites}}}
+    via = {"belts": {"HOMEA-BELT-1": {"searches": [{"drone": "D", "start": _iso(50), "end": _iso(49), "minutes": 60},
+                                                   {"drone": "D", "start": _iso(40), "end": _iso(35), "minutes": 300}],
+                                      "base_min": 60, "sites": sites}}}
     client.portal.call(db.kv_set, "viability", via)
     client.portal.call(eng.save_fleets, [{"id": "m1", "name": "Miner 1", "role": "mining", "home": "HOMEA", "station": True,
                                           "wants": {}, "auto_relocate": True, "arrived_home": "HOMEA", "arrived_at": _iso(13)}])
