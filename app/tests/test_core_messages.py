@@ -407,3 +407,28 @@ def test_game_messages_search_covers_saved_and_backfilled(client, monkeypatch):
     assert "No match" in client.get("/messages/search", params={"q": "50%_off"}, headers=H).text
     assert client.get("/messages/search", params={"q": "  "}, headers=H).text == ""
     assert 'hx-get="/messages/search"' in client.get("/messages", headers=H).text
+
+
+def test_impact_warning_for_your_own_launch_is_a_warning(tmp_path):
+    """Joe 2026-12-29: KELMONENT-OBJ-134 (Chaser_2's launch) warned F9313647 as an error; your own rocks hit as planned."""
+    async def go():
+        db = DB(str(tmp_path / "t.sqlite"))
+        await db.open()
+        eta = "2026-12-28T20:17:43Z"
+        ev = {"id": 1, "event": "system.impact_warning", "location": "SOLARES-4-L4",
+              "payload": {"destination": "KELMONENT-1", "device_codes": ["F9313647"], "impact_eta": eta}}
+        assert (await notify.add_notification(db, ev))["level"] == "error"   # nothing known: still an error
+        await db.kv_set("objects", {"KELMONENT-OBJ-134": {"designation": "KELMONENT-OBJ-134", "status": "active",
+                                                          "impact_target": "KELMONENT-1", "impact_eta": eta,
+                                                          "launched_by_you": True}})
+        n = await notify.add_notification(db, dict(ev, id=2))
+        assert n["level"] == "warning" and "your own launch, KELMONENT-OBJ-134" in n["title"]
+        await db.kv_set("objects", {"KELMONENT-OBJ-134": {"designation": "KELMONENT-OBJ-134", "status": "active",
+                                                          "impact_target": "KELMONENT-1", "impact_eta": eta}})
+        assert (await notify.add_notification(db, dict(ev, id=3)))["level"] == "error"   # someone else's rock
+        await db.kv_set("objects", {})
+        await db.kv_set("launched_rocks", {"KELMONENT-OBJ-134": {"destination": "KELMONENT-1",
+                                                                 "impact_eta": "2026-12-28T19:42:15Z"}})
+        assert (await notify.add_notification(db, dict(ev, id=4)))["level"] == "warning"   # launch ETA drifted 35 min
+        await db.close()
+    asyncio.run(go())

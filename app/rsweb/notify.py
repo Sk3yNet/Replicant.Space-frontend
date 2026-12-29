@@ -347,12 +347,41 @@ async def commanded_off(db: DB, code: str | None) -> bool:
     return bool(row)
 
 
+OWN_LAUNCH_MATCH_MIN = 90   # a launch's saved ETA drifts from the game's (OBJ-134: 19:42 at launch, warned for 20:17)
+
+
+async def own_launch(db: DB, p: dict, location: str | None = None) -> str | None:
+    """The rock you launched that a system.impact_warning is about, or None. The warning names no rock, only the body and
+    the ETA: the tracked rock it matches (defence.warning_object) if that one is yours, else a launch (kv launched_rocks)
+    at the same body due within OWN_LAUNCH_MATCH_MIN."""
+    from . import defence as dfn
+    mine = await db.kv_get("launched_rocks", {}) or {}
+    objs = await db.kv_get("objects", {}) or {}
+    des = dfn.warning_object(p, location, objs)
+    if des:
+        return des if (des in mine or (objs.get(des) or {}).get("launched_by_you")) else None
+    dest, eta = str(p.get("destination") or "").upper(), dfn._ts(p.get("impact_eta"))
+    if not dest or not eta:
+        return None
+    for k, r in mine.items():
+        t = dfn._ts(r.get("impact_eta")) if isinstance(r, dict) else None
+        if t and str(r.get("destination") or "").upper() == dest and abs((t - eta).total_seconds()) <= OWN_LAUNCH_MATCH_MIN * 60:
+            return k
+    return None
+
+
 async def add_notification(db: DB, ev: dict) -> dict | None:
     n = notification_for(ev)
     if not n:
         return None
     if ev.get("event") in SWITCHED_OFF and await commanded_off(db, ev.get("device_code")):
         return None
+    if ev.get("event") == "system.impact_warning" and n["level"] == "error":
+        own = await own_launch(db, ev.get("payload") or {}, ev.get("location"))
+        if own:   # Joe 2026-12-29: a rock you launched (a chaser's, a Terraforming drop) hits as planned; evacuation
+            # still clears the spot, nothing needs you (KELMONENT-OBJ-134 vs F9313647 on 12-28 was an error)
+            n["level"] = "warning"
+            n["title"] += f" (your own launch, {own})"
     cur = await db.execute(
         "INSERT INTO notifications(event_id, level, title, body, link, created_at) VALUES(?,?,?,?,?,?)",
         (str(ev.get("id")), n["level"], n["title"], None, n["link"], now_iso()),
