@@ -468,3 +468,9 @@ The API reference was compiled from the public docs and checked against the live
 
 Features added from the OpenAPI spec (1.117.0: leaderboards, blog, API health, permissions, keep in stock …) are described
 with their pages in the [feature guide](docs/FEATURES.md).
+
+## License
+
+Released under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, change and share this software for any
+noncommercial purpose: personal use, hobby projects, research, study, schools, charities and public bodies. Keep the
+`Required Notice` line from [LICENSE](LICENSE) with any copy you pass on. Commercial use needs the owner's permission.
