@@ -20,6 +20,9 @@
 {% endif %}
 
 <div class="grid g2 dash-cards" id="dash-cards">
+  <div class="card" data-card="unfunded" id="unfunded" hx-get="/partials/unfunded" hx-trigger="load, every 300s" hx-swap="innerHTML">
+    <h2>Prints that can't finish</h2><p class="muted small">Loading…</p></div>
+
   <div class="card" data-card="replicants">
     <h2>Replicants</h2>
     {% if not replicants %}<p class="muted">Waiting for the first account sync…</p>{% endif %}

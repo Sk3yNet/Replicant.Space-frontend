@@ -337,3 +337,4 @@ a.help-link { font-weight: 700; }
 header.bar a.help-link { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%;
   border: 1px solid var(--accent); color: var(--accent); }
 header.bar a.help-link:hover { background: var(--accent); color: #fff; text-decoration: none; }
+.result.warn { border-color: var(--warn); }

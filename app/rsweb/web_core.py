@@ -345,8 +345,28 @@ async def base_ctx(request: Request, user: str, active: str, **kw) -> dict:
         "notif_unread": await notify.unread_errors(st.db),   # the badge counts errors only
         "configured": st.api.configured,
         "season_hold": await st.db.kv_get("season_hold", None),
+        "unfunded": await unfunded_banner(st.db) if not request.headers.get("hx-request") else None,
         **kw,
     }
+
+
+UNFUNDED_HIDE_KV = "unfunded_prints_hidden"   # the short-print count the owner hid the banner at
+
+
+async def unfunded_banner(db) -> dict | None:
+    """Every page's banner: queued prints the stock can't pay for (printfund.py), unless hidden at this count or more."""
+    try:
+        from . import printfund
+        s = await printfund.summary(db)
+    except Exception as e:
+        log.warning("print funding summary failed: %s", e)
+        return None
+    if not s["short_prints"]:
+        return None
+    hidden = await db.kv_get(UNFUNDED_HIDE_KV, None)
+    if isinstance(hidden, (int, float)) and s["short_prints"] <= hidden:
+        return None
+    return s
 
 
 async def page(request: Request, user: str, template: str, active: str, **kw) -> HTMLResponse:
@@ -518,8 +538,15 @@ async def call_action(request: Request, user: str, method: str, path: str, body:
             await remember_launch(st.db, resp, user)
         if method != "GET":
             st.worker.after_order(path, body, resp)
+    note = None
+    if not err and isinstance(body, dict) and body.get("command") == "enqueue_print":
+        try:   # owner 2026-12-30: say so when the order can't be paid for (printfund.py)
+            from . import printfund
+            note = await printfund.order_note(st.db, body)
+        except Exception as e:
+            log.warning("print funding note failed: %s", e)
     return {"label": label, "method": method, "path": path, "ok": err is None, "status": status,
-            "error": err, "response": resp}
+            "error": err, "response": resp, **({"note": note} if note else {})}
 
 
 async def record_evictions(st, path: str, resp: Any) -> None:
@@ -540,6 +567,10 @@ async def record_evictions(st, path: str, resp: Any) -> None:
 
 def render_action(request: Request, outcome: dict, note: str | None = None) -> HTMLResponse:
     from .modular import ownership_hint
+    outcome = dict(outcome)
+    if outcome.get("note"):   # what the action itself has to say (a print the stock can't pay for)
+        note = outcome["note"] + (" " + note if note else "")
+    outcome.pop("note", None)
     hint = ownership_hint(outcome.get("error")).removeprefix(" — hint: ")
     if hint:
         note = (note + " " if note else "") + hint[0].upper() + hint[1:] + "."

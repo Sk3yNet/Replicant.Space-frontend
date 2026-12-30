@@ -1,0 +1,14 @@
+<div class="row between"><h2>Prints that can't finish</h2><span class="muted small">{{ s.queued | num }} queued</span></div>
+{% if not s.short_prints %}<p class="muted small">The stock pays for every queued print.</p>
+{% else %}{% set k = s.by_kind %}
+<p><b>{{ s.short_prints }} of {{ s.queued | num }} queued print{{ 's' if s.queued != 1 }} can't finish</b> with what's in stock{% if k.mega %}, {{ k.mega }} of them for megastructure deliveries (expected){% endif %}.
+  {% if k.contract %}{{ k.contract }} for contracts and trades.{% endif %} {% if k.other %}{{ k.other }} for fleets and other work.{% endif %}</p>
+{% if s.short %}<p class="small">Account short: {% for r, q in s.short.items() %}<b>{{ q | round | int | num }}</b> {{ r }}{% if not loop.last %}, {% endif %}{% endfor %} (what every queued print needs, less every stockpile).</p>{% endif %}
+{% if s.no_blueprint %}<p class="small lv-warning">No blueprint: {% for t, n in s.no_blueprint.items() %}{{ n }}× {{ t | replace("_", " ") }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+<table class="small">
+  <tr><th>Print</th><th>For</th><th class="num">Can't finish</th></tr>
+  {% for t, kd, n in s.by_type[:15] %}<tr><td>{{ t | replace("_", " ") }}</td><td class="muted">{{ {"mega": "megastructure", "contract": "contract or trade", "other": "fleet or other"}[kd] }}</td><td class="num">{{ n }}</td></tr>{% endfor %}
+</table>
+{% if s.by_type | length > 15 %}<p class="muted small">{{ s.by_type | length - 15 }} more kinds.</p>{% endif %}
+{% endif %}
+<p class="muted small">The game's queues run first, then the app's kept prints by priority; the stock of every pile pays for them in that order. A print it can't pay for in full waits for more mining (logistics only moves what exists). <a href="/fleets/logistics">Fleets › Logistics</a></p>

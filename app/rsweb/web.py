@@ -127,6 +127,23 @@ async def p_capacity(request: Request, user: str = Depends(current_user)):
     return partial(request, "partials/capacity.html", a=a, categories=lg.CATEGORIES, clear_hours=capacity.CLEAR_HOURS)
 
 
+@router.get("/partials/unfunded", response_class=HTMLResponse)
+async def p_unfunded(request: Request, user: str = Depends(current_user)):
+    """Dashboard › Prints that can't finish (owner 2026-12-30): queued prints the account's stock can't pay for."""
+    from . import printfund
+    return partial(request, "partials/unfunded.html", s=await printfund.summary(request.app.state.db))
+
+
+@router.post("/prints/unfunded/hide", response_class=HTMLResponse)
+async def unfunded_hide(request: Request, user: str = Depends(current_user)):
+    """Hide the banner until more prints can't finish than now."""
+    from . import printfund
+    from .web_core import UNFUNDED_HIDE_KV
+    s = await printfund.summary(request.app.state.db)
+    await request.app.state.db.kv_set(UNFUNDED_HIDE_KV, s["short_prints"])
+    return HTMLResponse("")
+
+
 @router.get("/partials/story", response_class=HTMLResponse)
 async def p_story(request: Request, refresh: str = "", user: str = Depends(current_user)):
     """The season's story (GET /overview, synced with the star catalog every 30 minutes)."""

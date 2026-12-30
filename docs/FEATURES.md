@@ -23,6 +23,7 @@ Cards can be dragged (⠿) or moved (▲ ▼) and folded (▾); the layout is re
 |---|---|
 | While you were away | since your last visit (a 30 min gap starts a new visit): what needs you (unread errors, repeats folded), notable results, new blueprints, prints, XP and the biggest stockpile changes; `/digest?hours=N` shows everything for any window |
 | Alerts, replicants, countdowns | open alerts, your replicants, live countdowns, fleet summary |
+| Prints that can't finish | queued prints (game queues first, then the app's kept prints by priority) the stock of every pile can't pay for, by type and by what they're for (contracts, fleets, megastructures: expected), and what the account is short of. A banner on every page says the same and hides until the number grows; ordering prints by hand, with Print what's missing or with a megastructure delivery says when the order can't finish or pushes queued prints out |
 | Tutorial | the current tutorial's steps and the next step's hint |
 | Achievements | earned ones (with XP and when) and the ones still to earn |
 | Game news | the official changelog and blog, read every 6 hours; new versions and posts ring the bell |

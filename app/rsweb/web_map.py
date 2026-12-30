@@ -89,9 +89,20 @@ async def mega_order_save(request: Request, code: str, user: str = Depends(curre
     await request.app.state.worker.automations.log(
         "contracts", f"{user}: delivery to megastructure {orders[code].get('title') or code} ({code}) scheduled: "
         + ", ".join(f"{n or 'all'} {t.replace('_', ' ')}" for t, n in sorted(types.items())))
+    msg = "Saved. Logistics picks spares within a few minutes (Logistics page lists the devices on their way)."
+    if orders[code].get("print"):
+        try:   # owner 2026-12-30: expected on a megastructure, but said all the same (printfund.py)
+            import logging
+            from . import printfund, contractsupply as cs
+            fund = await printfund.order_note(db, [{"device_type": t, "quantity": n, "tags": [cs.contract_tag(mo.key(code))]}
+                                                   for t, n in (orders[code].get("want") or {}).items()], hand=False)
+        except Exception as e:
+            logging.getLogger("rsweb.web").warning("print funding note failed: %s", e)
+            fund = None
+        if fund:
+            msg += " If none of it comes from spares: " + fund[0].lower() + fund[1:]
     ctx = await mega_order_ctx(db, code, data)
-    return partial(request, "partials/mega_order.html", **ctx,
-                   msg="Saved. Logistics picks spares within a few minutes (Logistics page lists the devices on their way).")
+    return partial(request, "partials/mega_order.html", **ctx, msg=msg)
 
 
 @router.post("/megastructures/orders/{code}/{action}", response_class=HTMLResponse)

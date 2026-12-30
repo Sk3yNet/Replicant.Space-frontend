@@ -1290,6 +1290,14 @@ async def fleets_print(request: Request, fid: str, user: str = Depends(current_u
                                    {"command": "enqueue_print", "device_type": t, "quantity": k, "tags": [fl.fleet_tag(fid)]}))
     r = await start_chain(request, user, f"fleet {f['name']}: print {fl.summarize(short)}", steps[0], steps[1:],
                           facs[0]["device_code"])
+    try:   # owner 2026-12-30: say so when the stock can't pay for the order (printfund.py)
+        from . import printfund
+        fund = await printfund.order_note(request.app.state.db, [s_["body"] for s_ in steps if isinstance(s_.get("body"), dict)])
+    except Exception as e:
+        log.warning("print funding note failed: %s", e)
+        fund = None
+    if fund:
+        note = (note or "") + f'<div class="result warn">{html.escape(fund)}</div>'
     return HTMLResponse(note + r.body.decode()) if note else r
 
 

@@ -86,5 +86,5 @@
     Elsewhere it's tagged <code>to:&lt;system&gt;</code> — the loadout pass flies it there (itself or on a carrier) — and then goes on to the location.
     A location adds an <code>at:&lt;location&gt;</code> pin: it's brought back there if it wanders, and only a controller already
     at that spot adopts it. Remove the tag to unpin.</p>{% endif %}
-  {% if outcome %}{% with label=outcome.label, method=outcome.method, path=outcome.path, ok=outcome.ok, status=outcome.status, error=outcome.error, response=outcome.response, note=None %}{% include "partials/action_result.html" %}{% endwith %}{% endif %}
+  {% if outcome %}{% with label=outcome.label, method=outcome.method, path=outcome.path, ok=outcome.ok, status=outcome.status, error=outcome.error, response=outcome.response, note=outcome.note %}{% include "partials/action_result.html" %}{% endwith %}{% endif %}
 </div>
