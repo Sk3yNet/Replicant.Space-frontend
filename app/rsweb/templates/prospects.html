@@ -7,6 +7,27 @@
     <label style="text-transform:none">distances from
       <select name="origin" onchange="this.form.submit()">{% for o in origins %}<option {{ 'selected' if o == origin }}>{{ o }}</option>{% endfor %}</select></label>
   </form></div>
+{% if hubp %}<div class="card">
+  <div class="row between"><h2 style="margin:0">Hub-anchored homes {% if hubp.on %}<span class="lv-done small">on</span>{% else %}<span class="muted small">preview</span>{% endif %}</h2>
+    <form class="inline" hx-post="/systems/prospects/hub-mining"><input type="hidden" name="on" value="{{ '' if hubp.on else '1' }}">
+      <button class="small{{ ' ghost' if hubp.on }}">{{ 'Switch off' if hubp.on else 'Switch on' }}</button></form></div>
+  <p class="muted small">Each system scored for its nearest hub: richness weighted by what that hub's own prints and
+    stockpile lack, and access as the distance to that hub. Switched on, a dry home's next home is chosen from these
+    (any system in a populated relay network, no heading or stay-within limit), and a fleet home {{ hubp.stay_hours | int }} h
+    or more moves when a free system scores {{ hubp.better }}× its home, one such move at a time. Updated {{ hubp.at[11:16] }} UTC.</p>
+  <table class="small">
+    <tr><th>Fleet</th><th>Home</th><th>Hub</th><th class="num">Home score</th><th>Best free</th><th class="num">Score</th><th></th></tr>
+    {% for v in hubp.fleets %}<tr><td>{{ v.fleet }}</td><td><a href="/systems/{{ v.home }}">{{ v.home }}</a></td><td>{{ v.hub or '—' }}</td>
+      <td class="num">{{ v.home_score if v.home_score is not none else '—' }}</td>
+      <td>{% if v.best %}<a href="/systems/{{ v.best }}">{{ v.best }}</a>{% else %}—{% endif %}</td>
+      <td class="num">{{ v.best_score if v.best_score is not none else '—' }}</td>
+      <td>{% if v.move %}<span class="lv-warning">would move</span>{% else %}<span class="muted">stays</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% for h, x in hubp.hubs.items() %}<details><summary>{{ h }} ({{ x.fleet }}){% if x.wants %}: lacks {% for r, v in x.wants.items() %}{{ r }} {{ v }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</summary>
+    <table class="small"><tr><th>System</th><th class="num">Score</th><th class="num">ly to hub</th><th>Why</th><th>Held by</th></tr>
+    {% for t in x.top %}<tr><td><a href="/systems/{{ t.star }}">{{ t.star }}</a></td><td class="num"><b>{{ t.score }}</b></td>
+      <td class="num">{{ t.ly }}</td><td>{{ t.why | join('; ') }}</td><td class="muted">{{ t.held or '' }}</td></tr>{% endfor %}</table></details>{% endfor %}
+</div>{% endif %}
 <div class="card">
   <p class="muted small" style="margin-top:0">Score out of 100: <b>richness</b> (belt resource levels × density, ≤40) +
     <b>proven</b> (known site quantities, open sites, salvage, ≤25) + <b>staying power</b> (belt viability, ≤15) +

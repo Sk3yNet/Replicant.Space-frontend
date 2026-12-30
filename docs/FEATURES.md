@@ -350,6 +350,12 @@ Unexplored stars nearest a system, with ETA and route; stellar census per vessel
   Bootstraps score at full potential, unweighted. AMI mining schedules set to *gather evenly* run *maintain ratios*
   leaning toward what waiting prints lack (when the belt has it), and *Restart idle miners* picks that resource, first
   what the factories the drone feeds wait for, and only among what the belt's open sites still hold.
+- **Hub-anchored homes** (2.12.0, card at the top of the page): every system in a populated relay network scored for
+  its nearest hub, with what that hub's own prints and stockpile lack weighing more and the distance to that hub as
+  the access part (the haul). The card lists each mining fleet's home score, its best free system and whether it would
+  move, and the best systems per hub. Off by default (a preview). Switched on: a dry home's next home comes from these
+  scores, with no heading cone or stay-within radius, and a fleet home 24 h or more moves when a free system scores
+  1.5× its home (the margin pays for the trip), one such move at a time; the usual 30-minute grace lets you cancel.
   Its *Mine one site at a time* option (off by default; drones without a controller only) sends each restarted drone to
   the open site with the least of its resource left, so sites run out in turn and their survey drones search again
   while the other sites keep the drones busy.

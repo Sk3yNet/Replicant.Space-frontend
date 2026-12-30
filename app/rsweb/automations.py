@@ -1120,6 +1120,26 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
         from .fleets import beyond_reach
         from .logistics import SECTOR_RANGE_LY
         far_legs = set(await self.db.kv_get(KV_SECTOR_FAR, {}) or {})
+        # hub-anchored homes (hubmine.py, Joe 2026-12-30): scored for the nearest hub's needs and distance; previewed
+        # always, used only with the switch on
+        from . import hubmine as hm
+        hub_on = bool((await self.db.kv_get(hm.KV, {}) or {}).get("on"))
+        hub_names = hm.hubs(items)
+        hub_rows: list[dict] = []
+        verdicts: dict[str, dict] = {}
+        net: set[str] = set()
+        hub_wants: dict[str, dict] = {}
+        if hub_names:
+            hub_wants = hm.hub_wants(list(hub_names), await self.db.kv_get("hub_inventory_totals", {}) or {},
+                                     inp.get("waiting_at") or [], xyz_of)
+            net = await self.commandable(devices, networked=True, steady=True)
+            hub_rows = hm.score_all(inp, devices, list(hub_names), hub_wants, net)
+        hub_score = {r["star"]: r.get("score") for r in hub_rows}
+        left_dry_all = await self.db.kv_get(pa.DRY_KV, {}) or {}
+        left_dry_now = {k for k, v in left_dry_all.items() if _ts(v) and (now - _ts(v)).total_seconds() < pa.LEFT_DRY_HOURS * 3600}
+        # one better-home move at a time across all mining fleets (a dry home's move isn't held back)
+        moving = any(x.get("role") == "mining" and (x.get("next_home") or ((x.get("mission") or {}).get("relocate") and
+                     (x.get("mission") or {}).get("status") in ("running", "stalled"))) for x in items)
 
         def far_from(starts: set[str]):
             # a trip the job runner already refused (sector_far), or two charted stars too far apart / a charted and an
@@ -1139,6 +1159,14 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             tag = fleet_tag(f["id"])
             starts = {home} | {star_of(d.get("location")) for d in devices
                                if tag in (d.get("tags") or []) and d.get("location")}
+            if hub_rows:
+                best, _n = pa.choose(f, items, hub_rows, xyz_of, devices, None, cone, net, far=far_from(starts),
+                                     dry_now=left_dry_now | set(nothing))
+                own, top = hub_score.get(home), hub_score.get(best) if best else None
+                verdicts[f["name"]] = {
+                    "fleet": f["name"], "home": home, "hub": hm.nearest(home, list(hub_names), xyz_of)[0],
+                    "home_score": own, "best": best, "best_score": top,
+                    "move": bool(top and (not own or top >= own * hm.BETTER))}
             # --- an earlier pick out of reach of where the fleet is: back to the home before it, which then picks again
             prev = f.get("prev_home")
             if prev and prev != home and not f.get("next_home") and far_from(starts - {home})(home):
@@ -1182,7 +1210,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 out.append(f"{f['name']}: home {home} → {nxt}")
                 await self.log("fleets", f"{f['name']}: new home {nxt} (was {home}) — the loadout pass moves the fleet there")
                 continue
-            near = pa.stay_check(f, inp["pos"])
+            near = None if hub_on else pa.stay_check(f, inp["pos"])
             outside = bool(near) and not near(home)   # 1.571.0: a home beyond the stay-within radius is left at once
             # --- is the home dry, and for long enough? Not judged before most of its miners got there (a ward is)
             wait = pa.arriving(tag, home, devices) if home not in inp["warded"] and not outside else None
@@ -1239,6 +1267,21 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if not why:
                 if f.pop("depleted_since", None):
                     changed = True
+                if hub_on and not moving and hub_rows and \
+                        (now - (_ts(f["arrived_at"]) or now)).total_seconds() >= hm.STAY_HOURS * 3600:
+                    star, note = pa.choose(f, items, hub_rows, xyz_of, devices, None, cone, net, far=far_from(starts),
+                                           dry_now=left_dry_now | set(nothing), gain=hm.BETTER)
+                    if star and hub_score.get(home):
+                        moving, changed = True, True
+                        f["next_home"] = star
+                        f["next_home_at"] = (now + timedelta(minutes=float(f.get("grace_minutes") or pa.GRACE_MINUTES))).isoformat(timespec="seconds")
+                        f["path_note"] = (f"{star} scores {hub_score.get(star)} for {hm.nearest(star, list(hub_names), xyz_of)[0]}"
+                                          f" vs {hub_score.get(home)} at {home}; next home {star}: " + ", ".join(note))
+                        out.append(f"{f['name']}: next home {star} (better)")
+                        await self.log("fleets", f"{f['name']}: {f['path_note']}")
+                        await self._notify("warning", f"{f['name']}: moving to {star} at {f['next_home_at'][11:16]} UTC "
+                                                      f"unless you cancel: it scores {hub_score.get(star)} vs "
+                                                      f"{hub_score.get(home)} at {home}")
                 continue
             if not f.get("depleted_since"):
                 f["depleted_since"], f["path_note"] = now_iso(), f"{home} looks dry: {why}"
@@ -1246,7 +1289,11 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 continue
             if (now - _ts(f["depleted_since"])).total_seconds() < float(f.get("dry_hours") or pa.DRY_FOR_HOURS) * 3600:
                 continue
-            rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
+            if hub_on and hub_rows:
+                rows, heading, reach_now = hub_rows, None, net
+            else:
+                rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
+                reach_now = await self.commandable(devices, steady=True)
             left_dry = await self.db.kv_get(pa.DRY_KV, {}) or {}
             left_dry = {k: v for k, v in left_dry.items() if _ts(v) and (now - _ts(v)).total_seconds() < pa.LEFT_DRY_HOURS * 3600}
             star, note = None, []
@@ -1260,7 +1307,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 else:
                     star, note = pick, ["picked on the map"]
             if not star:
-                star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, await self.commandable(devices, steady=True),
+                star, note = pa.choose(f, items, rows, xyz_of, devices, heading, cone, reach_now,
                                        far=far_from(starts), dry_now=set(left_dry) | set(nothing), near=near,
                                        gain=None if outside or home in inp["warded"] or home in nothing else pa.MIN_GAIN)
             if star:
@@ -1285,6 +1332,9 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     await self._notify("warning", f"{f['name']}: {msg}")
         if changed:
             await self.save_fleets(items)
+        if hub_names:
+            await self.db.kv_set(hm.KV_PREVIEW, hm.preview(items, hub_rows, hub_names, hub_wants, hub_on, verdicts,
+                                                           now_iso()))
         return out
 
     async def hub_watch_pass(self) -> list[str]:

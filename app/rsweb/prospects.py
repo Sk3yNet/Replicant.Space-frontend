@@ -200,7 +200,7 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
     viability = await eng.viability_report()
     # what you want: waiting prints' costs, falling / low stockpiles
     bps = {b["device_type"]: b for b in normalize_blueprints(await db.kv_get("blueprints", []))}
-    waiting = []
+    waiting, waiting_at = [], []
     for d in devices:
         # a bootstrap's vessel prints from its own mining: its needs don't steer the others
         if str(d.get("status") or "").startswith("waiting_for_resources") \
@@ -209,6 +209,7 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
             cost = (bps.get((cur or {}).get("device_type") or "") or {}).get("resources") or {}
             if cost:
                 waiting.append(cost)
+                waiting_at.append((star_of(d.get("location")), cost))
     totals = await db.kv_get("inventory_totals", {}) or {}
     from datetime import datetime, timedelta, timezone
     since = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat(timespec="seconds")
@@ -224,7 +225,7 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
             except (TypeError, ValueError):
                 pass
     out = {"pos": pos, "xyz": xyz, "warded": warded, "homes": homes, "viability": viability, "wanted": wanted_from(totals, series, waiting),
-           "short": print_short(totals, waiting),
+           "short": print_short(totals, waiting), "waiting_at": waiting_at,
            "scanned": scanned, "resources": {star: await system_resources(db, star) for star in scanned}}
     _INPUTS[id(db)] = (time.monotonic(), db, sig, out)
     return out

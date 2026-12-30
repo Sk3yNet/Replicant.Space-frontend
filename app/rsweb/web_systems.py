@@ -79,8 +79,20 @@ async def systems_prospects(request: Request, origin: str = "", user: str = Depe
         here = wo.ward_here(st["devices"], x)
         ward[x] = {"foreign": x in foreign, "hub": x in hubs, "order": orders.get(x),
                    "mine": here["device_code"] if here else None, "active": bool(here and wh.active(here))}
+    from . import hubmine
+    hubp = await request.app.state.db.kv_get(hubmine.KV_PREVIEW, None)
     return await page(request, user, "prospects.html", "prospects", p=p, origin=origin, origins=homes, ward=ward, fleets_at=fleets_at,
-                      w=wh.wards(st["devices"]))
+                      w=wh.wards(st["devices"]), hubp=hubp)
+
+
+@router.post("/systems/prospects/hub-mining", response_class=HTMLResponse)
+async def systems_hub_mining(request: Request, on: str = Form(""), user: str = Depends(current_user)):
+    """Mining prospects › Hub-anchored homes: switch the new home choice and better-home moves on or off."""
+    from . import hubmine
+    db = request.app.state.db
+    await db.kv_set(hubmine.KV, {"on": on == "1", "by": user, "at": now_iso()})
+    await db.kv_set("pathing_at", None)   # the next pathing pass runs at once and refreshes the preview
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 @router.post("/systems/{star}/ward", response_class=HTMLResponse)
