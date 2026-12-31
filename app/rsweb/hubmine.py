@@ -10,10 +10,10 @@ fleets drifted away from the hubs (Miner_1 and Miner_7 ~43 ly from FALQUORYX on 
 
 The preview (kv `hub_mining_preview`, Mining prospects page) lists the best systems per hub and what each fleet would
 do. With the switch on (kv `hub_mining` {"on": true}):
-  - a dry home's next home is picked from these scores, with no heading cone and no stay-within radius, within
-    MOVE_LY of the current home;
+  - a dry home's next home is picked from these scores, with no heading cone and no stay-within radius;
   - a fleet that has been home STAY_HOURS and isn't dry moves when a free system scores at least BETTER × its home
-    (the margin pays for the trip: about half a day's output), one such move at a time across all fleets.
+    (the margin pays for the trip: about half a day's output), one such move at a time across all fleets: the fleets
+    claim systems in turn, biggest gain first, and the first one in that order moves.
 """
 from __future__ import annotations
 
@@ -27,14 +27,6 @@ KV_PREVIEW = "hub_mining_preview"
 BETTER = 1.5          # a working home is left only for a system scoring this many times more
 STAY_HOURS = 24.0     # ... and only after this long there
 TOP = 6               # systems listed per hub in the preview
-MOVE_LY = 50.0        # a new home at most this far from the current one (live preview 12-31: every fleet's best was
-                      # WOAMAOMOI near NIO, ~450 ly from the FALQUORYX fleets and through the wormhole for Delta's)
-
-
-def within_move(home: str, pos: dict):
-    """near() for pathing.choose: the trip from `home` (through a wormhole gate when shorter) is at most MOVE_LY."""
-    from .fleets import _dist
-    return lambda star: bool(pos.get(home)) and bool(pos.get(star)) and _dist(home, star, pos) <= MOVE_LY
 
 
 def hubs(fleets: list[dict]) -> dict[str, str]:
@@ -114,4 +106,4 @@ def preview(fleets: list[dict], rows: list[dict], hub_names: dict[str, str], wan
             top.append({"star": r["star"], "score": r["score"], "ly": r["distance"], "held": held.get(r["star"]),
                         "why": [x for x in r.get("reasons") or [] if not x.endswith(" ly")][:3]})
     return {"at": at, "on": on, "better": BETTER, "stay_hours": STAY_HOURS, "hubs": per,
-            "fleets": [verdicts[k] for k in sorted(verdicts)]}
+            "fleets": sorted(verdicts.values(), key=lambda v: v.get("rank") or 0)}

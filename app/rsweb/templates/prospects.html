@@ -14,13 +14,14 @@
   <p class="muted small">Each system scored for its nearest hub: richness weighted by what that hub's own prints and
     stockpile lack, and access as the distance to that hub. Switched on, a dry home's next home is chosen from these
     (any system in a populated relay network, no heading or stay-within limit), and a fleet home {{ hubp.stay_hours | int }} h
-    or more moves when a free system scores {{ hubp.better }}× its home, one such move at a time. Updated {{ hubp.at[11:16] }} UTC.</p>
+    or more moves when a free system scores {{ hubp.better }}× its home, one such move at a time. Fleets claim in turn (#), biggest gain first; a claimed system is no one else's. Updated {{ hubp.at[11:16] }} UTC.</p>
   <table class="small">
-    <tr><th>Fleet</th><th>Home</th><th>Hub</th><th class="num">Home score</th><th>Best free</th><th class="num">Score</th><th></th></tr>
-    {% for v in hubp.fleets %}<tr><td>{{ v.fleet }}</td><td><a href="/systems/{{ v.home }}">{{ v.home }}</a></td><td>{{ v.hub or '—' }}</td>
+    <tr><th class="num">#</th><th>Fleet</th><th>Home</th><th>Hub</th><th class="num">Home score</th><th>Best free</th><th class="num">Score</th><th>Its hub</th><th class="num">Trip ly</th><th></th></tr>
+    {% for v in hubp.fleets %}<tr><td class="num muted">{{ v.rank or '' }}</td><td>{{ v.fleet }}</td><td><a href="/systems/{{ v.home }}">{{ v.home }}</a></td><td>{{ v.hub or '—' }}</td>
       <td class="num">{{ v.home_score if v.home_score is not none else '—' }}</td>
       <td>{% if v.best %}<a href="/systems/{{ v.best }}">{{ v.best }}</a>{% else %}—{% endif %}</td>
       <td class="num">{{ v.best_score if v.best_score is not none else '—' }}</td>
+      <td>{{ v.best_hub or '' }}</td><td class="num">{{ v.ly if v.ly is not none else '' }}</td>
       <td>{% if v.move %}<span class="lv-warning">would move</span>{% else %}<span class="muted">stays</span>{% endif %}</td></tr>{% endfor %}
   </table>
   {% for h, x in hubp.hubs.items() %}<details><summary>{{ h }} ({{ x.fleet }}){% if x.wants %}: lacks {% for r, v in x.wants.items() %}{{ r }} {{ v }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</summary>

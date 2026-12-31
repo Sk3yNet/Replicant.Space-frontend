@@ -1147,6 +1147,42 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             return lambda star: any(f"{s}>{star}" in far_legs or beyond_reach(s, star, inp["pos"], SECTOR_RANGE_LY)
                                     for s in starts if s and s != star)
 
+        # who would move where: fleets claim in turn, the biggest gain first, and a claimed system is no one else's
+        # (Joe 2026-12-31: a planned next home is taken, so not every fleet goes to the one best system)
+        if hub_rows:
+            from .fleets import _dist as route_ly
+            todo = []
+            for f in mine:
+                if f.get("auto_relocate"):
+                    tag = fleet_tag(f["id"])
+                    todo.append((f, {f["home"]} | {star_of(d.get("location")) for d in devices
+                                                   if tag in (d.get("tags") or []) and d.get("location")}))
+            claimed: set[str] = set()
+            while todo:
+                picks = []
+                for f, st in todo:
+                    best, _n = pa.choose(f, items, hub_rows, xyz_of, devices, None, pa.DEFAULT_CONE, net,
+                                         far=far_from(st), dry_now=left_dry_now | set(nothing) | claimed)
+                    own, top = hub_score.get(f["home"]), hub_score.get(best) if best else None
+                    picks.append(((top or 0) / own if own else (99.0 if top else 0.0), f, best, own, top))
+                picks.sort(key=lambda x: -x[0])
+                ratio, f, best, own, top = picks[0]
+                move = bool(best and ratio >= hm.BETTER)
+                if move:
+                    claimed.add(best)
+                verdicts[f["name"]] = {
+                    "fleet": f["name"], "home": f["home"], "hub": hm.nearest(f["home"], list(hub_names), xyz_of)[0],
+                    "home_score": own, "best": best, "best_score": top, "move": move, "rank": len(verdicts) + 1,
+                    "ly": round(route_ly(f["home"], best, inp["pos"]), 1) if best and inp["pos"].get(best)
+                    and inp["pos"].get(f["home"]) else None,
+                    "best_hub": hm.nearest(best, list(hub_names), xyz_of)[0] if best else None}
+                todo = [t for t in todo if t[0] is not f]
+        # the live rule moves only the first fleet in that order, to its claimed system
+        stayed = {f["name"] for f in mine if _ts(f.get("arrived_at")) and f.get("arrived_home") == f["home"]
+                  and (now - _ts(f["arrived_at"])).total_seconds() >= hm.STAY_HOURS * 3600}
+        first = next((v for v in sorted(verdicts.values(), key=lambda v: v["rank"]) if v["move"] and v["fleet"] in stayed),
+                     None)
+
         for f in mine:
             home, heading = f["home"], (f.get("heading") or {}).get("vector")
             cone = float(f.get("cone") or pa.DEFAULT_CONE)
@@ -1159,14 +1195,6 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             tag = fleet_tag(f["id"])
             starts = {home} | {star_of(d.get("location")) for d in devices
                                if tag in (d.get("tags") or []) and d.get("location")}
-            if hub_rows:
-                best, _n = pa.choose(f, items, hub_rows, xyz_of, devices, None, cone, net, far=far_from(starts),
-                                     dry_now=left_dry_now | set(nothing), near=hm.within_move(home, inp["pos"]))
-                own, top = hub_score.get(home), hub_score.get(best) if best else None
-                verdicts[f["name"]] = {
-                    "fleet": f["name"], "home": home, "hub": hm.nearest(home, list(hub_names), xyz_of)[0],
-                    "home_score": own, "best": best, "best_score": top,
-                    "move": bool(top and (not own or top >= own * hm.BETTER))}
             # --- an earlier pick out of reach of where the fleet is: back to the home before it, which then picks again
             prev = f.get("prev_home")
             if prev and prev != home and not f.get("next_home") and far_from(starts - {home})(home):
@@ -1267,11 +1295,9 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if not why:
                 if f.pop("depleted_since", None):
                     changed = True
-                if hub_on and not moving and hub_rows and \
+                if hub_on and not moving and first and first["fleet"] == f["name"] and \
                         (now - (_ts(f["arrived_at"]) or now)).total_seconds() >= hm.STAY_HOURS * 3600:
-                    star, note = pa.choose(f, items, hub_rows, xyz_of, devices, None, cone, net, far=far_from(starts),
-                                           dry_now=left_dry_now | set(nothing), gain=hm.BETTER,
-                                           near=hm.within_move(home, inp["pos"]))
+                    star, note = first["best"], [f"{first['ly']} ly" if first.get("ly") is not None else "distance unknown"]
                     if star and hub_score.get(home):
                         moving, changed = True, True
                         f["next_home"] = star
@@ -1292,7 +1318,6 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 continue
             if hub_on and hub_rows:
                 rows, heading, reach_now = hub_rows, None, net
-                near = hm.within_move(home, inp["pos"])
             else:
                 rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
                 reach_now = await self.commandable(devices, steady=True)

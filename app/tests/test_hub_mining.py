@@ -81,10 +81,15 @@ def test_prospects_page_shows_the_preview(client, monkeypatch):  # noqa: F811
     assert client.portal.call(db.kv_get, hm.KV)["on"] is True
 
 
-def test_moves_stay_within_reach_of_the_current_home():
-    pos = {"A": {"x": 0, "y": 0, "z": 0}, "B": {"x": 40, "y": 0, "z": 0}, "C": {"x": 400, "y": 0, "z": 0}}
-    near = hm.within_move("A", pos)
-    assert near("B") and not near("C") and not near("UNCHARTED")
-    rows = [{"star": "A", "score": 20, "status": "ok"}, {"star": "B", "score": 30, "status": "ok"},
-            {"star": "C", "score": 60, "status": "ok"}]
-    assert pa.choose({"home": "A"}, [], rows, {}, [], None, 60, {"A", "B", "C"}, near=near, gain=1.5)[0] == "B"
+def test_fleets_claim_systems_in_turn(client, monkeypatch):  # noqa: F811
+    eng, db = _setup(client, monkeypatch, False)
+    items = client.portal.call(eng.fleets)
+    m2 = dict(next(x for x in items if x["id"] == "m1"), id="m2", name="Miner 2", home="HOMEA2")
+    items.append(m2)
+    client.portal.call(eng.save_fleets, items)
+    pr.forget_inputs()
+    client.portal.call(eng.pathing_pass, True)
+    v = {x["fleet"]: x for x in client.portal.call(db.kv_get, hm.KV_PREVIEW)["fleets"]}
+    picks = [x["best"] for x in v.values() if x["move"]]
+    assert picks and len(picks) == len(set(picks))            # RICHB goes to one fleet only
+    assert v["Miner 1"]["rank"] == 1 and v["Miner 1"]["ly"] == 17.0
