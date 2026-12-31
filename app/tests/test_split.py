@@ -77,3 +77,46 @@ def test_pruning_the_change_log_keeps_the_kept_memos(tmp_path, monkeypatch):
         finally:
             await core.close()
     asyncio.run(run())
+
+
+def test_page_view_in_the_page_process_goes_to_the_core(tmp_path, monkeypatch):
+    """2.13.1: touch_visit wrote in the page process, so every full page load was drawn twice (once in the core)."""
+    from rsweb import corefwd, notify
+
+    sent = []
+
+    class Client:
+        async def post(self, path, json=None, timeout=None):
+            sent.append((path, json))
+
+    monkeypatch.setattr(corefwd, "client", lambda: Client())
+
+    async def run():
+        core, web = _pair(tmp_path, monkeypatch)
+        await core.open()
+        await web.open()
+        try:
+            v = await notify.touch_visit(web, "a@b.c", 30)   # no NeedsCore
+            assert v["new_visit"]
+            await asyncio.sleep(0.05)
+            assert sent and sent[0][0] == "/_core/visit" and sent[0][1]["new"] is True
+            await notify.save_visit(core, {k: sent[0][1].get(k) for k in notify.VISIT_FIELDS}, True)
+            web._sync["at"] = 0.0
+            v2 = await notify.touch_visit(web, "a@b.c", 30)
+            assert not v2["new_visit"]
+            await corefwd.kv_save(web, "loadout_audit", {"open": []})   # no NeedsCore either
+            await asyncio.sleep(0.05)
+            assert sent[-1] == ("/_core/kv", {"key": "loadout_audit", "value": {"open": []}})
+        finally:
+            await web.close()
+            await core.close()
+    asyncio.run(run())
+
+
+def test_a_path_that_needed_the_core_goes_there_at_once(monkeypatch):
+    from rsweb import corefwd
+    monkeypatch.setattr(corefwd, "learned", set())
+    scope = {"type": "http", "method": "GET", "path": "/messages"}
+    assert not corefwd.forwarded_now(scope)
+    corefwd.learned.add("/messages")
+    assert corefwd.forwarded_now(scope)

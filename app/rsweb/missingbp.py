@@ -238,7 +238,8 @@ async def refresh(db, max_age_min: float = 0) -> dict:
                       await db.kv_get("sim:devices", []) or [], await db.kv_get("replicant_profiles", {}) or {})
     merge(s, found, set(bps))
     s["refreshed_at"] = _now()
-    await db.kv_set(KV, s)
+    from .corefwd import kv_save   # in the page process: saved by the core (a write there redraws the page in the core)
+    await kv_save(db, KV, s)
     return s
 
 

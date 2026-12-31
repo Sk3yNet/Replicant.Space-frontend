@@ -2377,7 +2377,8 @@ async def loadout_ctx(request: Request) -> dict:
                                                           set(p.get("moves") or {}), set(cfg.get("ignore_tags") or []), limit=200)}
         rows = lo.audit(cfg, st["devices"], star_cat, p, pending_handoffs, hosts, busy)
         # the open rows, for the diagnostics connector (kv loadout_audit)
-        await db.kv_set("loadout_audit", {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        from .corefwd import kv_save   # the page process hands it to the core
+        await kv_save(db, "loadout_audit", {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                           "open": [r for r in rows if not r["fixed"]][:200]})
         return rows
     audit = await pagecache.get(request, "audit", tags_check)

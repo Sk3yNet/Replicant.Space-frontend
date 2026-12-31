@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import re
 
@@ -11,6 +12,8 @@ from typing import Any
 
 from .db import DB, now_iso, row_event
 from .shapes import as_amounts, game_time
+
+log = logging.getLogger("rsweb.notify")
 
 # Event feed level: alert = needs attention, done = something was accomplished, info = everything else.
 ALERT_EVENTS = {
@@ -409,11 +412,7 @@ async def touch_visit(db: DB, email: str, gap_minutes: int) -> dict:
         row = {"email": email, "last_seen_at": now.isoformat(timespec="seconds"),
                "visit_started_at": now.isoformat(timespec="seconds"), "baseline_at": baseline,
                "digest_dismissed": 0}
-        await db.execute(
-            "INSERT INTO visitors(email, last_seen_at, visit_started_at, baseline_at) VALUES(?,?,?,?) "
-            "ON CONFLICT(email) DO NOTHING",   # two tabs on a first visit
-            (email, row["last_seen_at"], row["visit_started_at"], baseline),
-        )
+        await _save_visit(db, row, new=True)
         row["new_visit"] = True
         return row
     last = _parse(row["last_seen_at"])
@@ -423,12 +422,49 @@ async def touch_visit(db: DB, email: str, gap_minutes: int) -> dict:
         row["visit_started_at"] = now.isoformat(timespec="seconds")
         row["digest_dismissed"] = 0
     row["last_seen_at"] = now.isoformat(timespec="seconds")
-    await db.execute(
-        "UPDATE visitors SET last_seen_at=?, visit_started_at=?, baseline_at=?, digest_dismissed=? WHERE email=?",
-        (row["last_seen_at"], row["visit_started_at"], row["baseline_at"], row["digest_dismissed"], email),
-    )
+    await _save_visit(db, row)
     row["new_visit"] = new_visit
     return row
+
+
+VISIT_FIELDS = ("email", "last_seen_at", "visit_started_at", "baseline_at", "digest_dismissed")
+
+
+async def save_visit(db: DB, row: dict, new: bool = False) -> None:
+    """Write a page view (touch_visit). In the core, or a server that isn't split."""
+    if new:
+        await db.execute(
+            "INSERT INTO visitors(email, last_seen_at, visit_started_at, baseline_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(email) DO NOTHING",   # two tabs on a first visit
+            (row["email"], row["last_seen_at"], row["visit_started_at"], row["baseline_at"]))
+        return
+    await db.execute(
+        "UPDATE visitors SET last_seen_at=?, visit_started_at=?, baseline_at=?, digest_dismissed=? WHERE email=?",
+        (row["last_seen_at"], row["visit_started_at"], row["baseline_at"], row["digest_dismissed"] or 0, row["email"]))
+
+
+async def _save_visit(db: DB, row: dict, new: bool = False) -> None:
+    """The page process of a split server never writes: a write there made the whole page be drawn a second time in
+    the core (every full page load since 2.3.0, at the core's pace: 80 s pages and a 504 on 2026-12-31). It hands the
+    page view to the core instead, without waiting for it."""
+    if getattr(db, "role", "") != "web":
+        await save_visit(db, row, new)
+        return
+    from . import corefwd
+    from .db import detached_task
+    body = {**{k: row.get(k) for k in VISIT_FIELDS}, "new": new}
+
+    async def send() -> None:
+        try:
+            await corefwd.client().post("/_core/visit", json=body, timeout=30.0)
+        except Exception as e:  # noqa: BLE001  (a lost page view only moves the digest's "since")
+            log.info("page view not saved in the core: %s", e)
+    t = detached_task(send(), "visit")
+    _sending.add(t)
+    t.add_done_callback(_sending.discard)
+
+
+_sending: set = set()   # page views on their way to the core (a task nobody holds can be collected before it runs)
 
 
 # --- digest --------------------------------------------------------------------

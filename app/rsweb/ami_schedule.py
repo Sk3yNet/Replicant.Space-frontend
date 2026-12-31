@@ -65,7 +65,8 @@ async def managed_by(db) -> dict[str, str]:
                                                "out": dict(saved["out"]) if ok else {}}
     if memo.get("gen") != gen:
         memo.update(seq=0, gen=gen, out={})
-        await db.kv_set(MANAGED_KV, {"seq": 0, "out": {}})
+        if getattr(db, "role", "") != "web":   # the page process keeps its memo in memory: a write there redraws the page in the core
+            await db.kv_set(MANAGED_KV, {"seq": 0, "out": {}})
     rows = await db.new_events("seq, device_code, event, payload", memo["seq"], "ami.")
     out: dict[str, str] = memo["out"]
     for r in rows:
@@ -86,7 +87,8 @@ async def managed_by(db) -> dict[str, str]:
                 out.pop(code, None)
     if rows:
         memo["seq"] = rows[-1]["seq"]
-        await db.kv_set(MANAGED_KV, {"seq": memo["seq"], "out": out})
+        if getattr(db, "role", "") != "web":
+            await db.kv_set(MANAGED_KV, {"seq": memo["seq"], "out": out})
     out = dict(out)
     # the device list's own `controller_device_code` is authoritative whenever the game sends it
     for d in await db.kv_get("devices", []) or []:

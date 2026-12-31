@@ -202,6 +202,28 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             return JSONResponse({"error": "local only"}, status_code=403)
         return {"rate": st.api.rate_status(), "stream_state": st.worker.stream_state,
                 "focused": bool(st.worker.automations.focused()), "role": getattr(st, "role", "")}
+    @app.post("/_core/visit")
+    async def core_visit(request: Request):
+        """For the page process of a split server (notify.touch_visit): save a page view it can't write itself."""
+        if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "localhost"):
+            return JSONResponse({"error": "local only"}, status_code=403)
+        from . import notify
+        body = await request.json()
+        if not isinstance(body, dict) or not body.get("email"):
+            return JSONResponse({"error": "no email"}, status_code=400)
+        await notify.save_visit(request.app.state.db, {k: body.get(k) for k in notify.VISIT_FIELDS}, bool(body.get("new")))
+        return {"ok": True}
+    @app.post("/_core/kv")
+    async def core_kv(request: Request):
+        """For the page process of a split server (corefwd.kv_save): save what a page worked out for others to read."""
+        if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "localhost"):
+            return JSONResponse({"error": "local only"}, status_code=403)
+        from . import corefwd
+        body = await request.json()
+        if not isinstance(body, dict) or body.get("key") not in corefwd.HAND_KEYS:
+            return JSONResponse({"error": "not a page save"}, status_code=400)
+        await request.app.state.db.kv_set(body["key"], body.get("value"))
+        return {"ok": True}
     if role == "web":
         from . import corefwd
         app.add_middleware(corefwd.CoreForward)

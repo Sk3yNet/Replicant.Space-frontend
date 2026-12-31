@@ -41,11 +41,16 @@ def client() -> httpx.AsyncClient:
     return _client["c"]
 
 
+LEARNED_MAX = 2000
+learned: set[str] = set()   # paths that needed the core once (they ask the game): sent there at once from then on
+
+
 def forwarded_now(scope: dict) -> bool:
     path = scope.get("path") or ""
     if scope.get("method") not in ("GET", "HEAD"):
         return True
-    return path.startswith(FORWARD_PREFIXES) or (path.startswith("/cockpit/") and path.endswith("/stream"))
+    return path.startswith(FORWARD_PREFIXES) or (path.startswith("/cockpit/") and path.endswith("/stream")) \
+        or path in learned
 
 
 def _contains_needs_core(e: BaseException) -> bool:
@@ -133,6 +138,8 @@ class CoreForward:
                     return
                 raise
             replays[scope.get("path") or ""] += 1
+            if len(learned) < LEARNED_MAX:   # drawn once here for nothing is enough: next time straight to the core
+                learned.add(scope.get("path") or "")
             if replays[scope.get("path") or ""] <= 3:
                 log.info("drawn in the core: %s (%s)", scope.get("path"), next(
                     (str(x) for x in [e, *getattr(e, "exceptions", ())] if isinstance(x, NeedsCore)), "needs the core"))
@@ -167,3 +174,27 @@ async def wait_for_core(timeout: float = 1800.0) -> None:
             pass
         await asyncio.sleep(1.0)
     log.warning("the core process didn't answer in %.0f s: starting anyway", timeout)
+
+
+_handing: set = set()   # saves on their way to the core (a task nobody holds can be collected before it runs)
+HAND_KEYS = {"loadout_audit", "missing_bps"}   # what pages save for others to read (POST /_core/kv takes only these)
+
+
+async def kv_save(db, key: str, value) -> None:
+    """A page's save of something it worked out for others to read (the connector's loadout audit, the Missing
+    blueprints sightings). In the page process of a split server any write made the core draw the whole page again,
+    so there it goes to the core in the background instead."""
+    if getattr(db, "role", "") != "web":
+        await db.kv_set(key, value)
+        return
+    from .db import detached_task
+
+    async def send() -> None:
+        try:
+            await client().post("/_core/kv", json={"key": key, "value": value}, timeout=60.0)
+        except Exception as e:  # noqa: BLE001
+            log.info("save of %s not handed to the core: %s", key, e)
+    t = detached_task(send(), f"save {key}")
+    _handing.add(t)
+    t.add_done_callback(_handing.discard)
+
