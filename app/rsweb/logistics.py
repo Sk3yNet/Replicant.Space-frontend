@@ -358,6 +358,12 @@ def print_costs(devices: list[dict], bps: dict[str, dict]) -> dict[str, dict]:
         from .vqueue import JOB_TAG   # a print a station job needs (Joe 2026-11-17): its materials are urgent
         e["job"] = e.get("job", False) or any(JOB_TAG in (it.get("tags") or []) for it in pq.items(d) + [pr or {}])
         e["factories"].append(d.get("device_code"))
+        from .vqueue import priority   # the best print waiting there (Joe 2026-12-31: fleets > megastructures > contracts)
+        for it in pq.items(d) + ([pr] if pr else []):
+            ex = it.get("extra") or {}
+            r_ = ex["rank"] if isinstance(ex.get("rank"), (int, float)) else (it.get("rank") if isinstance(it.get("rank"), (int, float))
+                                                                             else priority(it))
+            e["rank"] = min(e.get("rank", 9.0), float(r_))
         for t, n in counts.items():
             if n <= 0:
                 continue
@@ -600,6 +606,7 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
         for_stock = e.get("stock_only", False)
         out.append({"id": f"print:{loc}", "kind": "print", "to": loc, "need": need, "price": e["cost"],
                     "tier": 4 if for_stock else 1, "waiting": e["waiting"], "job": e.get("job", False),
+                    "rank": e.get("rank", 3.0),
                     "label": f"prints at {loc}: {types}" + (" (keep in stock)" if for_stock else "")})
         if topup:
             out[-1]["topup"] = topup
@@ -732,7 +739,7 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
     out.sort(key=lambda r: (r["tier"], {"return": 0, "job": 1, "trade": 2}.get(r["kind"], 1 if r.get("job") else 3)
                             if r["tier"] == 0 else 0,
                             r.get("due") or "~" if r["kind"] == "job" else "",
-                            bool(r.get("reserve")), not r.get("waiting"), bool(r.get("plenty")) and set(r["need"]) <= set(r["plenty"]), r["id"]))
+                            bool(r.get("reserve")), r.get("rank", 3.0) if r["tier"] else 0, not r.get("waiting"), bool(r.get("plenty")) and set(r["need"]) <= set(r["plenty"]), r["id"]))
     _batch_deals(out, stock, incoming)
     return out, spare, reserve
 

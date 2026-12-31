@@ -347,6 +347,10 @@ class LoadoutMixin:
             for o in st["orders"]:
                 b = o.get("body") or {}
                 tags = b.get("tags") or []
+                if o.get("prio") in vqm.LEGACY_CONTRACT and vqm.deal_rank(tags) is not None:
+                    o["prio"] = vqm.priority(b)   # contract classes re-ranked (2.13.0: fleets > megastructures > contracts)
+                    moved += 1
+                    continue
                 if (rolled and o.get("prio") in (2, 3) and vqm.ROLLOUT not in tags and vqm.TARGET not in tags
                         and b.get("device_type") in ("ftl_relay", "deep_space_relay_station")
                         and "component" not in tags and any(t in rolled for t in tags)):
@@ -408,13 +412,41 @@ class LoadoutMixin:
         in_game = {d["device_code"]: max(0, sum(1 for x in pq.items(d) if not x["extra"].get("virtual")) - vqm.head_waits(d))
                    for d in devs if d.get("device_code") in printers}
         idle = {d["device_code"] for d in devs if d.get("device_code") in printers and vqm.idle_printer(d)}
+        # a location's pile pays for its prints in priority order (Joe 2026-12-31): prints it can't pay for while a
+        # better one waits for the same resource stay in the app's queue (vqueue.holds)
+        from .shapes import normalize_inventory
+        inv = {i.get("location"): i.get("items") or {} for i in normalize_inventory(await self.db.kv_get("inventory", []))}
+        at_loc: dict[str, list[dict]] = {}
+        for c in printers:
+            if by_code[c].get("location"):
+                at_loc.setdefault(by_code[c]["location"], []).append(by_code[c])
+
+        async def spot_holds(loc: str, code: str | None = None, fresh: dict | None = None) -> set:
+            if not loc or loc not in inv:
+                return set()
+            st_ = await vq.state()
+            here = [fresh if fresh is not None and x.get("device_code") == code else x for x in at_loc.get(loc) or []]
+            prios_ = {x["device_code"]: vqm.real_prios(st_, x["device_code"],
+                                                       [i for i in pq.items(x) if not i["extra"].get("virtual")]) for x in here}
+            return vqm.holds(vqm.spot_items(here, st_["orders"], prios_), inv[loc], bpd)
+
+        def unheld(kept: list[dict], h: set) -> list[dict]:
+            return [o for o in kept if ("kept", o.get("seq")) not in h]
+
+        def held_real(h: set, code: str) -> set[int]:
+            return {k[2] for k in h if k[0] == "real" and k[1] == code}
+        hold_at: dict[str, set] = {}
         for d in devs:
             code = d.get("device_code")
             if not code or code not in printers or code in off or not d.get("location") or now - fed.get(code, -1e9) < 150:
                 continue
+            loc = d["location"]
+            if loc not in hold_at:
+                hold_at[loc] = await spot_holds(loc)
             if vqm.queueless(d):
                 kept = vqm.shared(vqm.takeable(await vq.orders(codes=group.get(lom.queue_pool(d)) or [code]),
                                                refusals, d.get("device_type")), code, in_game, keep=1, idle=idle)
+                kept = unheld(kept, hold_at[loc])
                 line = await self.vq_feed_one(vq, code, d, kept, refusals, [by_code[c] for c in group.get(lom.queue_pool(d)) or []]) \
                     if kept else None
                 fed[code] = now
@@ -425,9 +457,10 @@ class LoadoutMixin:
                 continue
             kept = vqm.shared(vqm.takeable(await vq.orders(codes=group.get(lom.queue_pool(d)) or [code]),
                                            refusals, d.get("device_type")), code, in_game, idle=idle)
+            kept = unheld(kept, hold_at[loc])
             real = [x for x in pq.items(d) if not x["extra"].get("virtual")]
             k, back, send = vqm.plan(real, kept, keep=vqm.KEEP + vqm.head_waits(d),
-                                     prios=vqm.real_prios(await vq.state(), code, real))
+                                     prios=vqm.real_prios(await vq.state(), code, real), hold=held_real(hold_at[loc], code))
             waiting = str(d.get("status") or "").startswith("waiting_for_resources")
             if waiting and now - jumped.get(code, -1e9) < 600:
                 continue   # a print just went ahead of the waiting one: the order by priority would undo it
@@ -440,8 +473,9 @@ class LoadoutMixin:
                 continue
             fed[code] = now
             real = pq.items(dev)
-            if stuck and str(dev.get("status") or "").startswith("waiting_for_resources"):
-                line = await self.vq_jump(vq, code, dev, real, kept)
+            hold = held_real(await spot_holds(loc, code, dev), code)
+            if stuck and str(dev.get("status") or "").startswith("waiting_for_resources") and 0 not in hold:
+                line = await self.vq_jump(vq, code, dev, real, kept, skip={id(real[i]) for i in hold if i < len(real)})
                 if line:
                     jumped[code] = now
                     out.append(line)
@@ -454,7 +488,7 @@ class LoadoutMixin:
                 vqm.note_real(st, code, real, prios)   # forget hand moves that left the queue
                 if (st.get("real") or {}).get(code) != had:
                     await self.db.kv_set(vqm.KV, st)
-            k, back, send = vqm.plan(real, kept, keep=vqm.KEEP + vqm.head_waits(dev), prios=prios)
+            k, back, send = vqm.plan(real, kept, keep=vqm.KEEP + vqm.head_waits(dev), prios=prios, hold=hold)
             if not send and not back and k == len(real):
                 continue
             pr = {id(it): p for it, p in zip(real, prios)}
@@ -575,7 +609,8 @@ class LoadoutMixin:
             return None
         return f"{code}: 1 {body.get('device_type')} into the game (no queue: one at a time)"
 
-    async def vq_jump(self, vq: Any, code: str, dev: dict, real: list[dict], kept: list[dict]) -> str | None:
+    async def vq_jump(self, vq: Any, code: str, dev: dict, real: list[dict], kept: list[dict],
+                      skip: set[int] | frozenset = frozenset()) -> str | None:
         """The factory waits for resources or components for the first print in its queue (owner 2026-11-01): a print
         that only uses what that one doesn't need (vqueue.jump) goes ahead of it. The waiting print stays first in the
         game's queue (live 2026-11-02: deactivate answered "Nothing to deactivate" on a waiting factory), so the game's
@@ -594,7 +629,8 @@ class LoadoutMixin:
         free = {t: comp.free_here(devs, {"location": dev.get("location")}, t, {})
                 - sum(comp.components(bps.get(it.get("device_type") or "")).get(t, 0) * max(1, int(it.get("quantity") or 1))
                       for it in real) for t in kinds}
-        pick = vqm.jump(head, real[1:], kept, inv.get(dev.get("location")) or {}, bps, free=free)
+        pick = vqm.jump(head, [it for it in real[1:] if id(it) not in skip], kept, inv.get(dev.get("location")) or {}, bps,
+                        free=free)   # `skip`: prints held for better ones at the spot (vqueue.holds)
         if not pick:
             return None
         kind, x = pick

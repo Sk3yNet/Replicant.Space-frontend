@@ -99,15 +99,21 @@ System → device type → device, with stowed devices nested in their carrier; 
   out. If a general printer ever refuses an exotic print, exotic prints go to epitaxy printers only from then on.
 - **Virtual print queue**: every print the app queues waits in the app's own queue, and each factory gets only its
   current print and the best one after it in the game's queue (two waiting before 1.499.0): prints you queue by hand (or untagged ones found in the game's queue) first,
-  then relays, relay stations, beacons and wards, then loadouts (fleets) and everything else, then contract and trade
-  prints, then stock, and the relay rollout's relays last (tagged `rollout`, 1.444.0). A component ranks just ahead of
+  then relays, relay stations, beacons and wards, then loadouts (fleets) and everything else, then megastructure
+  deliveries, then contract and trade prints (2.13.0; megastructures ranked with contracts before), then stock, and the relay rollout's relays last (tagged `rollout`, 1.444.0). A component ranks just ahead of
   the print it goes into (its `prio:` tag, 1.469.0), so a rig's drones still come before the rig but a stock print's
   components wait behind fleet prints. All general factories at one spot (autofactories, orbital foundries, structural fabricators;
   1.517.0) share the app's queue, and the epitaxy printers there share another, so each is fed the best of all their waiting
   prints and their game queues stay even. When one kind of printer refuses a print type, a notification says so, that kind
   isn't offered it again (kv `printer_refusals`) and its kept prints of that type go to another kind at the spot. Blueprints › Print queues shows them as one card: each
   factory's current print and game queue, the shared app queue once, and the time until all of them have printed it. A better one takes a worse one's place, which goes back to the app's queue. The print
-  queue panel marks the waiting ones *app queue*; Remove takes them off it (also on the shared app queue), each group card's *Clear app queue* empties the shared app queue and *Clear game queues too* also clears the game's waiting prints (the running one carries on); the loadout, relay, ward and beacon orders behind cleared prints are dropped and the relay rollout skips those systems, so they aren't printed straight back (1.465.0), and the move arrows reorder the game and app queues as one (a moved print keeps its place: it takes the priority of the print it now stands before). Turn it off with `RS_VIRTUAL_QUEUE=0`. While a factory's current
+  queue panel marks the waiting ones *app queue*; Remove takes them off it (also on the shared app queue), each group card's *Clear app queue* empties the shared app queue and *Clear game queues too* also clears the game's waiting prints (the running one carries on); the loadout, relay, ward and beacon orders behind cleared prints are dropped and the relay rollout skips those systems, so they aren't printed straight back (1.465.0), and the move arrows reorder the game and app queues as one (a moved print keeps its place: it takes the priority of the print it now stands before). A spot's pile pays for its prints in that order too (2.13.0, Joe: fleets, then megastructures, then contracts, for
+  resource reservations as well as print order): every print still to be paid for at the location (each printer's game
+  queue and the app's kept prints) takes what it costs in priority order, and one the pile can't pay for in full keeps
+  all that's left of what it needs. A lower print that can't start because a better one is short of the same resource
+  stays in the app's queue (or goes back to it from the game's), so it can't take that resource the moment it arrives;
+  prints short only of what nothing better needs go on as before, and hand prints are never held. Logistics also
+  supplies print spots in that order within a tier (the best print waiting at each spot). Turn it off with `RS_VIRTUAL_QUEUE=0`. While a factory's current
   print waits for resources or components, a waiting print that fits goes ahead (at most every 10 minutes per factory):
   the best one with no components of its own whose cost the stockpile covers with the waiting print's cost set aside
   (a component the waiting print needs may use that reserve). A waiting print stays first in the game's queue, so the

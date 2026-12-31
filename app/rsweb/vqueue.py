@@ -29,6 +29,8 @@ import contextvars
 import re
 from typing import Any
 
+from .shapes import as_amounts
+
 KV = "vqueue"
 # printer types that refused a print type (Joe 2026-11-20: the factories at a spot share one app queue, so note when
 # one kind won't take a print): {printer_type: {print_type: {"err", "at", "code"}}}; that kind is never offered it again
@@ -49,7 +51,13 @@ NETWORK = ("ftl_relay", "deep_space_relay_station", "ftl_beacon", "ward")
 ROLLOUT = "rollout"   # tag on relay prints the relay rollout orders: they wait behind every other print
 TARGET = "relaytarget"   # tag on relay prints a relay target orders (Joe 2026-11-19): just ahead of the rollout's
 JOB_TAG = "stationjob"   # on a print a station job needs (stations.run_pass): it must be done within the job's deadline
-LABELS = {0: "by hand", 0.5: "station job", 1: "component", 2: "network", 3: "loadout", 3.5: "contract", 4: "stock", 4.5: "relay target", 5: "rollout"}
+# fleets (loadouts) > megastructure deliveries > contracts and trades (Joe 2026-12-31): each class is more than a
+# COMPONENT_STEP apart, so a component (just ahead of its parent) never passes the class above its parent
+MEGA_RANK = 3.3
+CONTRACT_RANK = 3.6
+LEGACY_CONTRACT = (3.5, 3.25)   # contract prints and their components before 2.13.0 (megastructures included)
+LABELS = {0: "by hand", 0.5: "station job", 1: "component", 2: "network", 3: "loadout", MEGA_RANK: "megastructure",
+          CONTRACT_RANK: "contract", 4: "stock", 4.5: "relay target", 5: "rollout"}
 PRIO_TAG = "prio:"   # on a component print: its own priority, just ahead of the print it goes into (component_rank)
 COMPONENT_STEP = 0.25
 
@@ -59,13 +67,25 @@ def component_rank(parent: float) -> float:
     return parent - COMPONENT_STEP
 
 
+def deal_rank(tags: list) -> float | None:
+    """MEGA_RANK for a megastructure delivery's print (contract:mega:LOC), CONTRACT_RANK for a contract's or trade's,
+    None for any other."""
+    tags = [str(x) for x in tags or []]
+    if any(x.startswith("contract:mega:") for x in tags):
+        return MEGA_RANK
+    if any(x.startswith("contract:") for x in tags):
+        return CONTRACT_RANK
+    return None
+
+
 def label(p: float) -> str:
     return LABELS.get(p) or ("component" if p != int(p) else "")
 
 
 def priority(body: dict, hand: bool = False) -> float:
-    """By hand 0 > station job 0.5 > network 2 > loadout (fleets) 3 > contract 3.5 > stock 4 > relay target 4.5 > rollout 5; a component goes just ahead of
-    its parent print (its prio: tag), or 1 when it carries none (queued before 1.469.0)."""
+    """By hand 0 > station job 0.5 > network 2 > loadout (fleets) 3 > megastructure 3.3 > contract 3.6 > stock 4 > relay
+    target 4.5 > rollout 5; a component goes just ahead of its parent print (its prio: tag), or 1 when it carries none
+    (queued before 1.469.0). A contract's component tagged before 2.13.0 (prio:3.25) takes its class's new place."""
     tags = body.get("tags") or []
     t = str(body.get("device_type") or "")
     if hand or not tags:
@@ -74,9 +94,11 @@ def priority(body: dict, hand: bool = False) -> float:
         for x in tags:
             if str(x).startswith(PRIO_TAG):
                 try:
-                    return float(str(x)[len(PRIO_TAG):])
+                    p = float(str(x)[len(PRIO_TAG):])
                 except ValueError:
-                    pass
+                    continue
+                deal = deal_rank(tags)
+                return component_rank(deal) if deal is not None and p >= 3 else p
         return 1
     if JOB_TAG in tags:   # a station job's deadline (Joe 2026-11-17): ahead of every automatic print
         return 0.5
@@ -84,8 +106,9 @@ def priority(body: dict, hand: bool = False) -> float:
         return 4.5
     if ROLLOUT in tags:
         return 5
-    if any(str(x).startswith("contract:") for x in tags):   # contracts and trades wait behind fleets (Joe 2026-11-17)
-        return 3.5
+    deal = deal_rank(tags)
+    if deal is not None:   # contracts and trades wait behind fleets (Joe 2026-11-17), megastructures between (12-31)
+        return deal
     if t in NETWORK or "beacon" in t or "relay" in t:
         return 2
     if "stock" in tags:
@@ -281,12 +304,13 @@ def head_waits(dev: dict) -> int:
 
 
 def plan(real: list[dict], kept: list[dict], keep: int | None = None,
-         prios: list[int] | None = None) -> tuple[int, list[dict], list[tuple[str, dict]]]:
+         prios: list[int] | None = None, hold: set[int] | frozenset = frozenset()) -> tuple[int, list[dict], list[tuple[str, dict]]]:
     """What the feeder changes in one factory's game queue: (k, back, send). Dequeue the game's waiting prints from
     position k down; `back` are the ones of them kept here again; then send `send` in order (("real", queue item) put
     back, or ("kept", order) taken from here). `real` is printqueue.items of the game's queue (no virtual ones),
-    `kept` the orders kept here, best first. The game's queue ends up as the `keep` best prints of both."""
-    pool = [(prios[i] if prios else priority(it), i, "real", it) for i, it in enumerate(real)] + \
+    `kept` the orders kept here, best first. The game's queue ends up as the `keep` best prints of both. `hold`: indexes
+    of `real` prints that go back to the app's queue whatever their priority (`holds`: the pile is spoken for)."""
+    pool = [(prios[i] if prios else priority(it), i, "real", it) for i, it in enumerate(real) if i not in hold] + \
            [(o["prio"], len(real) + n, "kept", o) for n, o in enumerate(kept)]
     want = sorted(pool, key=lambda x: (x[0], x[1]))[:max(KEEP if keep is None else keep, 0)]
     k = 0
@@ -296,6 +320,67 @@ def plan(real: list[dict], kept: list[dict], keep: int | None = None,
     resent = {id(it) for kind, it in send if kind == "real"}
     back = [it for it in real[k:] if id(it) not in resent]
     return k, back, send
+
+
+def holds(items: list[dict], stock: dict, bps: dict[str, dict]) -> set:
+    """The prints at one pile that must stay out of the game's queues so the pile pays for prints in priority order (Joe
+    2026-12-31: fleets, then megastructures, then contracts, "for resource reservations, not just print order").
+
+    `items` [{key, type, n, rank, real, pos}] are every print still to be paid for at the location (each printer's game
+    queue, the waiting current print included, and the app's kept orders); `stock` is the location's pile. In order of
+    rank, each print takes what it costs from the pile; a print the pile can't pay for in full still takes all that's
+    left of what it needs (it is reserved for it). A print that can't start at all, short of a resource that a better
+    print is short of too, is held: in the game's queue it could start the moment that resource arrives and take it
+    from the better one. Prints queued by hand (rank 0) and prints short only of what nothing better needs go on as
+    before. Returns the held items' keys."""
+    left = {k: float(v) for k, v in as_amounts(stock or {}).items()}
+    contested: set[str] = set()
+    out: set = set()
+    ordered = sorted(items, key=lambda x: (x["rank"], not x.get("real"), x.get("pos", 0)))
+    i = 0
+    while i < len(ordered):
+        rank = ordered[i]["rank"]
+        short_here: set[str] = set()
+        while i < len(ordered) and ordered[i]["rank"] == rank:   # prints of one rank don't hold each other
+            it = ordered[i]
+            i += 1
+            need = {r: q for r, q in cost(it["type"], bps).items() if q > 0}
+            if not need:
+                continue
+            n = max(1, int(it.get("n") or 1))
+            ok = min([int(left.get(r, 0.0) // q) for r, q in need.items()] + [n])
+            lack = {r for r, q in need.items() if left.get(r, 0.0) - q * ok < q} if ok < n else set()
+            if ok == 0 and rank > 0 and lack & contested:
+                out.add(it["key"])
+                continue
+            for r, q in need.items():
+                left[r] = max(0.0, left.get(r, 0.0) - q * n)   # paid for, or what's there reserved for it
+            short_here |= lack
+        contested |= short_here
+    return out
+
+
+def spot_items(printers: list[dict], orders: list[dict], prios: dict[str, list] | None = None) -> list[dict]:
+    """`holds` items for one location: each printer's game queue (printqueue.items, the waiting current print first;
+    the one printing is paid) keyed ("real", factory, index), and the app's kept orders for them keyed ("kept", seq).
+    `prios` {factory: real_prios} for the game queues, when known."""
+    from . import printqueue as pq
+    out = []
+    codes = set()
+    for d in printers:
+        code = d.get("device_code")
+        codes.add(code)
+        real = [x for x in pq.items(d) if not x["extra"].get("virtual")]
+        ps = (prios or {}).get(code) or [priority(it) for it in real]
+        for i, (it, p) in enumerate(zip(real, ps)):
+            out.append({"key": ("real", code, i), "type": it.get("device_type"), "n": int(it.get("quantity") or 1),
+                        "rank": float(p), "real": True, "pos": i})
+    for o in orders:
+        if o.get("factory") in codes:
+            b = o.get("body") or {}
+            out.append({"key": ("kept", o.get("seq")), "type": b.get("device_type"), "n": int(b.get("quantity") or 1),
+                        "rank": float(o.get("prio") or 0), "real": False, "pos": o.get("seq") or 0})
+    return out
 
 
 def shared(kept: list[dict], code: str, waiting: dict[str, int], keep: int | None = None,

@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.12.5"
+VERSION = "2.13.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.13.0", "2026-12-31", "Prints and resources go to fleets first, then megastructures, then contracts (Joe: for resource reservations, not just print order). Megastructure deliveries now rank between fleet prints and contract or trade prints in the app's print queue (they ranked with contracts before); kept prints and their components move to the new places. Each spot's pile now pays for its prints in that order: a contract or megastructure print that can't start because a better print there is short of the same resource stays in the app's queue, or goes back to it from the game's queue, so it can't take that resource the moment a delivery lands. Prints short only of what nothing better needs, and prints queued by hand, go on as before. Logistics supplies print spots in the same order within each tier."),
     ("2.12.5", "2026-12-31", "Two causes of wasted carrier trips, from the daily health check. Hubs no longer share a resource that their own printers are waiting for. About ten conductive loads a day at LAOWAOI-OORT and FALQUORYX-BELT-1 had found 2-74 units, because those piles' own waiting prints used up each delivery before the carrier arrived. Devices that a print uses as components (the game takes any device of that type at the factory's spot, tagged or not) now leave the loadout carries that meant to move them, as soon as the print starts. Five carries had stopped on \"Device not found\" hours later at the pick-up. A carry with nothing left to move ends quietly."),
     ("2.12.4", "2026-12-31", "Hub-anchored homes count the trip (Joe chose a small cost per trip hour): a candidate's score drops 1 point per hour of surge from the fleet's home (72 ly an hour, through the wormhole when shorter). Miner_1 had picked WOAMAOMOI, 410 ly away, scoring 49, over ITHVALAI, 13 ly away, scoring 48. A far system still wins when its gain is big enough. The card shows each pick's score before the trip cost and the trip hours."),
     ("2.12.3", "2026-12-31", "Hub-anchored homes roam freely again (Joe: the point was to let fleets move around freely). The 50 ly limit from 2.12.2 is gone. Fleets now claim systems in turn, biggest gain first, and a claimed system is no one else's, the same way a planned next home is taken. The preview shows that order with each trip's length and the hub the new home would supply. Switched on, only the first fleet in that order moves."),

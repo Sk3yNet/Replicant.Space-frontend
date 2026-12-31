@@ -24,9 +24,9 @@ def test_a_new_print_queues_its_components_first_with_its_tags(client):  # noqa:
     af = next(d for d in client.app.state.api.http._transport.app.state.world.devices if d["device_code"] == "AF00BEEF")
     started = ["hydroponic_bay"] if af["status"] == "printing (hydroponic_bay)" and len(q) < 4 else []   # an idle factory starts the head
     assert (started + [x["device_type"] for x in q])[-4:] == ["hydroponic_bay", "hydroponic_bay", "orbital_farm", "biosphere_cultivator"]
-    assert q[-2]["tags"] == ["contract:x-1", "component", "to:sol", "at:sol-3-l4", "prio:3.25"] and "at:kamuyis-4" in q[-1]["tags"]
+    assert q[-2]["tags"] == ["contract:x-1", "component", "to:sol", "at:sol-3-l4", "prio:3.35"] and "at:kamuyis-4" in q[-1]["tags"]
     from rsweb import vqueue as vqm
-    assert vqm.priority({"tags": q[-2]["tags"]}) == 3.25 < vqm.priority(q[-1]) == 3.5   # just ahead of its contract print
+    assert vqm.priority({"tags": q[-2]["tags"]}) == 3.35 < vqm.priority(q[-1]) == 3.6   # just ahead of its contract print
     page = client.get("/blueprints", headers={"X-Auth-Request-Email": "joe@example.com"}).text
     assert "component device" in page and "all in: 20 carbon, 7 structural, 4 volatiles" in page
 
