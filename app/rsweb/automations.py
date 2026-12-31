@@ -1161,7 +1161,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                                if tag in (d.get("tags") or []) and d.get("location")}
             if hub_rows:
                 best, _n = pa.choose(f, items, hub_rows, xyz_of, devices, None, cone, net, far=far_from(starts),
-                                     dry_now=left_dry_now | set(nothing))
+                                     dry_now=left_dry_now | set(nothing), near=hm.within_move(home, inp["pos"]))
                 own, top = hub_score.get(home), hub_score.get(best) if best else None
                 verdicts[f["name"]] = {
                     "fleet": f["name"], "home": home, "hub": hm.nearest(home, list(hub_names), xyz_of)[0],
@@ -1270,7 +1270,8 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 if hub_on and not moving and hub_rows and \
                         (now - (_ts(f["arrived_at"]) or now)).total_seconds() >= hm.STAY_HOURS * 3600:
                     star, note = pa.choose(f, items, hub_rows, xyz_of, devices, None, cone, net, far=far_from(starts),
-                                           dry_now=left_dry_now | set(nothing), gain=hm.BETTER)
+                                           dry_now=left_dry_now | set(nothing), gain=hm.BETTER,
+                                           near=hm.within_move(home, inp["pos"]))
                     if star and hub_score.get(home):
                         moving, changed = True, True
                         f["next_home"] = star
@@ -1291,6 +1292,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                 continue
             if hub_on and hub_rows:
                 rows, heading, reach_now = hub_rows, None, net
+                near = hm.within_move(home, inp["pos"])
             else:
                 rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
                 reach_now = await self.commandable(devices, steady=True)

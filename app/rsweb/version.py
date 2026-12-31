@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.12.1"
+VERSION = "2.12.2"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.12.2", "2026-12-31", "Hub-anchored homes stay local: a fleet's new home is at most 50 ly from its current one. The first live preview gave every fleet the same best system, WOAMAOMOI near NIO, about 450 ly from the FALQUORYX fleets and through the wormhole for Delta's, a trip that would cost far more than the better belt gains."),
     ("2.12.1", "2026-12-30", "License added (Joe: anyone may use it, non-commercially). The repository is now under the PolyForm Noncommercial License 1.0.0 (LICENSE): free to use, change and share for any noncommercial purpose, personal, hobby, research, schools, charities; commercial use needs permission. No change to the app."),
     ("2.12.0", "2026-12-30", "Hub-anchored mining homes, preview first (Joe: mining fleets ship to the closest hub and choose any system in a populated relay network, weighted by productivity and how close it is to a hub that needs materials). A fleet's next home was scored with account-wide wants and the distance from its current home, so fleets drifted up to 43 ly from their hubs while only conductive was short. Mining prospects now has a Hub-anchored homes card: each system scored for its nearest hub (what that hub's own prints and stockpile lack weigh more, the distance to that hub is the access part), each fleet's home score against its best free system, and the best systems per hub. Switched on, a dry home's next home comes from these scores with no heading or stay-within limit, and a fleet home 24 h or more moves for a system scoring 1.5x its home, one such move at a time. Off until switched on."),
     ("2.11.0", "2026-12-30", "Warning for prints that can't finish (Joe: \"there should be an alert in-app that there are x amount of prints queued that cannot be completed\"). Every page shows a banner when queued prints, the game's queues and the app's kept ones, need more than the account's stockpiles hold: how many, what the account is short of, and how many are for contracts, fleets and megastructure deliveries (those marked expected). It hides until the number grows. The new Dashboard card Prints that can't finish lists them by type. Ordering a print by hand, with a fleet's Print what's missing, or scheduling a megastructure delivery with printing now says when the order can't finish with what's in stock, or when it pushes queued prints out of what the stock covers."),
