@@ -490,6 +490,9 @@ class DB:
             for k in keys:
                 self.forget(k)
             for m in marks:   # deletes in the other process (execute): the memos over those rows start over
+                if m.startswith("#star:"):   # a survey the core stored: that system's memos (targets.system_resources)
+                    self.touch_star(m[6:])
+                    continue
                 if m in ("#del:all", "#del:kept"):
                     self.gen["all"] += 1
                 if m == "#del:kept":
@@ -515,10 +518,9 @@ class DB:
                     if new:
                         s["seq"] = new[-1]["seq"]
                 ver = await self.systems_ver()
-                if ver != s["sys"]:
+                if ver != s["sys"]:   # surveys written: the core marks each system (#star:), deletes mark #del
                     s["sys"] = ver
                     self.gen["systems"] += 1
-                    self.gen["all"] += 1
             return len(keys)
         finally:
             s["busy"] = False
@@ -591,6 +593,13 @@ class DB:
             self.gen["systems"] += 1
             for v in (params[:1] + params[-1:]):   # the star is the first value of an insert, the last of an update
                 self.touch_star(v)
+            if self.role == "core" and not head.startswith("DELETE"):
+                # the page process starts over only that system's memos (2.13.2: it started over every system's on any
+                # survey write, so Mining prospects read all ~9,000 systems again on each load: 133 s live)
+                star = params[0] if head.startswith("INSERT") and params else (params[-1] if params else None)
+                if isinstance(star, str) and star and len(star) < 80:
+                    await self.conn.execute("INSERT INTO kv_changes(key, src) VALUES (?, ?)",
+                                            ("#star:" + star.split("-")[0].upper(), self.role))
         if head.startswith("DELETE") and ("EVENTS" in head or " KV" in head or "SYSTEMS" in head):
             self.gen["all"] += 1    # rows gone: every per-star memo starts over
             if not expiring:

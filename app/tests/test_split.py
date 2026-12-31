@@ -120,3 +120,25 @@ def test_a_path_that_needed_the_core_goes_there_at_once(monkeypatch):
     assert not corefwd.forwarded_now(scope)
     corefwd.learned.add("/messages")
     assert corefwd.forwarded_now(scope)
+
+
+def test_a_survey_the_core_stores_starts_over_only_that_systems_memos(tmp_path, monkeypatch):
+    """2.13.2: any survey write started every per-system memo over in the page process (Mining prospects 133 s)."""
+    async def run():
+        core, web = _pair(tmp_path, monkeypatch)
+        await core.open()
+        await web.open()
+        try:
+            web._sync["at"] = 0.0
+            await web.sync_others(True)
+            all0, a0, b0 = web.gen["all"], web.star_gen.get("AAA", 0), web.star_gen.get("BBB", 0)
+            await core.execute("INSERT OR REPLACE INTO systems(star, data, updated_at) VALUES(?,?,?)", ("AAA", "{}", "x"))
+            await core.execute("UPDATE systems SET data=? WHERE star=?", ("{}", "AAA"))
+            web._sync["at"] = 0.0
+            await web.sync_others(True)
+            assert web.gen["all"] == all0
+            assert web.star_gen.get("AAA", 0) > a0 and web.star_gen.get("BBB", 0) == b0
+        finally:
+            await web.close()
+            await core.close()
+    asyncio.run(run())
