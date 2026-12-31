@@ -7,6 +7,9 @@
     <label style="text-transform:none">distances from
       <select name="origin" onchange="this.form.submit()">{% for o in origins %}<option {{ 'selected' if o == origin }}>{{ o }}</option>{% endfor %}</select></label>
   </form></div>
+{% if pending %}<div class="card"><meta http-equiv="refresh" content="20">
+  <p>Working out the prospects of every scanned system. The first load after a restart takes a few minutes; this page
+    looks again every 20 seconds.</p></div>{% endif %}
 {% if hubp %}<div class="card">
   <div class="row between"><h2 style="margin:0">Hub-anchored homes {% if hubp.on %}<span class="lv-done small">on</span>{% else %}<span class="muted small">preview</span>{% endif %}</h2>
     <form class="inline" hx-post="/systems/prospects/hub-mining"><input type="hidden" name="on" value="{{ '' if hubp.on else '1' }}">

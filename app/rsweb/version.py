@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.13.2"
+VERSION = "2.13.3"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.13.3", "2026-12-31", "Mining prospects no longer holds up other pages: switching Hub-anchored homes reloads the page, and each load (and each live redraw) worked out every system's prospects on its own, minutes each after a restart, while other pages waited behind them until one timed out. The page process now works them out once at a time, serves the last answer while it refreshes, and on the first load after a restart shows a short \"working it out\" note that looks again every 20 seconds instead of waiting past the timeout."),
     ("2.13.2", "2026-12-31", "Mining prospects fast again in the page process: every survey the engine stored made the page process forget what it knew about every system, so each load read all ~9,000 systems again (133 s live). The engine now names the system it wrote, and only that system is read again."),
     ("2.13.1", "2026-12-31", "Slow pages and a 504 fixed at the root: every full page load (not live redraws) saved the page view in the page process, which never writes, so the whole page was drawn a second time in the engine process at the engine's pace (Mining prospects 72 s + 80 s). Page views, the loadout audit and the Missing blueprints sightings are now handed to the engine process in the background, the AMI managed-by memo stays in memory there, and a page that needs the engine process once (it asks the game) goes straight there from then on."),
     ("2.13.0", "2026-12-31", "Prints and resources go to fleets first, then megastructures, then contracts (Joe: for resource reservations, not just print order). Megastructure deliveries now rank between fleet prints and contract or trade prints in the app's print queue (they ranked with contracts before); kept prints and their components move to the new places. Each spot's pile now pays for its prints in that order: a contract or megastructure print that can't start because a better print there is short of the same resource stays in the app's queue, or goes back to it from the game's queue, so it can't take that resource the moment a delivery lands. Prints short only of what nothing better needs, and prints queued by hand, go on as before. Logistics supplies print spots in the same order within each tier."),

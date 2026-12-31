@@ -13,11 +13,15 @@ with miners (only that fleet works it; its score goes in review_score for the Pr
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import math
 from typing import Any
 
 from .targets import GOOD_LEVELS, LEVELS
+
+log = logging.getLogger("rsweb.prospects")
 
 DENSITY = {"dense": 1.0, "moderate": 0.85, "sparse": 0.65}   # guesses: the game doesn't say how long the gaps are
 YIELD = {"scarce": 1, "low": 2, "moderate": 4, "high": 7, "abundant": 8.5, "rich": 10}   # per mining tick, relative ("up to 10×")
@@ -188,6 +192,34 @@ async def rank_inputs(db, eng, devices: list[dict]) -> dict:
     hit = _INPUTS.get(id(db))
     if hit and hit[1] is db and hit[2] == sig and time.monotonic() - hit[0] < INPUTS_TTL:
         return hit[3]
+    if getattr(db, "role", "") != "web":
+        return await _work_inputs(db, eng, devices, sig)
+    # the page process: one refresh at a time, shared by every page, and the last answer served while it runs
+    # (2026-12-31: two reloads of Mining prospects each worked it all out at once, minutes each, and every other page
+    # waited behind their reads until one timed out)
+    task = _RUNNING.get(id(db))
+    if task is None or task.done():
+        from .db import detached_task
+        task = _RUNNING[id(db)] = detached_task(_work_inputs(db, eng, devices, sig), "prospect-inputs")
+        task.add_done_callback(lambda t: t.cancelled() or t.exception() is None
+                               or log.warning("prospect inputs failed: %s", t.exception()))
+    if hit and hit[1] is db:
+        return hit[3]
+    return await asyncio.shield(task)
+
+
+_RUNNING: dict[int, Any] = {}   # id(db) -> the page process's task working the inputs out
+
+
+def inputs_pending(db) -> bool:
+    """The page process has no inputs yet and is working them out (the first Mining prospects load after a restart)."""
+    hit = _INPUTS.get(id(db))
+    task = _RUNNING.get(id(db))
+    return not (hit and hit[1] is db) and task is not None and not task.done()
+
+
+async def _work_inputs(db, eng, devices: list[dict], sig: tuple) -> dict:
+    import time
     from . import printqueue, wards
     from .shapes import normalize_blueprints
     from .targets import system_resources

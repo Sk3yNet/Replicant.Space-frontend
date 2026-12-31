@@ -3,6 +3,8 @@
 Routes split out of web.py by page area; they register on the shared router in the original order."""
 from __future__ import annotations
 
+import asyncio
+
 from .web_core import *  # noqa: F401,F403
 
 
@@ -47,6 +49,9 @@ async def stars_census(request: Request, device: str = Form(...), user: str = De
                         headers={"HX-Refresh": "true"})
 
 
+PROSPECTS_WAIT_S = 20.0   # the page process waits this long for the ranking, then shows a "working it out" page
+
+
 @router.get("/systems/prospects", response_class=HTMLResponse)
 async def systems_prospects(request: Request, origin: str = "", user: str = Depends(current_user)):
     """Mining prospects: every scanned system scored for a mining fleet (prospects.py), distances from `origin`
@@ -55,7 +60,19 @@ async def systems_prospects(request: Request, origin: str = "", user: str = Depe
     st = await load_state(request)
     count = Counter(star_of(d.get("location")) for d in st["devices"] if d.get("location"))
     origin = (origin or (count.most_common(1)[0][0] if count else "")).upper()
-    p = await prospects.rank(request.app.state.db, request.app.state.worker.automations, st["devices"], origin)
+    db = request.app.state.db
+    work = prospects.rank(db, request.app.state.worker.automations, st["devices"], origin)
+    pending = False
+    if getattr(db, "role", "") == "web":
+        # the first load after a restart works out every system (minutes): the page says so and looks again, rather
+        # than hold the request past the proxy's timeout (a 504, 2026-12-31)
+        task = asyncio.ensure_future(work)
+        try:
+            p = await asyncio.wait_for(asyncio.shield(task), PROSPECTS_WAIT_S)
+        except asyncio.TimeoutError:
+            p, pending = {"rows": [], "wanted": {}, "origin": origin}, True
+    else:
+        p = await work
     fleets = await request.app.state.worker.automations.fleets()
     homes = sorted({f["home"] for f in fleets if f.get("home")} | set(count))
     fleets_at: dict[str, list[str]] = defaultdict(list)   # your fleets homed in each system (the ⚑ mark)
@@ -82,7 +99,7 @@ async def systems_prospects(request: Request, origin: str = "", user: str = Depe
     from . import hubmine
     hubp = await request.app.state.db.kv_get(hubmine.KV_PREVIEW, None)
     return await page(request, user, "prospects.html", "prospects", p=p, origin=origin, origins=homes, ward=ward, fleets_at=fleets_at,
-                      w=wh.wards(st["devices"]), hubp=hubp)
+                      w=wh.wards(st["devices"]), hubp=hubp, pending=pending)
 
 
 @router.post("/systems/prospects/hub-mining", response_class=HTMLResponse)
