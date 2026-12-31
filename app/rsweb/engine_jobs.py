@@ -7,6 +7,41 @@ from .engine_base import *  # noqa: F401,F403
 from . import broken, ghosts, wasted, wedged
 
 
+def step_codes(st: dict) -> set[str]:
+    """The devices a step commands or moves: the path's device and an attach's `device`."""
+    out = set()
+    path = str(st.get("path") or "")
+    if path.startswith("/devices/"):
+        out.add(path.split("/")[2].upper())
+    dv = (st.get("body") or {}).get("device")
+    if isinstance(dv, str):
+        out.add(dv.upper())
+    return out
+
+
+def drop_cargo(job: dict, codes: set[str], why: str) -> list[str]:
+    """Take devices the game no longer has (used as a print's components) out of a loadout job that still meant to carry
+    them: their steps are skipped, quietly, and once nothing is left to carry the rest of the trip is too (live
+    2026-12-30/31: spare relays and contract devices waiting at FALQUORYX-BELT-1 for a carrier went into prints there,
+    and five carries stopped on "Device not found" hours later, at the pick-up). Returns the codes dropped."""
+    if job.get("rule") != "loadouts" or job.get("status") not in ("running", "waiting"):
+        return []
+    meta = job.setdefault("meta", {})
+    cargo = [str(c).upper() for c in meta.get("devices") or []]
+    gone = [c for c in cargo if c in codes]
+    if not gone:
+        return []
+    for st in job["steps"][job.get("idx", 0):]:
+        if st.get("status") in ("pending", "retrying") and step_codes(st) & set(gone):
+            st["status"], st["error"], st["quiet"] = "skipped", why, True
+    meta["devices"] = [c for c in meta.get("devices") or [] if str(c).upper() not in gone]
+    if not meta["devices"]:   # an empty trip: nothing left to fly for
+        for st in job["steps"][job.get("idx", 0):]:
+            if st.get("status") in ("pending", "retrying"):
+                st["status"], st["error"], st["quiet"] = "skipped", f"nothing left to carry ({why})", True
+    return gone
+
+
 class JobsMixin:
     # --- jobs --------------------------------------------------------------------------------------
     async def cooperation(self) -> dict:
@@ -841,6 +876,19 @@ class JobsMixin:
                 await self.learn_ward_refused(str(st.get("path") or "").rsplit("/", 1)[-1])
             if not ok and "device not found" in (err or "").lower():
                 await self._drop_lost(str(st.get("path") or ""))
+                if (st.get("body") or {}).get("command") in ("attach", "stow"):
+                    # the cargo is gone from the game (a print there used it as a component): carry the rest
+                    have = {str(d.get("device_code") or "").upper() for d in await self.devices()}
+                    lost_ = {c for c in step_codes(st) if c not in have}
+                    carrier = str((st.get("body") or {}).get("target") or job.get("device") or "").upper()
+                    dropped = drop_cargo(job, lost_, "gone from the game, likely used in a print") \
+                        if lost_ and carrier not in lost_ else []
+                    if dropped:
+                        st["status"], st["error"], st["quiet"] = "skipped", err, True
+                        await self.log(job["rule"], f"{job['title']}: {', '.join(dropped)} gone from the game (likely "
+                                                    f"used in a print); carrying the rest", "info")
+                        await self._update(job)
+                        continue
             if not ok and NOT_HERE_RE.search(err or "") and (st.get("body") or {}).get("command") in ("attach", "stow") \
                     and not st.get("regathered"):
                 # live 2026-12-02: seven jobs stopped on "Target device is not at the same location" (a device that had
@@ -1009,6 +1057,22 @@ class JobsMixin:
                 if t and t > _now() - timedelta(seconds=TRIP_GRACE_S):   # due, or only just overdue
                     etas.append(t)
         return max(etas) if etas else None
+
+    async def components_used(self, codes: list[str], what: str) -> None:
+        """A print started (or finished) using these devices as components: loadout jobs that meant to carry them drop
+        them now, before a carrier flies out for them (drop_cargo)."""
+        codes_ = {str(c).upper() for c in codes or [] if c}
+        if not codes_:
+            return
+        jobs = await self.jobs()
+        changed = []
+        for j in jobs:
+            if drop_cargo(j, codes_, f"used in a {what} print"):
+                changed.append(j)
+        if changed:
+            await self.save_jobs(jobs)
+            for j in changed:
+                await self.log(j["rule"], f"{j['title']}: dropped what a {what} print used as components", "info")
 
     async def _drop_lost(self, path: str) -> None:
         """Joe 2026-11-30: Chaser_4's freighters, gone from the game's list at XANDUNYR-OBJ-18, stayed on the fleet card

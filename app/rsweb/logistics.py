@@ -436,12 +436,31 @@ def funded_hours(q: dict, stock: dict[str, float]) -> tuple[float, int]:
     return secs / 3600 / q["factories"], len(q["items"])
 
 
+def waiting_for_res(devices: list[dict]) -> dict[str, set[str]]:
+    """{star: resources a printer there is waiting for right now} (the game's `waiting_for`, need > have)."""
+    from .loadouts import is_printer
+    out: dict[str, set[str]] = defaultdict(set)
+    for d in devices:
+        wf = d.get("waiting_for")
+        if not d.get("location") or not isinstance(wf, dict) or not is_printer(d):
+            continue
+        for r, v in wf.items():
+            if r != "components" and isinstance(v, dict) and float(v.get("need") or 0) > float(v.get("have") or 0):
+                out[star_of(d["location"])].add(r)
+    return dict(out)
+
+
 def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dict], incoming: dict[str, dict],
-            max_steps: int = 200) -> dict[str, dict[tuple[str, str], float]]:
+            max_steps: int = 200, waiting: dict[str, set[str]] | None = None) -> dict[str, dict[tuple[str, str], float]]:
     """Share hubs' reserves so every system's queue is paid for about as many hours ahead: while the system with the
     fewest funded hours can't pay its next print from its own stock (plus everything spare anywhere), the system with
     the most funded hours gives what that print lacks, as long as it still has at least as many hours left afterwards.
+    A system never gives a resource its own printers are waiting for (`waiting`, waiting_for_res): they use up whatever
+    lands in their pile before a carrier gets there, and what's on its way to them only looks like stock (live
+    2026-12-30/31: about ten loads a day of conductive at LAOWAOI-OORT and FALQUORYX-BELT-1 for other hubs found 2-74
+    units, while carriers were bringing conductive to those same piles for their own waiting prints).
     Returns {destination factory location: {(donor pile, resource): amount}}."""
+    waiting = waiting or {}
     total_spare: dict[str, float] = defaultdict(float)
     for l, s_ in spare.items():
         for r, q in s_.items():
@@ -478,7 +497,7 @@ def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dic
         lack = {r: math.ceil(q) for r, q in lack.items() if q > 1e-9}
         best = None
         for s_, q in queues.items():
-            if s_ == d or any(own[s_].get(r, 0.0) < n for r, n in lack.items()):
+            if s_ == d or any(own[s_].get(r, 0.0) < n or r in waiting.get(s_, ()) for r, n in lack.items()):
                 continue
             after = funded_hours(q, {r: own[s_].get(r, 0.0) - lack.get(r, 0.0) for r in own[s_]})[0]
             d_after = funded_hours(queues[d], {r: mine.get(r, 0.0) + total_spare.get(r, 0.0) + lack.get(r, 0.0)
@@ -1078,7 +1097,8 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     kept = {l: {x: q - spare.get(l, {}).get(x, 0.0) for x, q in as_amounts(items).items() if q - spare.get(l, {}).get(x, 0.0) >= 1}
             for l, items in inventory.items()}
     released: dict[tuple[str, str], float] = {}
-    shares = balance(queue_items(devices, bps), kept, spare, incoming)   # hubs keep their queues equally busy
+    shares = balance(queue_items(devices, bps), kept, spare, incoming,   # hubs keep their queues equally busy
+                     waiting=waiting_for_res(devices))
 
     def give_back() -> None:
         for (l, x), q in released.items():

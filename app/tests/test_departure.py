@@ -1382,6 +1382,50 @@ def test_device_not_found_drops_a_kept_unlisted_device(client):  # noqa: F811
     assert codes == ["FEEDBEEF"], codes
 
 
+def test_a_carry_whose_cargo_went_into_a_print_ends_quietly(client):  # noqa: F811
+    """Health check 2026-12-31: devices waiting at FALQUORYX-BELT-1 for a carrier went into prints there, and their
+    carries stopped on "Device not found" at the pick-up."""
+    from rsweb import automations as au
+    db, e, w = client.app.state.db, eng(client), client.app.state.worker
+    client.portal.call(w.sync_devices)
+    carrier = client.portal.call(db.kv_get, "devices", [])[0]["device_code"]
+    steps = [au.step("stow DEADBEEF in carrier", "/devices/DEADBEEF", {"command": "stow", "target": carrier}, critical=True),
+             au.step("carrier → SOL-3-L4", f"/devices/{carrier}", {"command": "travel", "destination": "SOL-3-L4"}, critical=True),
+             au.step("deploy DEADBEEF", "/devices/DEADBEEF", {"command": "deploy"}, critical=True)]
+    job = client.portal.call(e.create_job, "loadouts", "loadouts: carrier carries 1", carrier, steps, {"devices": ["DEADBEEF"]})
+    client.portal.call(e._advance, job["id"])
+    j = next(x for x in client.portal.call(e.jobs) if x["id"] == job["id"])
+    assert j["status"] == "done", j
+    assert [s_["status"] for s_ in j["steps"]] == ["skipped"] * 3
+    assert not any(n["level"] == "warning" and "DEADBEEF" in n["title"]
+                   for n in client.portal.call(db.fetchall, "SELECT level, title FROM notifications"))
+
+
+def test_a_print_using_a_carried_device_drops_it_from_the_carry(client):  # noqa: F811
+    from rsweb import automations as au
+    from rsweb.engine_jobs import drop_cargo
+    db, e = client.app.state.db, eng(client)
+    steps = [au.step("C1 → A-1", "/devices/C1", {"command": "travel", "destination": "A-1"}, critical=True),
+             au.step("C1: attach AAAA0001", "/devices/C1", {"command": "attach", "device": "AAAA0001"}, critical=True),
+             au.step("stow BBBB0002 in C1", "/devices/BBBB0002", {"command": "stow", "target": "C1"}, critical=True),
+             au.step("C1 → B-1", "/devices/C1", {"command": "travel", "destination": "B-1"}, critical=True)]
+    job = {"id": "j1", "rule": "loadouts", "status": "waiting", "idx": 0, "steps": steps, "meta": {"devices": ["AAAA0001", "BBBB0002"]}}
+    assert drop_cargo(job, {"AAAA0001"}, "used") == ["AAAA0001"]
+    assert [s_["status"] for s_ in steps] == ["pending", "skipped", "pending", "pending"]
+    assert drop_cargo(job, {"BBBB0002"}, "used") == ["BBBB0002"]
+    assert [s_["status"] for s_ in steps] == ["skipped"] * 4 and job["meta"]["devices"] == []
+    assert drop_cargo({**job, "rule": "logistics"}, {"C1"}, "used") == []
+    # the print.started event does it for saved jobs
+    steps2 = [au.step("stow CCCC0003 in C1", "/devices/CCCC0003", {"command": "stow", "target": "C1"}, critical=True)]
+    jobs = client.portal.call(e.jobs) + [{"id": "j2", "rule": "loadouts", "title": "t", "status": "waiting", "idx": 0,
+                                          "steps": steps2, "meta": {"devices": ["CCCC0003"]}, "created_at": au.now_iso()}]
+    client.portal.call(e.save_jobs, jobs)
+    client.portal.call(e.on_event, {"event": "print.started", "device_code": "AF", "payload": {
+        "device_type": "planetary_surveyor", "component_device_codes": ["CCCC0003"]}})
+    j2 = next(x for x in client.portal.call(e.jobs) if x["id"] == "j2")
+    assert j2["steps"][0]["status"] == "skipped" and j2["meta"]["devices"] == []
+
+
 def test_sync_drops_a_still_device_the_game_no_longer_knows(client):  # noqa: F811
     """Joe 2026-11-30: a device that leaves the list standing still is asked about once; a surging one is kept."""
     db, w = client.app.state.db, client.app.state.worker

@@ -618,6 +618,32 @@ def test_hubs_share_reserves_to_stay_equally_busy():
     assert any("waiting for a fuller load" in u["why"] for u in p["unmet"] if u["req"] == "print:SOL-2")
 
 
+def test_a_hub_never_shares_what_its_own_printers_wait_for():
+    # live 2026-12-30/31: conductive loaded at LAOWAOI-OORT for other hubs found 22 units: its own waiting fabricators
+    # used up each arrival first
+    pos = {"FAL": {"x": 0, "y": 0, "z": 0}, "SOL": {"x": 500, "y": 0, "z": 0}}
+    fleets = [{"id": "cab", "name": "Cab", "role": "logistics", "home": "FAL"},
+              {"id": "hub", "role": "mining", "home": "FAL", "station": True, "materials": "self"},
+              {"id": "sol", "role": "mining", "home": "SOL", "station": True, "materials": "self"}]
+    bps = {"mining_drone": {"device_type": "mining_drone", "resources": {"carbon": 40}, "print_time": 600},
+           "big": {"device_type": "big", "resources": {"carbon": 900}, "print_time": 600}}
+
+    def sent(fal_waits):
+        extra = {"status": "waiting_for_resources", "waiting_for": {"carbon": {"have": 1000, "need": 1200}}} if fal_waits else {"status": "idle"}
+        devs = [dev("F1", "cargo_freighter", "FAL-1", cargo_capacity=500, **SURGE), dev("HV", "heaven_vessel", "FAL-1", **SURGE),
+                dev("AF", "autofactory", "FAL-1", tags=[], print_queue=[{"device_type": "mining_drone", "quantity": 30}], **extra),
+                dev("AS", "autofactory", "SOL-2", tags=[], status="waiting_for_resources",
+                    printing={"device_type": "mining_drone"}, print_queue=[{"device_type": "mining_drone", "quantity": 5}])]
+        p = lg.plan(fleets=fleets, devices=devs, bps=bps, inventory={"FAL-1": {"carbon": 1000}}, pos=pos,
+                    commandable={"FAL", "SOL"}, hosts={"HV": "R1"}, busy=set(), reach=lg.SECTOR_RANGE_LY, contracts=[], trades=[],
+                    incoming={}, replicants={}, drop=lambda s: f"{s}-1")
+        return sum(r["carry"].get("carbon", 0) for r in p["runs"] if r["req"] == "print:SOL-2")
+    assert sent(False) == 240
+    assert sent(True) == 0
+    assert lg.waiting_for_res([dev("AF", "autofactory", "FAL-1", waiting_for={"carbon": {"have": 1, "need": 5},
+                                                                           "components": {"x": {"have": 0, "need": 1}}})]) == {"FAL": {"carbon"}}
+
+
 def test_a_pile_already_being_fetched_is_not_planned_again(client):  # noqa: F811
     db, e = client.app.state.db, eng(client)
     cat = client.portal.call(db.kv_get, "stars") or {"stars": []}

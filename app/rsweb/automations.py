@@ -363,6 +363,11 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if (name == "directive.completed" and "survey" in (ev.get("device_type") or "") and not ev.get("virtual")
                     and (p.get("directive") or "survey_system") == "survey_system"):
                 await self.mark_system_surveyed(star_of(ev.get("location")) or ev.get("star") or "", ev.get("device_code"))
+            # devices a print takes as components are gone: jobs that meant to carry them drop them now
+            if name in ("print.started", "print.completed") and not ev.get("virtual"):
+                used = p.get("component_device_codes") if name == "print.started" else p.get("consumed_device_codes")
+                if used:
+                    await self.components_used(list(used), str(p.get("device_type") or "").replace("_", " "))
             # tags changed while it was printing (Print queue panel): put them on the new device now
             if name == "print.completed" and p.get("new_device_code"):
                 from . import printqueue as pqm
