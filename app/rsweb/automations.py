@@ -1158,21 +1158,26 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
                     todo.append((f, {f["home"]} | {star_of(d.get("location")) for d in devices
                                                    if tag in (d.get("tags") or []) and d.get("location")}))
             claimed: set[str] = set()
+            trip_rows = {f["id"]: hm.with_trip(hub_rows, f["home"], inp["pos"]) for f, _st in todo}
             while todo:
                 picks = []
                 for f, st in todo:
-                    best, _n = pa.choose(f, items, hub_rows, xyz_of, devices, None, pa.DEFAULT_CONE, net,
+                    tr = trip_rows[f["id"]]
+                    best, _n = pa.choose(f, items, tr, xyz_of, devices, None, pa.DEFAULT_CONE, net,
                                          far=far_from(st), dry_now=left_dry_now | set(nothing) | claimed)
-                    own, top = hub_score.get(f["home"]), hub_score.get(best) if best else None
+                    row = next((r for r in tr if r["star"] == best), {}) if best else {}
+                    own, top = hub_score.get(f["home"]), row.get("score")
                     picks.append(((top or 0) / own if own else (99.0 if top else 0.0), f, best, own, top))
                 picks.sort(key=lambda x: -x[0])
                 ratio, f, best, own, top = picks[0]
+                row = next((r for r in trip_rows[f["id"]] if r["star"] == best), {}) if best else {}
                 move = bool(best and ratio >= hm.BETTER)
                 if move:
                     claimed.add(best)
                 verdicts[f["name"]] = {
                     "fleet": f["name"], "home": f["home"], "hub": hm.nearest(f["home"], list(hub_names), xyz_of)[0],
                     "home_score": own, "best": best, "best_score": top, "move": move, "rank": len(verdicts) + 1,
+                    "raw": row.get("raw"), "trip_h": row.get("trip_h"),
                     "ly": round(route_ly(f["home"], best, inp["pos"]), 1) if best and inp["pos"].get(best)
                     and inp["pos"].get(f["home"]) else None,
                     "best_hub": hm.nearest(best, list(hub_names), xyz_of)[0] if best else None}
@@ -1317,7 +1322,7 @@ class AutomationEngine(JobsMixin, LoadoutMixin, FleetsMixin, MiningRulesMixin, O
             if (now - _ts(f["depleted_since"])).total_seconds() < float(f.get("dry_hours") or pa.DRY_FOR_HOURS) * 3600:
                 continue
             if hub_on and hub_rows:
-                rows, heading, reach_now = hub_rows, None, net
+                rows, heading, reach_now = hm.with_trip(hub_rows, home, inp["pos"]), None, net
             else:
                 rows = (await pr.rank(self.db, self, devices, home, limit_unscanned=0, weigh=True))["rows"]
                 reach_now = await self.commandable(devices, steady=True)

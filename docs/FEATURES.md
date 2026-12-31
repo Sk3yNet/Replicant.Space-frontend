@@ -355,7 +355,7 @@ Unexplored stars nearest a system, with ETA and route; stellar census per vessel
   the access part (the haul). The card lists each mining fleet's home score, its best free system and whether it would
   move, and the best systems per hub. Off by default (a preview). Switched on: a dry home's next home comes from these
   scores, with no heading cone or stay-within radius, and a fleet home 24 h or more moves when a free system scores
-  1.5× its home (the margin pays for the trip), one such move at a time: fleets claim systems in turn, biggest gain first (the card's #, with trip length), and a claimed system is no one else's; the usual 30-minute grace lets you cancel.
+  1.5× its home (the margin pays for the trip), one such move at a time: fleets claim systems in turn, biggest gain first (the card's #, with trip length), and a claimed system is no one else's; a pick's score drops 1 point per hour of the trip there (72 ly an hour); the usual 30-minute grace lets you cancel.
   Its *Mine one site at a time* option (off by default; drones without a controller only) sends each restarted drone to
   the open site with the least of its resource left, so sites run out in turn and their survey drones search again
   while the other sites keep the drones busy.

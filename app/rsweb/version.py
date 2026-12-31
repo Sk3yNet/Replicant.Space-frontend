@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.12.3"
+VERSION = "2.12.4"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.12.4", "2026-12-31", "Hub-anchored homes count the trip (Joe chose a small cost per trip hour): a candidate's score drops 1 point per hour of surge from the fleet's home (72 ly an hour, through the wormhole when shorter). Miner_1 had picked WOAMAOMOI, 410 ly away, scoring 49, over ITHVALAI, 13 ly away, scoring 48. A far system still wins when its gain is big enough. The card shows each pick's score before the trip cost and the trip hours."),
     ("2.12.3", "2026-12-31", "Hub-anchored homes roam freely again (Joe: the point was to let fleets move around freely). The 50 ly limit from 2.12.2 is gone. Fleets now claim systems in turn, biggest gain first, and a claimed system is no one else's, the same way a planned next home is taken. The preview shows that order with each trip's length and the hub the new home would supply. Switched on, only the first fleet in that order moves."),
     ("2.12.2", "2026-12-31", "Hub-anchored homes stay local: a fleet's new home is at most 50 ly from its current one. The first live preview gave every fleet the same best system, WOAMAOMOI near NIO, about 450 ly from the FALQUORYX fleets and through the wormhole for Delta's, a trip that would cost far more than the better belt gains."),
     ("2.12.1", "2026-12-30", "License added (Joe: anyone may use it, non-commercially). The repository is now under the PolyForm Noncommercial License 1.0.0 (LICENSE): free to use, change and share for any noncommercial purpose, personal, hobby, research, schools, charities; commercial use needs permission. No change to the app."),

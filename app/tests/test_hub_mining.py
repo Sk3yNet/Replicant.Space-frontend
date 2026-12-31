@@ -93,3 +93,14 @@ def test_fleets_claim_systems_in_turn(client, monkeypatch):  # noqa: F811
     picks = [x["best"] for x in v.values() if x["move"]]
     assert picks and len(picks) == len(set(picks))            # RICHB goes to one fleet only
     assert v["Miner 1"]["rank"] == 1 and v["Miner 1"]["ly"] == 17.0
+
+
+def test_trip_hours_count_against_far_picks():
+    pos = {"A": {"x": 0, "y": 0, "z": 0}, "NEAR": {"x": 13, "y": 0, "z": 0}, "FAR": {"x": 410, "y": 0, "z": 0}}
+    rows = [{"star": "A", "score": 30, "status": "ok"}, {"star": "NEAR", "score": 48, "status": "ok"},
+            {"star": "FAR", "score": 49, "status": "ok"}]
+    tr = hm.with_trip(rows, "A", pos)
+    assert tr[0]["score"] == 30 and tr[2]["raw"] == 49 and tr[2]["trip_h"] == 5.7
+    assert pa.choose({"home": "A"}, [], tr, {}, [], None, 60, {"A", "NEAR", "FAR"})[0] == "NEAR"
+    rows[2]["score"] = 70                                  # a big enough gain still goes far
+    assert pa.choose({"home": "A"}, [], hm.with_trip(rows, "A", pos), {}, [], None, 60, {"A", "NEAR", "FAR"})[0] == "FAR"
