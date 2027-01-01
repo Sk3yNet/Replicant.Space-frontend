@@ -1833,3 +1833,36 @@ def test_repair_devices_hanging_on_an_idle_carrier_are_let_off():
                 reach=100, contracts=[], trades=[], incoming={}, replicants={}, drop=lambda s: f"{s}-1")
     run = next(r for r in p["runs"] if "repair devices off" in r["label"])
     assert run["escort"] == "PL" and run["dump"] == [{"code": "SB", "mode": "attach"}]
+
+
+def test_a_matrix_that_cannot_travel_is_no_contract_escort_and_deal_trips_are_critical():
+    # live 2027-01-01: replicant matrix 9DCA74B4 (no cruise) at FALQUORYX-BELT-1 was sent for a contract at FALQUORYX-5
+    # every hour: its trip was refused, the job waited an hour, then the fulfill found no replicant there
+    devs = world()
+    devs[2]["print_queue"], devs[2]["status"], devs[2]["printing"] = [], "idle", None
+    devs[1] = dev("MX", "replicant_matrix", "A-1", features=["stow", "matrix"], available_commands=["deploy", "stow"])
+    c = {"designation": "EV2", "location": "A-3", "title": "Thaw", "price": {}}
+    kw = dict(fleets=FLEETS, bps=BPS, inventory={"A-1": {"carbon": 500}}, pos=POS, commandable={"A", "B"}, busy=set(),
+              reach=100, contracts=[c], trades=[], incoming={}, replicants={}, drop=lambda s: f"{s}-1")
+    p = lg.plan(devices=devs, hosts={"MX": "R1"}, **kw)
+    assert not [r for r in p["runs"] if r["req"] == "contract:EV2"]
+    devs[1] = dev("HV", "heaven_vessel", "A-1", **SURGE)
+    p = lg.plan(devices=devs, hosts={"HV": "R1"}, **kw)
+    run = next(r for r in p["runs"] if r["req"] == "contract:EV2")
+    steps = lg.run_steps(run, {d["device_code"]: d for d in devs})
+    trip = next(s for s in steps if s["method"] != "WAIT" and (s.get("body") or {}).get("destination") == "A-3")
+    assert trip["critical"]
+
+
+def test_a_hub_keeps_what_its_next_print_takes_before_sharing():
+    # live 2027-01-01: FALQUORYX-BELT-1's next print waited on components, not conductive, and took the conductive that
+    # other hubs' carriers came to load the moment its components arrived
+    def q(first_start):
+        return {"FAL": {"items": [(60, {"carbon": 10})] * 3 + [(6000, {"carbon": 900})], "factories": 2, "dest": "FAL-1",
+                        "starts": [0.0, 60.0, 120.0, first_start]},
+                "SOL": {"items": [(600, {"carbon": 300})], "factories": 1, "dest": "SOL-2", "starts": [0.0]}}
+    # 1,000 carbon at FAL and 900 on its way, so its queue looks paid for; but its other factory's next print (900)
+    # may start any moment and take it from the pile: 90 left to load, less than SOL's 300
+    assert lg.balance(q(0.0), {"FAL-1": {"carbon": 1000}}, {}, {"FAL-1": {"carbon": 900}}) == {}
+    # not next in line: sharing goes on as before
+    assert lg.balance(q(180.0), {"FAL-1": {"carbon": 1300}}, {}, {})["SOL-2"][("FAL-1", "carbon")] == 300

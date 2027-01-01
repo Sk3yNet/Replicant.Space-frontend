@@ -426,7 +426,8 @@ def queue_items(devices: list[dict], bps: dict[str, dict]) -> dict[str, dict]:
     out = {}
     for star, items in per.items():
         items.sort(key=lambda x: (x[0], x[3]))
-        out[star] = {"items": [(secs, cost) for _, secs, cost, _ in items], "factories": max(1, nfac[star]), "dest": dests[star]}
+        out[star] = {"items": [(secs, cost) for _, secs, cost, _ in items], "factories": max(1, nfac[star]), "dest": dests[star],
+                     "starts": [t0 for t0, _, _, _ in items]}
     return out
 
 
@@ -467,6 +468,17 @@ def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dic
     units, while carriers were bringing conductive to those same piles for their own waiting prints).
     Returns {destination factory location: {(donor pile, resource): amount}}."""
     waiting = waiting or {}
+    # what the print each of a system's factories starts next takes: it may start any moment, before a carrier
+    # reaches the pile (live 2027-01-01: four conductive loads at FALQUORYX-BELT-1 found 8-89 of 59-154 units; its
+    # first print waited on components, not conductive, so `waiting` didn't keep its conductive, and it took it)
+    keep: dict[str, dict[str, float]] = {}
+    for star, q in queues.items():
+        k_: dict[str, float] = defaultdict(float)
+        for i, (_, c) in enumerate(q["items"]):
+            if (q.get("starts") or [0.0] * len(q["items"]))[i] <= 0:
+                for r, n in c.items():
+                    k_[r] += n
+        keep[star] = dict(k_)
     total_spare: dict[str, float] = defaultdict(float)
     for l, s_ in spare.items():
         for r, q in s_.items():
@@ -504,6 +516,10 @@ def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dic
         best = None
         for s_, q in queues.items():
             if s_ == d or any(own[s_].get(r, 0.0) < n or r in waiting.get(s_, ()) for r, n in lack.items()):
+                continue
+            # only from the piles themselves (what's on its way there isn't loadable yet), less what its own prints take soon
+            if any(sum(k.get(r, 0.0) for l, k in kept.items() if star_of(l) == s_) - keep[s_].get(r, 0.0) < n
+                   for r, n in lack.items()):
                 continue
             after = funded_hours(q, {r: own[s_].get(r, 0.0) - lack.get(r, 0.0) for r in own[s_]})[0]
             d_after = funded_hours(queues[d], {r: mine.get(r, 0.0) + total_spare.get(r, 0.0) + lack.get(r, 0.0)
@@ -988,7 +1004,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     ferried = ami_collected(devices)
     inventory = {l: i for l, i in inventory.items() if l not in ferried or l in sources}
     from . import cargo as cg
-    from .loadouts import _carrier_cap, can_surge
+    from .loadouts import _carrier_cap, can_surge, can_travel
     gather = {f["home"]: drop(f["home"]) for f in fleets or [] if f.get("materials") == "self" and f.get("home")}
     reqs, spare, reserve = requests(devices=devices, bps=bps, inventory=inventory, pos=pos, contracts=contracts,
                                     trades=trades, incoming=incoming, fleets=fleets, gather=gather,
@@ -1088,7 +1104,7 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
         first = star_of(stops[0])
         one_system = len({star_of(s) for s in stops}) == 1
         cands = [d for c, d in free.items() if c not in used and c not in exclude and c in hosts
-                 and (can_surge(d) or (one_system and star_of(d.get("location")) == first))
+                 and (can_surge(d) or (one_system and star_of(d.get("location")) == first and can_travel(d)))
                  and (_dist(star_of(d.get("location")), first, pos) <= reach or star_of(d.get("location")) == first)]
         return min(cands, key=lambda d: (_dist(star_of(d.get("location")), first, pos), d["device_code"]), default=None)
 
@@ -2475,6 +2491,10 @@ def run_steps(run: dict, by_code: dict[str, dict], template: str | None = None) 
                               f"/devices/{c['code']}", {"command": "collect_resources", "resources": g["take"]}, critical=True))
     n0 = len(steps)
     go(run["to"])
+    if run.get("fulfil"):   # a trip to the deal refused: no one will get there, stop now (live 2027-01-01: a matrix that
+        for st in steps[n0:]:   # can't cruise waited an hour for its own arrival each time, then the fulfill failed)
+            if st.get("method") != "WAIT" and (st.get("body") or {}).get("destination") == run["to"]:
+                st["critical"] = True
     if not esc:   # planned inside comms coverage: check again before leaving (automations._dark_destination)
         for st in steps[n0:]:
             if (st.get("body") or {}).get("command") == "travel" and st["body"].get("destination") == run["to"]:
