@@ -16,11 +16,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "2.13.4"
+VERSION = "2.14.0"
 
 # newest first: (version, date, summary). Entries before 1.4.0 were reconstructed when versioning was added,
 # so their dates are approximate and they group several drops each.
 CHANGES: list[tuple[str, str, str]] = [
+    ("2.14.0", "2027-01-01", "Blueprints › Can afford at has a one per location checkbox: printers at the same spot (which share its stock) show as one entry with the location, a printer count and how many it can afford; the names are in the tooltip. Vessels stay their own entry so hide vessels still works. Remembered in the browser."),
     ("2.13.4", "2027-01-01", "Two more causes of wasted logistics trips, from the daily health check. A contract's replicant now always comes on a device that can travel: a replicant matrix that can't cruise (9DCA74B4 at FALQUORYX-BELT-1) was picked for the Ice World Thaw contract at FALQUORYX-5 every hour, its trip was refused, the job waited an hour, and the fulfill found no replicant there. A refused trip to a deal now stops the job at once. Hubs sharing their reserve now give only what their piles hold (not what's still on its way there), less what each factory's next print takes: at FALQUORYX-BELT-1 the next print waited on components, not conductive, so 2.12.5 didn't keep its conductive, and four loads for other hubs found 8-89 of 59-154 units."),
     ("2.13.3", "2026-12-31", "Mining prospects no longer holds up other pages: switching Hub-anchored homes reloads the page, and each load (and each live redraw) worked out every system's prospects on its own, minutes each after a restart, while other pages waited behind them until one timed out. The page process now works them out once at a time, serves the last answer while it refreshes, and on the first load after a restart shows a short \"working it out\" note that looks again every 20 seconds instead of waiting past the timeout."),
     ("2.13.2", "2026-12-31", "Mining prospects fast again in the page process: every survey the engine stored made the page process forget what it knew about every system, so each load read all ~9,000 systems again (133 s live). The engine now names the system it wrote, and only that system is read again."),

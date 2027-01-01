@@ -495,3 +495,14 @@ def test_contract_components_at_their_factory_count_as_there():
                                                           "tags": ["component", "to:falquoryx", at_tag(loc), "prio:3"]}]}
     (g,) = comp.surplus([af, extra] + cores, bps, {})
     assert g["excess"] == 5 and g["here"] == 10 and not g["pins"]
+
+
+def test_blueprints_can_list_printers_one_per_location(client):  # noqa: F811
+    db = client.app.state.db
+    client.portal.call(db.kv_set, "blueprints", BPS)
+    client.portal.call(db.kv_set, "devices", [
+        {"device_code": c, "device_type": "autofactory", "location": "SOL-3-L4", "features": ["print"], "status": "idle",
+         "available_commands": ["enqueue_print"]} for c in ("AF00BEE1", "AF00BEE2")])
+    page = client.get("/blueprints", headers={"X-Auth-Request-Email": "joe@example.com"}).text
+    assert 'id="bp-by-location"' in page and "afford-loc" in page
+    assert "SOL-3-L4 (2) <b>×" in page   # two factories at one spot share one entry

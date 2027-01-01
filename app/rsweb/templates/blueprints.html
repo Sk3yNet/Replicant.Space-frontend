@@ -23,7 +23,7 @@
 </div>
 <div class="card" style="overflow-x:auto">
     <table>
-      <tr><th>Device</th><th class="num">Print</th><th>Cost</th><th class="afford-col">Can afford at <label class="small flat-opt" style="text-transform:none;font-weight:normal" title="leave vessels (replicant, racing and other vessel printers) out of this column (remembered in this browser)"><input type="checkbox" id="bp-hide-vessels"> hide vessels</label></th><th class="num">Plan qty</th></tr>
+      <tr><th>Device</th><th class="num">Print</th><th>Cost</th><th class="afford-col">Can afford at <label class="small flat-opt" style="text-transform:none;font-weight:normal" title="leave vessels (replicant, racing and other vessel printers) out of this column (remembered in this browser)"><input type="checkbox" id="bp-hide-vessels"> hide vessels</label> <label class="small flat-opt" style="text-transform:none;font-weight:normal" title="one entry per location instead of one per printer: printers at the same spot draw on the same stock (remembered in this browser)"><input type="checkbox" id="bp-by-location"> one per location</label></th><th class="num">Plan qty</th></tr>
       {% for b in blueprints %}
       <tr class="bp-row" data-name="{{ (b.device_type ~ ' ' ~ (b.device_type | human) ~ ' ' ~ (b.short_description or '') ~ ' ' ~ (b.description or '')) | lower }}"
           data-features="{{ (b.features or []) | join(' ') }}">
@@ -38,7 +38,9 @@
           {% for t, n in (b._components or {}) | dictsort %}<span title="component device: used up by the print">{{ n }}× {{ t | human }}</span><br>{% endfor %}
           {% if b._components %}<span class="muted" title="materials with the components' own prints">all in: {% for r, v in b._total | dictsort %}{{ v | round(0) | int }} {{ r }}{{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}</td>
         <td class="small afford-col"><div class="afford">{% for p in printers if p.code in b._afford %}{% set n = b._afford.get(p.code, 0) %}
-          <span class="{{ 'lv-done' if n else 'muted' }}{{ ' afford-vessel' if p.vessel }}" title="{{ p.name }} @ {{ p.location }}: enough stock there for {{ n }}">{{ p.name }} <b>×{{ n }}</b></span>{% endfor %}</div></td>
+          <span class="{{ 'lv-done' if n else 'muted' }}{{ ' afford-vessel' if p.vessel }}" title="{{ p.name }} @ {{ p.location }}: enough stock there for {{ n }}">{{ p.name }} <b>×{{ n }}</b></span>{% endfor %}</div>
+          <div class="afford afford-loc" style="display:none">{% for g in printers | selectattr('code', 'in', b._afford) | groupby('location', default='?') %}{% set n = b._afford.get(g.list[0].code, 0) %}{% for vg in g.list | groupby('vessel', default=False) %}
+          <span class="{{ 'lv-done' if n else 'muted' }}{{ ' afford-vessel' if vg.grouper }}" title="{{ vg.list | map(attribute='name') | join(', ') }} @ {{ g.grouper }}: enough stock there for {{ n }}">{{ g.grouper }}{% if vg.list | length > 1 %} ({{ vg.list | length }}){% endif %} <b>×{{ n }}</b></span>{% endfor %}{% endfor %}</div></td>
         <td class="num"><input type="number" min="0" name="qty:{{ b.device_type }}" value="0" style="width:64px"></td>
       </tr>
       {% endfor %}
@@ -122,6 +124,17 @@ document.querySelectorAll("select.bp-type").forEach(sel => {
   const apply = () => { const box = document.getElementById(key), on = saved();
     if (box) box.checked = on;
     document.querySelectorAll(".afford-vessel").forEach(e => e.style.display = on ? "none" : ""); };
+  document.addEventListener("change", e => { if (e.target.id !== key) return;
+    mem = e.target.checked; try { localStorage.setItem(key, mem ? "1" : "0"); } catch (err) {} apply(); });
+  document.addEventListener("live:swapped", apply); apply();
+})();
+(() => {  // "one per location" in the Can afford at column: printers at one spot share its stock, remembered in this browser
+  const key = "bp-by-location";
+  let mem = false; try { mem = localStorage.getItem(key) === "1"; } catch (e) {}
+  const apply = () => { const box = document.getElementById(key);
+    if (box) box.checked = mem;
+    document.querySelectorAll(".afford-col .afford").forEach(e =>
+      e.style.display = e.classList.contains("afford-loc") === mem ? "" : "none"); };
   document.addEventListener("change", e => { if (e.target.id !== key) return;
     mem = e.target.checked; try { localStorage.setItem(key, mem ? "1" : "0"); } catch (err) {} apply(); });
   document.addEventListener("live:swapped", apply); apply();

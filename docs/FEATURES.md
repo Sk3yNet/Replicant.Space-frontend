@@ -947,7 +947,7 @@ is still a component.
   carries (hold and attach slots, cargo).
 - Every other field the game sends that has a value (relay range, print queue slots, strength, current hubs, and any new
   one), the full description, costs (component devices included, with an all-in material total) and print times.
-- What each printer can afford (a *hide vessels* checkbox leaves replicant vessels out, remembered in the browser).
+- What each printer can afford (a *hide vessels* checkbox leaves replicant vessels out, and *one per location* shows printers at the same spot as one entry; both remembered in the browser).
 - A production planner that queues prints (spread over several autofactories) and can mine or deliver the shortfall.
 
 <br clear="right">
