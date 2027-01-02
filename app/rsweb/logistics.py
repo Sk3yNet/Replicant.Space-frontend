@@ -462,7 +462,8 @@ def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dic
     """Share hubs' reserves so every system's queue is paid for about as many hours ahead: while the system with the
     fewest funded hours can't pay its next print from its own stock (plus everything spare anywhere), the system with
     the most funded hours gives what that print lacks, as long as it still has at least as many hours left afterwards.
-    A system never gives a resource its own printers are waiting for (`waiting`, waiting_for_res): they use up whatever
+    A system never gives a resource its own printers are waiting for (`waiting`, waiting_for_res), nor one its whole
+    queue needs more of than it holds: they use up whatever
     lands in their pile before a carrier gets there, and what's on its way to them only looks like stock (live
     2026-12-30/31: about ten loads a day of conductive at LAOWAOI-OORT and FALQUORYX-BELT-1 for other hubs found 2-74
     units, while carriers were bringing conductive to those same piles for their own waiting prints).
@@ -495,6 +496,17 @@ def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dic
                 for r, q in inc.items():
                     st[r] += q
         own[star] = dict(st)
+    # a resource a system's own queue is short of (its whole queue needs more than its piles and deliveries on the
+    # way hold) is never shared: its factories start print after print while a carrier travels there and use it up
+    # (live 2027-01-01/02: FALQUORYX-BELT-1's eight autofactories started several prints an hour, and four loads of
+    # conductive for ISOLITHOR and NIO found 10-94 of 80-399 units; keeping only each factory's next print wasn't enough)
+    short: dict[str, set[str]] = {}
+    for star, q in queues.items():
+        tot: dict[str, float] = defaultdict(float)
+        for _, c in q["items"]:
+            for r, n in c.items():
+                tot[r] += n
+        short[star] = {r for r, n in tot.items() if n > own[star].get(r, 0.0) + 1e-9}
     shares: dict[str, dict[tuple[str, str], float]] = defaultdict(lambda: defaultdict(float))
     kept = {l: dict(k) for l, k in kept.items()}
     for _ in range(max_steps):
@@ -515,7 +527,8 @@ def balance(queues: dict[str, dict], kept: dict[str, dict], spare: dict[str, dic
         lack = {r: math.ceil(q) for r, q in lack.items() if q > 1e-9}
         best = None
         for s_, q in queues.items():
-            if s_ == d or any(own[s_].get(r, 0.0) < n or r in waiting.get(s_, ()) for r, n in lack.items()):
+            if s_ == d or any(own[s_].get(r, 0.0) < n or r in waiting.get(s_, ()) or r in short.get(s_, ())
+                              for r, n in lack.items()):
                 continue
             # only from the piles themselves (what's on its way there isn't loadable yet), less what its own prints take soon
             if any(sum(k.get(r, 0.0) for l, k in kept.items() if star_of(l) == s_) - keep[s_].get(r, 0.0) < n

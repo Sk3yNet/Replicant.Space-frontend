@@ -437,6 +437,10 @@ class FleetsMixin:
                 continue
             codes = lg.run_devices(run)
             legs = [g for c in run.get("cargos") or [] for g in c.get("legs") or []] + (run.get("legs") or [])
+            # what the pass believed each pile held (after the loads already on their way), so a load that finds less
+            # can be traced to whoever emptied it (live 2027-01-02: a RENGRELOR-3-L4 load found 0 and its job was gone)
+            legs = [dict(g, seen={r: math.floor(as_amounts(inv.get(g.get("pile")) or {}).get(r, 0.0))
+                                  for r in (g.get("take") or {})}) if g.get("pile") else g for g in legs]
             job = await self.create_job("logistics", f"logistics: {lg.describe(run)}", codes[0] if codes else run.get("ami"), steps,
                                         {"devices": codes, "logistics": {"req": run.get("req"), "to": run["to"], "carry": run["carry"],
                                                                          "legs": legs, **lg.back_meta(run), **({"fulfils": [run.get("req")] + [

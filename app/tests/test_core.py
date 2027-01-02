@@ -1933,8 +1933,31 @@ def test_return_load_takes_what_is_left(client):
             assert j["status"] == want, (req, j["status"])
             if want == "done":   # a pile going home loads what's there; a contract's price can't come up short
                 assert sent == [{"conductive": 14, "structural": 18}, {"conductive": 14, "structural": 5}]
+        # any other delivery loads what's there when that's at least half (Joe 2027-01-02); less stops, and the error
+        # says what the plan saw there
+        for have, want in ((10, "done"), (5, "failed")):
+            sent.clear()
+            eng.send = (lambda h: (lambda method, path, body, why: fake_short(body, h, sent)))(have)
+            job = client.portal.call(eng.create_job, "logistics", f"short load print {have}", "F1",
+                                     [step("F1: load 18 structural at X-BELT", "/devices/F1",
+                                           {"command": "collect_resources", "resources": {"structural": 18}}, critical=True)],
+                                     {"devices": ["F1"], "logistics": {"req": "print:Y-1", "legs": [
+                                         {"pile": "X-BELT", "take": {"structural": 18}, "seen": {"structural": 40}}]}}, True)
+            j = next(x for x in client.portal.call(eng.jobs) if x["id"] == job["id"])
+            assert j["status"] == want, (have, j["status"])
+            if want == "done":
+                assert sent == [{"structural": 18}, {"structural": 10}]
+            else:
+                assert "the plan saw 40 there" in j["steps"][0]["error"]
     finally:
         eng.send = orig
+
+
+async def fake_short(body, have, sent):
+    sent.append(dict(body.get("resources") or {}))
+    if body.get("resources", {}).get("structural", 0) > have:
+        return False, None, f"Insufficient structural at location: need {body['resources']['structural']}.0, have {have}"
+    return True, {}, None
 
 
 def test_dashboard_shows_achievements(client):

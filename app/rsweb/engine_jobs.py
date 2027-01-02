@@ -776,16 +776,21 @@ class JobsMixin:
                         ok, st["note"] = True, (f"{err} — on {other}: detaching it first" if other and other in by_now
                                                 else f"{err} — on {other or 'a carrier outside the fleet'}: deploying it first")
                         st["wait"] = []
-            m_short = re.search(r"insufficient (\w+) at location: need [\d.]+, have ([\d.]+)", (err or "").lower())
-            if (not ok and m_short and (st.get("body") or {}).get("command") == "collect_resources"
-                    and str(((job.get("meta") or {}).get("logistics") or {}).get("req") or "").startswith(
-                        ("return:", "consolidate:", "evacuate:"))):
+            m_short = re.search(r"insufficient (\w+) at location: need ([\d.]+), have ([\d.]+)", (err or "").lower())
+            lg_req = str(((job.get("meta") or {}).get("logistics") or {}).get("req") or "")
+            moving = lg_req.startswith(("return:", "consolidate:", "evacuate:"))
+            # any other delivery goes on with what's there when that's at least half of what it came for (Joe
+            # 2027-01-02): the pile was shared out or used up since the plan; a smaller load isn't worth the trip
+            # (not a contract's or trade's price: its fulfill in the same job needs all of it)
+            half = bool(m_short) and bool(lg_req) and not moving and not lg_req.startswith(("contract:", "trade:")) \
+                and float(m_short.group(3)) >= max(1.0, float(m_short.group(2)) / 2)
+            if (not ok and m_short and (st.get("body") or {}).get("command") == "collect_resources" and (moving or half)):
                 # moving a pile home: someone took part of it since the plan (an AMI ferry, live 2026-10-20 at
                 # ALPHARDAN-BELT-1). Load what's there instead; stop only when nothing is left to load
                 res = {k: v for k, v in dict(st["body"].get("resources") or {}).items()}
                 key = next((k for k in res if k.lower() == m_short.group(1)), None)
                 if key is not None and (st.get("short_retries") or 0) < 5:
-                    have = math.floor(float(m_short.group(2)))
+                    have = math.floor(float(m_short.group(3)))
                     if have >= 1:
                         res[key] = have
                     else:
@@ -903,6 +908,14 @@ class JobsMixin:
                     await self._update(job)
                     return
                 err = fix or err
+            if not ok and m_short and (st.get("body") or {}).get("command") == "collect_resources":
+                # what the plan believed the pile held, kept in the error so it outlives the job (Joe 2027-01-02)
+                pile = st["desc"].rsplit(" at ", 1)[1] if " at " in st["desc"] else None
+                seen = next(((g.get("seen") or {}) for g in ((job.get("meta") or {}).get("logistics") or {}).get("legs") or []
+                             if g.get("pile") == pile and "seen" in g), None)
+                q = next((v for k, v in (seen or {}).items() if k.lower() == m_short.group(1)), None)
+                if q is not None:
+                    err = f"{err} (the plan saw {q:g} there)"
             if not ok:
                 hint = next((h for k, h in (st.get("hint") or {}).items() if k in (err or "").lower()), None)
                 st["error"] = err = f"{err} — {hint}" if hint else err
