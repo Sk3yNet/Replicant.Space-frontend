@@ -387,6 +387,22 @@ def ami_collected(devices: list[dict]) -> set[str]:
     return out
 
 
+def ferry_systems(devices: list[dict]) -> set[str]:
+    """Systems an active AMI ferry collects from (with devices to ferry with), less the systems it delivers into."""
+    out, into = set(), set()
+    for d in devices:
+        dv = d.get("ami_directive")
+        if not isinstance(dv, dict) or dv.get("name") != "ferry" or str(d.get("ami_directive_status") or "") != "active" \
+                or not d.get("controlled_devices"):
+            continue
+        conf = dv.get("config") or {}
+        if conf.get("collect"):
+            out.add(star_of(conf["collect"]))
+        if conf.get("deliver"):
+            into.add(star_of(conf["deliver"]))
+    return out - into
+
+
 def take_from(inventory: dict[str, Any], pile: str, take: dict[str, float]) -> None:
     """Count `take` as gone from a stockpile (a trip already on its way to pick it up)."""
     have = dict(as_amounts(inventory.get(pile) or {}))
@@ -1015,7 +1031,14 @@ def plan(*, fleets: list[dict], devices: list[dict], bps: dict[str, dict], inven
     # gone (live 2026-12-25/26: Miner_9's ferry DCA72E67 hauled NIONOOO-BELT-1 to NIO-3-L4 while about 14 logistics runs
     # for the NIO prints flew to that belt and stopped on "Insufficient conductive at location ... have 0")
     ferried = ami_collected(devices)
-    inventory = {l: i for l, i in inventory.items() if l not in ferried or l in sources}
+    # a materials ferry moves its collect point to its system's biggest pile each pass (loadouts.pickup_point), so every
+    # pile in that system is its (live 2027-01-02: Miner_10's ferry pointed at MENIOLEI-2 for half an hour; three runs
+    # were planned from MENIOLEI-BELT-1 then, and the ferry had emptied it by the time they arrived)
+    # A deal's own pile stays in sight: it is never a source, and hidden it would look unpaid and be sent again.
+    ferry_stars = ferry_systems(devices)
+    deal_piles = {x.get("location") for x in [*(contracts or []), *(trades or [])] if x.get("location")}
+    inventory = {l: i for l, i in inventory.items()
+                 if l in sources or (l not in ferried and (star_of(l) not in ferry_stars or l in deal_piles))}
     from . import cargo as cg
     from .loadouts import _carrier_cap, can_surge, can_travel
     gather = {f["home"]: drop(f["home"]) for f in fleets or [] if f.get("materials") == "self" and f.get("home")}
