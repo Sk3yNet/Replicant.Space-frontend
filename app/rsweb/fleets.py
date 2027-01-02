@@ -459,8 +459,11 @@ def roster(fleet: dict, devices: list[dict]) -> dict:
     for d in ms:
         by_type.setdefault(d.get("device_type") or "device", []).append(d)
     rows = []
-    for t in sorted(set(by_type) | set(fleet.get("wants") or {})):
-        want = int((fleet.get("wants") or {}).get(t) or 0)
+    wants = {t: int(n or 0) for t, n in (fleet.get("wants") or {}).items()}
+    if fleet.get("hauled_by_logistics") and "cargo_freighter" in wants:
+        wants["cargo_freighter"] = 0   # the logistics fleet hauls its materials (mark_hauled)
+    for t in sorted(set(by_type) | set(wants)):
+        want = wants.get(t, 0)
         have = by_type.get(t, [])
         rows.append({"type": t, "want": want, "have": len(have), "short": max(0, want - len(have)),
                      "codes": [d["device_code"] for d in have]})
@@ -1760,9 +1763,12 @@ def stationed(fleet: dict) -> bool:
 
 
 def station_wants(fleet: dict) -> dict[str, int]:
-    """The loadout a stationed fleet is kept at: its wants, plus 0 for the types its template sets to 0."""
+    """The loadout a stationed fleet is kept at: its wants, plus 0 for the types its template sets to 0. A fleet whose
+    materials the logistics fleet returns (`hauled_by_logistics`, mark_hauled) keeps no cargo freighters."""
     out = {t: 0 for t in fleet.get("zero") or []}
     out.update({t: int(n) for t, n in (fleet.get("wants") or {}).items()})
+    if fleet.get("hauled_by_logistics") and "cargo_freighter" in out:
+        out["cargo_freighter"] = 0
     return out
 
 
@@ -1793,6 +1799,19 @@ def materials_target(fleet: dict, fleets: list[dict]) -> dict | None:
     if not m or m == "self":
         return None
     return next((f for f in fleets if f.get("id") == m and f.get("id") != fleet.get("id")), None)
+
+
+def mark_hauled(fleets: list[dict]) -> None:
+    """Joe 2027-01-02: with a logistics fleet, mining fleets run no ferries. Each mining fleet whose materials go to
+    another fleet is marked `hauled_by_logistics` (worked out on every read, like `zero`, never stored): the logistics fleet returns its piles (logistics.requests), its
+    ferry stops and its freighters join the logistics fleet (loadouts.retire_ferry), and its loadout wants none."""
+    has = any(f.get("role") == "logistics" for f in fleets)
+    for f in fleets:
+        on = has and f.get("role") == "mining" and materials_target(f, fleets) is not None
+        if on:
+            f["hauled_by_logistics"] = True
+        else:
+            f.pop("hauled_by_logistics", None)
 
 
 def resolve_supply(fleets: list[dict], pos: dict[str, dict]) -> None:

@@ -722,10 +722,29 @@ def requests(*, devices: list[dict], bps: dict[str, dict], inventory: dict[str, 
                and "controller" in (d.get("device_type") or "") and d.get("location")
                and (d.get("ami_directive") or {}).get("name") == "ferry"
                and str(d.get("ami_directive_status") or "active").lower() == "active"}
+    # a fleet whose materials go to another fleet runs no ferry while there is a logistics fleet (Joe 2027-01-02,
+    # loadouts.material_routes): its home's piles are returned to that fleet's gather point, scarce resources first
+    from . import fleets as fl_
+    sends: dict[str, str] = {}
+    if any(f.get("role") == "logistics" for f in fleets):
+        for f in fleets:
+            to_f = (fl_.materials_target(f, fleets) if f.get("role") != "logistics" and f.get("home")
+                    else None)
+            if to_f and to_f.get("home") and to_f["home"] in (gather or {}) and to_f["home"] != f["home"]:
+                sends.setdefault(f["home"], to_f["home"])
     for loc, items in sorted(stock.items()):
         total = sum(items.values())
         star = star_of(loc)
         if total < MIN_RETURN or loc in asked or star in busy_stars or star in building:
+            continue
+        if star in sends and star not in ferried and star not in moved:
+            to_star = sends[star]
+            to = gather[to_star]
+            need = {r: q for r, q in items.items() if q >= 1}
+            lacks = {x for r_ in out if r_["kind"] == "print" and star_of(r_["to"]) == to_star for x in r_["need"]}
+            plenty = sorted(x for x in need if x not in lacks and hub_have(to_star).get(x, 0.0) >= RETURN_PLENTY)
+            out.append({"id": f"return:{loc}", "kind": "return", "to": to, "from": loc, "need": need, "tier": 4,
+                        "label": f"return the {loc} stockpile to {to_star}", "plenty": plenty})
             continue
         if star in homes:   # a home system's piles gather at its drop point (its autofactory, else its biggest pile)
             to = (home_drop or {}).get(star)

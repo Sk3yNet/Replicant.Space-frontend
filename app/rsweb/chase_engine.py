@@ -945,7 +945,7 @@ class ChaseMixin:
                             and not d.get("stowed_in_device_code") and not d.get("attached_to_device_code"):
                         steps.append(step(f"{d['device_code']} → {drop_at} (leaves {rock_at})", f"/devices/{d['device_code']}",
                                           {"command": "travel", "destination": drop_at}))
-            title, line = f"{f['name']}: {code} back to the supply ferry", f"{code}: shuttle cleared, the supply ferry takes over"
+            title, line = f"{f['name']}: {code} back to the supply ferry", f"{code}: shuttle cleared, the supply ferry (or the logistics fleet) takes over"
             new = None
         job = await self._chase_job(ctx, title, code, steps, {"devices": [code]})
         if not job:

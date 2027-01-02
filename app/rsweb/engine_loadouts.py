@@ -30,6 +30,7 @@ class LoadoutMixin:
                                                  f"(fleet:{f['id']}); its devices get the fleet tag on the next loadout pass")
         cfg = normalize(raw)
         cfg["fleets"] = [fl.resolve_template(dict(f), cfg) for f in items]
+        fl.mark_hauled(cfg["fleets"])   # mining fleets the logistics fleet returns materials for (Joe 2027-01-02)
         set_stationed({fl.fleet_tag(f["id"]): f["home"] for f in cfg["fleets"] if fl.stationed(f)})
         return cfg
 
@@ -1076,7 +1077,9 @@ class LoadoutMixin:
         from .fleets import fleet_tag
         logistics_tags = {fleet_tag(f["id"]) for f in cfg["fleets"] if f.get("role") == "logistics" and f.get("id")}   # the ferry never adopts a logistics
         busy_f = busy | {d["device_code"] for d in devices if logistics_tags & set(d.get("tags") or [])}
-        routes, unmet = material_routes(cfg_only, devices, inv, stars, busy_f, current, await managed_by(self.db))
+        lg_fleet = next((f["id"] for f in cfg["fleets"] if f.get("role") == "logistics" and f.get("id")), None)
+        routes, unmet = material_routes(cfg_only, devices, inv, stars, busy_f, current, await managed_by(self.db),
+                                        logistics=lg_fleet)
         p["routes"], p["unmet"] = routes, p["unmet"] + unmet
         return p
 
@@ -1181,6 +1184,18 @@ class LoadoutMixin:
             return lines
         ferries = await self.db.kv_get("loadout_ferries", {}) or {}
         for r in p.get("routes") or []:
+            if r.get("retire"):   # a logistics fleet returns the piles: the ferry stops, its freighters join logistics
+                codes = [c for c, _ in r.get("hand") or []]
+                job = await self.create_job("loadouts", f"loadouts: {r['from_fleet']}'s ferry stops at {r['source']}"
+                                            + (f", {len(codes)} freighter(s) to the logistics fleet" if codes else ""),
+                                            r["controller"] or (codes[0] if codes else None), lo.ferry_steps(r),
+                                            {"devices": codes + [c for c, _, _ in r.get("stop") or []], "star": r["source"]},
+                                            force=manual)
+                if job:
+                    started += 1
+                    for c, _, _ in r.get("stop") or []:
+                        ferries.pop(c, None)
+                continue
             job = await self.create_job("loadouts", f"loadouts: ferry {r['source']} → {r['dest']}"
                                         + (f" (+{len(r['adopt'])} freighter)" if r.get("adopt") else ""), r["controller"],
                                         lo.ferry_steps(r), {"devices": [a["code"] for a in r.get("adopt") or []], "star": r["dest"]},

@@ -10,7 +10,7 @@
         <input type="checkbox" name="station" {{ 'checked' if f.station }} title="stationed">
         {% if f.materials == 'self' %}<span class="pill small" title="A hub fleet: it receives materials and recalled fleets">hub ↘</span>{% endif %}{% if f.stand_down %}<span class="pill small lv-alert" title="Stood down: its system hub is off and compacted until you return it to station (Fleet details)">stood down</span>{% endif %}
         </form>
-        {% if f.route %}<div class="muted">ferry {{ f.route.controller }}: {{ f.route.source }} → {{ f.route.dest }}</div>{% endif %}</td>
+        {% if f.route and f.route.retire %}<div class="muted">ferry stopping: logistics returns the piles</div>{% elif f.route %}<div class="muted">ferry {{ f.route.controller }}: {{ f.route.source }} → {{ f.route.dest }}</div>{% endif %}</td>
       <td>{% if f.role == 'bootstrap' and f.boot %}{% set bs = f.boot.status or {} %}<span class="pill small {{ 'lv-alert' if f.boot.paused or bs.blocked else ('st-move' if f.boot.decision else 'st-work') }}">bootstrap: {{ bs.label or f.boot.stage }}</span>
           {% if f.boot.paused %}<span class="muted">paused</span>{% elif f.boot.decision %}<span class="muted">waiting for your OK</span>{% endif %}
         {% elif f.role == 'terraformer' and (f.terraform or {}).planet and not f.recall_hold %}{% set tr = f.tf_run or {} %}<span class="pill small st-work" title="{{ tr.note or '' }}">terraforming {{ f.terraform.planet }}</span>{% if tr.phase and tr.phase != 'terraforming' %} <span class="muted">{{ tr.phase }}</span>{% endif %}

@@ -36,7 +36,8 @@ class FleetsMixin:
         from .ami_schedule import set_stationed
         from .fleets import fleet_tag, stationed
         derived = ("roster", "points", "job", "zero", "report", "route", "sends_to", "takes_from", "target_options",
-                   "owner_move", "owner_hosts", "owners", "orders", "outposts", "matrix_note", "replicant_aboard")   # page-only fields, never stored
+                   "owner_move", "owner_hosts", "owners", "orders", "outposts", "matrix_note", "replicant_aboard",
+                   "hauled_by_logistics")   # page-only fields, never stored
         keep = [{k: v for k, v in f.items() if k not in derived} for f in items]
         stored = await self.db.kv_get("fleets", []) or []
         base = getattr(items, "base", None)

@@ -2198,6 +2198,10 @@ def describe(p: dict) -> list[str]:
     for m in p.get("misplaced") or []:
         out.append(f"{m['code']} ({m['type']}) is at {m['location']}: {m['why']}")
     for r in p.get("routes") or []:
+        if r.get("retire"):
+            out.append(f"{r.get('from_fleet') or r['source']}: the ferry at {r['source']} stops (the logistics fleet returns "
+                       f"the piles)" + (f"; {len(r.get('hand') or [])} freighter(s) join the logistics fleet" if r.get("hand") else ""))
+            continue
         bits = []
         if r.get("adopt"):
             bits.append(f"adopts freighter(s) {', '.join(a['code'] for a in r['adopt'])}")
@@ -2266,7 +2270,8 @@ def is_transport_controller(d: dict) -> bool:
 
 
 def material_routes(cfg: dict, devices: list[dict], inventory: dict[str, dict], stars: dict[str, dict], busy: set[str],
-                    current: dict[str, dict], managed: dict[str, str] | None = None) -> tuple[list[dict], list[dict]]:
+                    current: dict[str, dict], managed: dict[str, str] | None = None,
+                    logistics: str | None = None) -> tuple[list[dict], list[dict]]:
     """([route], [unmet]). One ferry per source system: a fleet whose `materials` names another fleet sends its home
     system's biggest stockpile to that fleet's home system (a fleet set to take materials in is a destination).
 
@@ -2278,6 +2283,11 @@ def material_routes(cfg: dict, devices: list[dict], inventory: dict[str, dict], 
 
     current: controller -> its latest directive {"directive", "configuration", "finished"}.
     managed: device -> the controller that manages it.
+    logistics: the id of a logistics fleet, when there is one. Then no fleet ferries (Joe 2027-01-02): the logistics
+    fleet returns the piles, scarce resources first, and logistics trips no longer find a ferry took the pile (live
+    2027-01-02: Miner_10's ferry emptied MENIOLEI-BELT-1 under three runs, Chaser_1's took RENGRELOR-3-L4's 1,557
+    conductive). A running ferry is stopped once its freighters are empty ({"retire": True} routes); a mining fleet's
+    empty idle freighters join the logistics fleet (a rock chaser keeps its own for the rock shuttles).
     """
     cfg = normalize(cfg)
     managed = managed or {}
@@ -2308,6 +2318,11 @@ def material_routes(cfg: dict, devices: list[dict], inventory: dict[str, dict], 
 
     for src in sorted(pairs):
         dest, from_f, to_f = pairs[src]
+        if logistics:
+            r = retire_ferry(src, from_f, devices, busy, current, managed, logistics, ignore)
+            if r:
+                routes.append(r)
+            continue
         ctrls = [d for d in devices if star_of(d.get("location")) == src and is_transport_controller(d)
                  and not (ignore & set(d.get("tags") or []))]
         if not ctrls:
@@ -2383,7 +2398,77 @@ def material_routes(cfg: dict, devices: list[dict], inventory: dict[str, dict], 
     return routes, unmet
 
 
+def _empty(d: dict) -> bool:
+    return float(d.get("cargo_used") or 0) < 1 and not any(float((c or {}).get("quantity") or 0) >= 1 for c in d.get("cargo") or [])
+
+
+def retire_ferry(src: str, f: dict, devices: list[dict], busy: set[str], current: dict[str, dict],
+                 managed: dict[str, str], logistics: str, ignore: set[str]) -> dict | None:
+    """The stop of `src`'s ferry (material_routes, with a logistics fleet): its controller's directive is cleared once
+    every freighter it runs is empty (cargo aboard is delivered by the ferry first), and a mining fleet's empty idle
+    freighters move to the logistics fleet."""
+    tag, ltag = fl.fleet_tag(f["id"]), fl.fleet_tag(logistics)
+    ctrls = [d for d in devices if star_of(d.get("location")) == src and is_transport_controller(d)
+             and not (ignore & set(d.get("tags") or [])) and d["device_code"] not in busy]
+    stop, release = [], {}
+    for c in ctrls:
+        code = c["device_code"]
+        cur = current.get(code) or {}
+        ferrying = cur.get("directive") == "ferry" and not cur.get("finished")
+        runs_ = [d for d in devices if managed.get(d.get("device_code")) == code and is_freighter(d)]
+        if ferrying and any(not _empty(d) for d in runs_):
+            continue   # cargo aboard: the ferry delivers it first
+        # a rock chaser's controller also runs its rock shuttle (and keeps the ferry tag the chaser pass goes by)
+        untag = FERRY_TAG in (c.get("tags") or []) and f.get("role") != "rock_chaser"
+        if ferrying or untag:
+            stop.append((code, ferrying, untag))
+        if runs_ and f.get("role") != "rock_chaser":
+            release[code] = [d["device_code"] for d in runs_ if d["device_code"] not in busy and _empty(d)]
+    hand = []
+    if f.get("role") != "rock_chaser":
+        for d in devices:
+            code = d.get("device_code")
+            if not is_freighter(d) or tag not in (d.get("tags") or []) or code in busy or not _empty(d) \
+                    or d.get("in_control_range") is False:
+                continue
+            ctl = managed.get(code) or d.get("controller_device_code")
+            if ctl and code not in release.get(ctl, []):
+                continue   # still run by a ferry that hasn't stopped
+            if ctl or str(d.get("status") or "").startswith("idle"):
+                hand.append((code, sorted(x for x in d.get("tags") or [] if x in (tag, FERRY_TAG, SPARE)
+                                          or x.startswith(("home:", "to:", "at:")))))
+    stopped = {c for c, _, _ in stop}
+    release = {c: codes for c, codes in release.items()
+               if codes and (c in stopped or not (current.get(c) or {}).get("directive") or (current.get(c) or {}).get("finished"))}
+    by = {d.get("device_code"): d for d in devices}
+    hand = [(c, rm) for c, rm in hand
+            if not ((managed.get(c) or by[c].get("controller_device_code")) and not any(c in codes for codes in release.values()))]
+    if not stop and not hand:
+        return None
+    return {"retire": True, "source": src, "dest": src, "from_fleet": f.get("name"), "fleet_id": f.get("id"),
+            "controller": ([c for c, _, _ in stop] or sorted(release) or [None])[0], "stop": stop, "release": release,
+            "hand": sorted(hand), "to_tag": ltag}
+
+
+def retire_steps(r: dict) -> list[dict]:
+    steps = []
+    for code, ferrying, untag in r.get("stop") or []:
+        if ferrying:
+            steps.append(step(f"{code}: stop the ferry (logistics returns {r['source']}'s piles)", f"/devices/{code}",
+                              {"command": "clear_directive"}))
+        if untag:
+            steps.append(tag_step(code, remove=[FERRY_TAG]))
+    for ctrl, codes in sorted((r.get("release") or {}).items()):
+        steps.append(step(f"{ctrl}: release {', '.join(codes)} (to the logistics fleet)", f"/devices/{ctrl}",
+                          {"command": "release", "devices": codes}))
+    for code, rm in r.get("hand") or []:
+        steps.append(tag_step(code, [r["to_tag"]], rm))
+    return steps
+
+
 def ferry_steps(r: dict) -> list[dict]:
+    if r.get("retire"):
+        return retire_steps(r)
     code, cloc = r["controller"], r.get("controller_loc")
     steps = []
     if r.get("tag"):
